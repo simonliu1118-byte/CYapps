@@ -336,6 +336,9 @@ dialog::backdrop { background: var(--backdrop); }
 .pager,.pending-link {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .pager {margin:12px 0}
 .pager button, .pending-link {padding:8px 12px}
+.pending-link {text-decoration:none;color:var(--text)}
+.pending-link span {color:var(--accent)}
+.pending-link small {color:var(--text-muted)}
 .mobile-detail {display:none}
 #review-pane .candidate-table {min-width:0}
 #review-pane .candidate-table thead {display:none}
