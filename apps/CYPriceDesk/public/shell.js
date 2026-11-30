@@ -15,6 +15,8 @@ function showPage() {
   window.scrollTo(0, 0);
 }
 function closeNav() { $('nav').classList.remove('open'); $('nav-backdrop').classList.remove('open'); }
+$('nav').addEventListener('click', e => { if (e.target.closest('a')) closeNav(); });
+document.addEventListener('keydown', e => { if (e.key==='Escape' && $('nav').classList.contains('open')) {closeNav(); $('menu-toggle').focus();} });
 window.addEventListener('hashchange', showPage);
 $('menu-toggle').onclick = () => { $('nav').classList.add('open'); $('nav-backdrop').classList.add('open'); };
 $('nav-backdrop').onclick = closeNav;

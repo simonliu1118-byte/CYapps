@@ -220,11 +220,12 @@ const DESKTOP = {width: 1440, height: 1000}, MOBILE = {width: 390, height: 844};
     await snap('wo160-candidate', {locator:'#tracked-detail-view .panel:has(.candidate-table)'});
     await snap('wo160-blocked', {locator:'#tracked-detail-view .candidate-grok'});
     await nav('#pending');
-    await page.locator('#pending-list .grok-result').waitFor();
+    await page.locator('#pending-list a[href="#tracked/review/t-1"]').click();
+    await page.locator('#review-pane .grok-result').waitFor();
     await snap('wo160-pending');
-    await page.locator('#pending-list [data-candidate-action="approve"]').click();
+    await page.locator('#review-pane [data-candidate-action="approve"]').click();
     await page.waitForFunction(() => document.getElementById('pending-badge').textContent === '2');
-    await page.locator('#pending-list a[href="#tracked/t-1"]').click();
+    await page.locator('#review-pane a[href="#tracked/t-1"]').click();
     await page.waitForFunction(() => document.querySelector('#tracked-detail-view [data-tab="pending"]')?.textContent.trim() === '待確認 1');
   } else {
     const row = rowOf('#tracked-detail-view tr','0.5吋／1吋');
@@ -237,16 +238,22 @@ const DESKTOP = {width: 1440, height: 1000}, MOBILE = {width: 390, height: 844};
   // ---- 待確認 page: grouped by product, judge in place ----
   await nav('#pending');
   await page.waitForFunction(() => document.querySelectorAll('#pending-list .panel').length === 2);
-  assert.equal(await page.locator('#pending-list .panel a[href^="#tracked/"]').count(), 2);
+  assert.equal(await page.locator('#pending-list a.panel[href^="#tracked/"]').count(), 2);
   await snap('pending');
   const logitech = rowOf('#pending-list .panel','羅技');
-  await logitech.locator('.candidate-menu summary').click();
-  await logitech.locator('[data-candidate-action="not_same"]').click();
+  await logitech.click();
+  await page.locator('#review-pane .candidate-menu summary').click();
+  await page.locator('#review-pane [data-candidate-action="not_same"]').click();
+  await page.waitForFunction(() => document.getElementById('pending-badge').textContent==='1');
+  await nav('#pending');
   await page.waitForFunction(() => document.querySelectorAll('#pending-list .panel').length === 1);
   assert.equal(await page.locator('#pending-badge').innerText(), '1');
 
   if (grok) {
-    await page.locator('#pending-list [data-grok-batches]').click();
+    await page.locator('#pending-list a.panel').click();
+    await page.locator('#review-pane a[href="#tracked/t-1"]').click();
+    await page.locator('#tracked-detail-view .batch-tools summary').click();
+    await page.locator('#tracked-detail-view [data-grok-batches]').click();
     await page.locator('#grok-batches-list li').first().waitFor();
     await snap('fix-grok-batches',{full:false});
     await page.locator('#grok-batches-clear').click();
@@ -255,7 +262,9 @@ const DESKTOP = {width: 1440, height: 1000}, MOBILE = {width: 390, height: 844};
     await page.locator('#grok-batches-dialog .dialog-close').click();
     assert.equal(await page.locator('#pending-badge').innerText(),'1');
 
-    await page.locator('#pending-list [data-clear-pending]').click();
+    const more=page.locator('#tracked-detail-view .batch-tools');
+    if (!(await more.evaluate(el=>el.open))) await more.locator('summary').click();
+    await more.locator('[data-clear-pending]').click();
     const description = await text('#candidate-action-summary');
     assert(description.includes('3M 紙膠帶') && description.includes('1 筆'),description);
     await snap('fix-clear-pending',{full:false});
@@ -312,6 +321,7 @@ const DESKTOP = {width: 1440, height: 1000}, MOBILE = {width: 390, height: 844};
 
   await nav('#tracked');
   const inactive = rowOf('#tr-list tr','舊款膠台');
+  await inactive.locator('.tracked-delete summary').click();
   await inactive.getByRole('button',{name:/刪除追蹤商品/}).click();
   assert.equal(new URL(page.url()).hash,'#tracked');
   assert((await text('#tracked-delete-name')).includes('舊款膠台'));
