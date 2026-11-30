@@ -4,8 +4,8 @@
 
 ## 目前基準
 
-- 正式站：**V1.5.0（Build 0）**（https://price.chihyuancm.com/），2026-11-23 由 CYapps #643 合併並從 `main` 部署；登入改經 CY Web 單一登入。D1 已套用 `0001`～`0004`。Vercel 抓價服務已連線（V1.3.2 時使用者實測 momo、飛比蝦皮查得到結果）。
-- V1.4.0 內容：介面改版（統一查價、三平台售價比價、單張多線走勢圖、待確認頁、手動比價），見 [`WO-1.4.0.md`](docs/work-orders/WO-1.4.0.md)。專案規則目前為 governance 2.3.66。
+- 正式站：**V1.6.1（Build 0）**（https://price.chihyuancm.com/），2026-11-28 由 CYapps #653 合併，經發布分支 `deploy/cypricedesk-production`（governance 2.3.68，#654）部署；D1 已套用 `0001`～`0006`。V1.7.0（#655）審查通過，待合併部署。
+- V1.4.0 內容：介面改版（統一查價、三平台售價比價、單張多線走勢圖、待確認頁、手動比價），見 [`WO-1.4.0.md`](docs/work-orders/WO-1.4.0.md)。專案規則目前為 governance 2.3.68。
 
 ## 待辦
 
@@ -28,7 +28,7 @@
 ### V1.6.0 Grok Bot 建檔補完與候選規格判讀（見 [`docs/GROK_BOT_DESIGN.md`](docs/GROK_BOT_DESIGN.md)）
 
 - [x] 使用者在 Grok 手動試 1530-1：可開 momo 與酷澎商品頁、選規格、讀到價格（2026-11-27）。
-- [ ] 部署後確認實際 Grok routine 可接收 webhook，並帶憑證呼叫價格觀測室 API（2026-11-28 V1.6.0 已部署；首次派工失敗、Grok 未收到請求，Build 1 加上失敗原因顯示）。
+- [x] 部署後確認實際 Grok routine 可接收 webhook，並帶憑證呼叫價格觀測室 API（2026-11-28：首次因 secret 設定錯誤失敗，Build 1 加上失敗原因顯示；使用者修正 secret 後派工成功）。
 - [x] `governance/*` PR：`PROJECT_RULES.md` 寫明 Grok 機器憑證只能寫任務與待確認資料表、稽核方式、憑證保管與輪替（CYapps #650）。
 - [x] V1.6.0 試點實作，2026-11-28 審查通過。工作單 [`WO-1.6.0.md`](docs/work-orders/WO-1.6.0.md)（試點：momo、酷澎；Grok 不自行搜尋）。
 - [ ] 操作紀錄的 Grok 動作帶商品名稱；Grok 模組程式風格整理（WO-1.6.0 審查建議）。

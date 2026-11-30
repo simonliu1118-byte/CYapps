@@ -76,10 +76,16 @@ async function list(DB) {
   const manual = new Map();
   for (const r of (await DB.prepare('SELECT * FROM manual_comparisons').all()).results) manual.set(r.product_id, [...(manual.get(r.product_id) || []), toManual(r)]);
   const pending = new Map((await DB.prepare("SELECT product_id, COUNT(*) n FROM latest_candidates WHERE grp='pending' GROUP BY product_id").all()).results.map(r => [r.product_id, r.n]));
+  const latest = new Map((await DB.prepare(`WITH history AS (
+    SELECT product_id,momo_status,feebee_status,
+      max(CASE WHEN momo_status IN ('ok','no_match','no_price') THEN finished_at END) OVER (PARTITION BY product_id) AS momoAt,
+      max(CASE WHEN feebee_status IN ('ok','no_match','no_price') THEN finished_at END) OVER (PARTITION BY product_id) AS feebeeAt,
+      row_number() OVER (PARTITION BY product_id ORDER BY started_at DESC,rowid DESC) AS n FROM tracked_runs)
+    SELECT * FROM history WHERE n=1`).all()).results.map(row=>[row.product_id,row]));
   const today = dayOf(new Date().toISOString());
   return products.map(p => {
     const platforms = compareAll({myPrices: p.myPrices, pricesBy: samePrices(same.get(p.id) || []), manual: manual.get(p.id) || [], today});
-    return {...p, platforms, attention: attentionOf(platforms), pendingCount: pending.get(p.id) || 0};
+    return {...p, freshness:latest.get(p.id) ?? null, platforms, attention: attentionOf(platforms), pendingCount: pending.get(p.id) || 0};
   });
 }
 
@@ -116,7 +122,8 @@ export async function handleTrackingApi(request, env, url, actor) {
     if (path === '/api/tracked' && method === 'POST') {
       const body = await readBody(request);
       const input = validated(body);
-      const id = crypto.randomUUID();
+      const id = body.requestId ?? crypto.randomUUID();
+      if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)) throw new ApiError(400,'新增識別碼無效');
       const now = new Date().toISOString();
       const nextRunAt = randomRunTime(Date.now(), 0, 7);
       const statements = [
@@ -134,7 +141,13 @@ export async function handleTrackingApi(request, env, url, actor) {
         if (input.myPrices[p] !== null) statements.push(DB.prepare('INSERT INTO my_price_changes (product_id,platform,at,actor_employee_id,actor_name,old_price,new_price,note) VALUES (?,?,?,?,?,NULL,?,?)').bind(id, p, now, actor.employeeId, actor.displayName, input.myPrices[p], '建立追蹤商品'));
       }
       statements.push(auditStmt(DB, actor, now, 'tracked.create', id, null, auditFields(input)));
-      await DB.batch(statements);
+      try { await DB.batch(statements); }
+      catch (error) {
+        if (!body.requestId) throw error;
+        const existing=await DB.prepare('SELECT * FROM tracked_products WHERE id=? AND created_by=? AND deleted_at IS NULL').bind(id,actor.employeeId).first();
+        if (!existing) throw error;
+        return json({product:toTracked(existing)});
+      }
       return json({product: toTracked(await getProduct(DB, id))}, 201);
     }
 
@@ -241,7 +254,7 @@ export async function handleTrackingApi(request, env, url, actor) {
     }
 
     if (part === 'judgments' && (method === 'PUT' || method === 'DELETE')) {
-      const body = method === 'PUT' ? await readBody(request) : {source: url.searchParams.get('source'), listingKey: url.searchParams.get('listingKey')};
+      const body = method === 'PUT' ? await readBody(request) : {source: url.searchParams.get('source'), listingKey: url.searchParams.get('listingKey'),runId:url.searchParams.get('runId') ?? undefined};
       return await writeJudgment(DB, actor, id, method, body);
     }
   } catch (error) {
@@ -258,6 +271,8 @@ export async function writeJudgment(DB, actor, id, method, body, expectedResult)
   const product = toTracked(row);
   const candidate = await DB.prepare('SELECT * FROM latest_candidates WHERE product_id=? AND source=? AND listing_key=?').bind(id, body.source, String(body.listingKey ?? '')).first();
   if (!candidate) throw new ApiError(404, '找不到這筆候選商品，請重新查價');
+  if (body.runId!==undefined && body.runId!==candidate.run_id) throw conflict();
+  const guard=DB.prepare("SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM latest_candidates WHERE product_id=? AND source=? AND listing_key=? AND run_id=?) THEN json('stale_candidate') ELSE 1 END").bind(id,body.source,candidate.listing_key,candidate.run_id);
   const old = await DB.prepare('SELECT * FROM listing_judgments WHERE product_id=? AND source=? AND listing_key=?').bind(id, body.source, candidate.listing_key).first();
   const entity = `${id}:${body.source}:${candidate.listing_key}`;
   const now = new Date().toISOString();
@@ -274,7 +289,7 @@ export async function writeJudgment(DB, actor, id, method, body, expectedResult)
   parsed = {...result.parsed, quantity: result.quantity, unit: result.unit, reason: result.reason};
   const regroup = DB.prepare('UPDATE latest_candidates SET grp=?, parsed_json=? WHERE product_id=? AND source=? AND listing_key=?').bind(group, JSON.stringify(parsed), id, body.source, candidate.listing_key);
   if (method === 'DELETE') {
-    await DB.batch([
+    await DB.batch([guard,
       DB.prepare('DELETE FROM listing_judgments WHERE product_id=? AND source=? AND listing_key=?').bind(id, body.source, candidate.listing_key), regroup,
       auditStmt(DB, actor, now, 'judgment.delete', entity, before, null)
     ]);
@@ -308,7 +323,7 @@ export async function writeJudgment(DB, actor, id, method, body, expectedResult)
     }
     reviewWrites.push(auditStmt(DB,actor,now,'grok.review',task.id,null,{...label,...review}));
   }
-  await DB.batch([...reviewWrites,
+  await DB.batch([guard,...reviewWrites,
     DB.prepare(`INSERT INTO listing_judgments (product_id,source,listing_key,verdict,package_quantity,package_unit,title_snapshot,decided_at,decided_by) VALUES (?,?,?,?,?,?,?,?,?)
       ON CONFLICT(product_id,source,listing_key) DO UPDATE SET verdict=excluded.verdict,package_quantity=excluded.package_quantity,package_unit=excluded.package_unit,title_snapshot=excluded.title_snapshot,decided_at=excluded.decided_at,decided_by=excluded.decided_by`)
       .bind(id, body.source, candidate.listing_key, judgment.verdict, judgment.packageQuantity, judgment.packageUnit, judgment.titleSnapshot, now, actor.employeeId),

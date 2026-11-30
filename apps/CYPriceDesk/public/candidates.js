@@ -56,17 +56,17 @@ export const candidateTable = (rows, productId) => `<div class="table-wrap"><tab
     <td class="candidate-result">${resultHtml(c.grok)}</td>
     <td class="candidate-operation">${candidateActions(c)}</td></tr>`).join('')}</tbody></table></div>`;
 
-export const candidateTasks = (id, name, canSend, canClear) => `<div class="candidate-grok" data-grok-product="${esc(id)}" data-product-name="${esc(name)}" data-can-send="${canSend}">
+export const candidateTasks = (id, name, canSend, canClear) => `<div class="candidate-grok" data-grok-product="${esc(id)}" data-product-name="${esc(name)}" data-can-send="${Boolean(canSend)}" data-count="${Number(canSend)}">
   <div class="grok-toolbar">
     <div class="toolbar-group">
       <button class="btn primary" type="button" data-grok-judge disabled>交給 Grok 判讀</button>
       <button class="btn" type="button" data-grok-select hidden aria-pressed="false">選擇候選</button>
       <small data-grok-config hidden>Grok 尚未設定</small>
     </div>
-    <div class="toolbar-group">
+    <details class="batch-tools"><summary>更多操作</summary>
       <button class="btn quiet" type="button" data-grok-batches hidden>管理批次</button>
       ${canClear ? '<button class="btn quiet clear-pending" type="button" data-clear-pending>清除全部待確認</button>' : ''}
-    </div>
+    </details>
   </div>
   <small data-grok-selection-hint hidden>勾選要送的 momo、酷澎候選。全不勾時，送該商品待確認與其他包裝的候選。</small>
   <div data-grok-tasks></div></div>`;
@@ -138,7 +138,7 @@ function openJudgment(context, grok) {
 packForm.addEventListener('submit', async e => {
   e.preventDefault();
   const {product, c, onDone, grok} = pending, f = packForm.elements;
-  const body = {source:c.source, listingKey:c.listingKey, verdict:f.verdict.value,
+  const body = {source:c.source, listingKey:c.listingKey, runId:c.runId, verdict:f.verdict.value,
     packageQuantity:Number(f.quantity.value), packageUnit:f.unit.value};
   if (grok) Object.assign(body, {grokTaskId:c.grok.taskId, price:f.price.value === '' ? null : Number(f.price.value)});
   try {
@@ -194,10 +194,11 @@ function renderSelection(box) {
   options.textContent = selecting ? '取消選擇' : '選擇候選';
   box.querySelector('[data-grok-selection-hint]').hidden = !selecting;
   panel.querySelectorAll('.grok-pick').forEach(cell => { cell.hidden = !selecting; });
+  box.querySelector('.batch-tools').hidden = !box.querySelector('[data-clear-pending]') && box.querySelector('[data-grok-batches]').hidden;
   const count = selecting ? panel.querySelectorAll('.grok-selection input:checked').length : 0;
   const send = box.querySelector('[data-grok-judge]');
   send.disabled = !allowed || (box.dataset.canSend!=='true' && !count);
-  send.textContent = count ? `交給 Grok 判讀（${count} 筆）` : '交給 Grok 判讀';
+  send.textContent = count ? `交給 Grok 判讀（${count} 筆）` : `交給 Grok 判讀（${box.dataset.count} 筆）`;
 }
 
 const batchesDialog = $('grok-batches-dialog');
@@ -276,6 +277,8 @@ export function bindJudging(root, onDone) {
       if (active) timer = setTimeout(check, 5000);
     }
   };
+  window.addEventListener('focus',check);
+  document.addEventListener('visibilitychange',()=>{if (!document.hidden) check();});
   pollers.set(root, check);
   root.addEventListener('change', e => {
     if (e.target.closest('.grok-selection')) renderSelection(e.target.closest('.panel').querySelector('[data-grok-product]'));
@@ -324,8 +327,8 @@ export function bindJudging(root, onDone) {
       if (action === 'delete' || action === 'recheck') return openCandidateAction(context, action);
       if (action === 'correct' || action === 'other_package') return openJudgment(context, action === 'correct');
       if (action === 'approve') await api('POST', itemPath(c) + '/approve');
-      else if (action === 'restore') await api('DELETE', judgmentPath(product) + `?source=${c.source}&listingKey=${encodeURIComponent(c.listingKey)}`);
-      else await api('PUT', judgmentPath(product), {source:c.source, listingKey:c.listingKey, verdict:action});
+      else if (action === 'restore') await api('DELETE', judgmentPath(product) + `?source=${c.source}&listingKey=${encodeURIComponent(c.listingKey)}&runId=${encodeURIComponent(c.runId)}`);
+      else await api('PUT', judgmentPath(product), {source:c.source, listingKey:c.listingKey, runId:c.runId, verdict:action});
       await onDone();
       toast(action === 'restore' ? '已恢復' : '已記錄判斷');
     } catch (error) {

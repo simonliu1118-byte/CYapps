@@ -245,3 +245,18 @@ test('排程：只在時間窗內、一次只處理 1 個到期商品、查完 7
   const run = a.sql.prepare('SELECT * FROM tracked_runs WHERE product_id=?').get(ids[2]);
   assert.deepEqual([run.momo_status, run.feebee_status], ['rate_limited', 'ok']);
 });
+
+test('百件清單：重送新增、待確認摘要、舊輪次人工判斷',async t=>{
+  const a=await setup();
+  t.after(a.fetcher.restore);
+  const requestId=crypto.randomUUID();
+  await a.call('POST','/api/tracked',{...product,requestId});
+  await a.call('POST','/api/tracked',{...product,requestId});
+  assert.equal(a.sql.prepare('SELECT COUNT(*) n FROM tracked_products').get().n,1);
+  a.sql.prepare("INSERT INTO latest_candidates(product_id,source,listing_key,title,grp,parsed_json,run_id) VALUES (?,'momo','A','新包裝','pending','{}','new')").run(requestId);
+  assert.equal((await a.call('PUT','/api/tracked/'+requestId+'/judgments',{source:'momo',listingKey:'A',runId:'old',verdict:'same'})).status,409);
+  assert.deepEqual(await (await a.call('GET','/api/pending?view=count')).json(),{count:1});
+  const groups=await (await a.call('GET','/api/pending?view=groups')).json();
+  assert.equal(groups.products[0].count,1);
+  assert.equal(groups.products[0].candidates,undefined);
+});

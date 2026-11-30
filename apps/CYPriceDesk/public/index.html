@@ -55,12 +55,13 @@
     <main class="page" id="tracked" hidden>
       <section id="tracked-list-view" class="sections">
         <div class="toolbar">
-          <div class="toolbar-group"><label class="search"><input id="tr-search" type="search" placeholder="搜尋名稱或型號" aria-label="搜尋追蹤商品"></label><select id="tr-sort" aria-label="排序"><option value="attention">最需要注意</option><option value="name">名稱</option><option value="last">上次查價</option></select></div>
-          <div class="toolbar-group"><div class="segmented" role="group" aria-label="篩選"><button class="selected" data-tr-filter="all" type="button">全部</button><button data-tr-filter="attention" type="button">需注意</button><button data-tr-filter="pending" type="button">有待確認</button><button data-tr-filter="inactive" type="button">已停用</button></div><button class="btn primary" id="tr-add" type="button">新增追蹤商品</button></div>
+          <div class="toolbar-group"><label class="search"><input id="tr-search" type="search" placeholder="品號、品名、型號或規格" aria-label="搜尋追蹤商品"></label><select id="tr-sort" aria-label="排序"><option value="attention">最需要注意</option><option value="name">名稱</option><option value="last">上次查價</option></select></div>
+          <div class="toolbar-group"><div class="segmented" role="group" aria-label="篩選"><button class="selected" data-tr-filter="all" type="button">全部</button><button data-tr-filter="attention" type="button">需注意</button><button data-tr-filter="pending" type="button">有待確認</button><button data-tr-filter="failed" type="button">查價異常</button><button data-tr-filter="inactive" type="button">已停用</button></div><button class="btn primary" id="tr-add" type="button">新增追蹤商品</button></div>
         </div>
         <section id="grok-drafts" class="panel" hidden><div class="panel-head"><h2>Grok 補完</h2></div><div id="grok-draft-list"></div></section>
         <div id="tr-list"></div>
       </section>
+      <aside id="review-pane" class="panel" hidden></aside>
       <section id="tracked-detail-view" class="sections" hidden></section>
     </main>
 

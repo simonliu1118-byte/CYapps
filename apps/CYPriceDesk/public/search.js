@@ -66,17 +66,18 @@ async function run() {
     await loadRules([...new Set(products.map(p => p.source))]);
     classify();
     render();
-  } finally { busy = false; $('s-submit').disabled = false; }
+  } catch (error) { $('s-status').textContent = error.message + '，請重新查價'; } finally { busy = false; $('s-submit').disabled = false; }
 }
 $('s-form').addEventListener('submit', e => { e.preventDefault(); run(); });
 
 $('s-more').onclick = async () => {
   $('s-more').disabled = true;
-  await fetchSource('momo', momoPage + 1);
-  await loadRules(['momo']);
-  classify();
-  render();
-  $('s-more').disabled = false;
+  try {
+    await fetchSource('momo', momoPage + 1);
+    await loadRules(['momo']);
+    classify();
+    render();
+  } catch (error) { toast(error.message + '，請重試'); } finally { $('s-more').disabled = false; }
 };
 
 async function loadRules(sources) {
@@ -159,7 +160,7 @@ $('s-body').addEventListener('click', async e => {
   const p = effective[Number(button.closest('tr').dataset.i)];
   try {
     if (button.dataset.act === 'spec') openEditor(p);
-    else if (button.dataset.act === 'track') openTrackedForm({name: p.title, keyword, model: p.model, quantity: p.quantity, unit: p.unit});
+    else if (button.dataset.act === 'track') openTrackedForm({name: p.title, keyword, attributes:p.attributes, model: p.model, quantity: p.quantity, unit: p.unit});
     else await saveRule(p, {model: p.model, quantity: p.quantity, unit: p.unit, attributes: p.attributes, decision: p.excluded ? 'include' : 'exclude'});
   } catch (error) { toast(error.message); }
 });

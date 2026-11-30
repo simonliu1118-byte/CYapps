@@ -332,3 +332,42 @@ dialog::backdrop { background: var(--backdrop); }
   .tracked-table tbody td[data-mobile-label]::before { content: attr(data-mobile-label) " "; color: var(--text-muted); }
   .tracked-table tbody td.num { text-align: left; }
 }
+
+.pager,.pending-link {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.pager {margin:12px 0}
+.pager button, .pending-link {padding:8px 12px}
+.pending-link {text-decoration:none;color:var(--text)}
+.pending-link span {color:var(--accent)}
+.pending-link small {color:var(--text-muted)}
+.mobile-detail {display:none}
+#review-pane .candidate-table {min-width:0}
+#review-pane .candidate-table thead {display:none}
+#review-pane .candidate-table tr,#review-pane .candidate-table td:not([hidden]) {display:block;width:auto}
+#review-pane .candidate-actions {justify-content:flex-end}
+@media(min-width:1000px){
+ #tracked.reviewing {grid-template-columns:minmax(0, 2fr) minmax(315px,1fr);align-items:start}
+ #review-pane {position:sticky;top:62px;max-height:calc(100dvh - 70px);overflow:auto}
+ .reviewing .tracked-table {min-width:0!important}
+ .reviewing .tracked-table :is(th,td):nth-child(n+8),.reviewing .tracked-spec {display:none}
+ .tracked-table :is(td,th){padding:6px 8px}
+}
+@media(max-width:999px){.reviewing #tracked-list-view {display:none}}
+@media(max-width:680px){
+ #s-table,#s-table tbody,#s-table tr {display:block;min-width:0}
+ #s-table thead {display:flex;flex-wrap:wrap}
+ #s-table thead tr {display:flex}
+ #s-table th:not(:has(button)){display:none}
+ #s-table tbody tr {display:grid;grid-template-columns:minmax(0,1fr) auto;padding:9px;border-bottom:1px solid var(--border)}
+ #s-table td {border:0;padding:4px;width:auto;min-width:0}
+ #s-table td:nth-child(2),#s-table td:last-child {grid-column:1/-1}
+ #s-table td:nth-child(3){grid-row:1;grid-column:2}
+ #s-table .row-actions {flex-wrap:wrap}
+ .tracked-table tbody tr .platform-cell:not(.worst),.tracked-table tbody td:nth-child(8),.tracked-table tbody td:nth-child(9){display:none}
+ .tracked-table .pcell {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+ .mobile-detail {display:block;font-size:13px;margin-top:8px}
+ .tracked-table .tracked-delete {text-align:right}
+ .tracked-table .tracked-delete summary {cursor:pointer}
+}
+.detail-jumps {display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.detail-jumps button,.pager button,.batch-tools summary {cursor:pointer;background:var(--surface);color:var(--accent);border:1px solid var(--border);border-radius:6px;padding:6px 10px}
+#pcards,#chart-box,#history-panel {scroll-margin-top:70px}
