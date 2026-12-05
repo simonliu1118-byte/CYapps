@@ -20,6 +20,7 @@ internal sealed class SyncIssuesForm : Form
     private CloudWorkItemCursor? nextWorkItemCursor;
     private Settings? cloudReadSettings;
     private string cloudReadNotice = string.Empty;
+    private string allowanceReadNotice = string.Empty;
     private readonly LocalRepository repository;
     private readonly InvoiceSyncIssueStore issueStore;
     private readonly InvoiceSyncStateStore stateStore;
@@ -103,7 +104,7 @@ internal sealed class SyncIssuesForm : Form
         Shown += async (_, _) =>
         {
             FitToRows();
-            if (!startupSmokeTest && processing) await LoadCloudWorkItemsAsync(reset: true);
+            if (!startupSmokeTest && processing) await LoadCloudWorkItemsAsync(reset: true, refreshAllowances: true);
         };
         FormClosing += (_, _) => lifetime.Cancel();
     }
@@ -120,7 +121,7 @@ internal sealed class SyncIssuesForm : Form
         reload.Click += async (_, _) =>
         {
             if (manualReviewBusy) return;
-            if (processing) await LoadCloudWorkItemsAsync(reset: true);
+            if (processing) await LoadCloudWorkItemsAsync(reset: true, refreshAllowances: true);
             else ReloadAll();
         };
         reportCrossDevice.Click += async (_, _) => await ReportCrossDeviceAsync();
@@ -239,12 +240,13 @@ internal sealed class SyncIssuesForm : Form
         cloudReadNotice = notice;
     }
 
-    private async Task LoadCloudWorkItemsAsync(bool reset)
+    private async Task LoadCloudWorkItemsAsync(bool reset, bool refreshAllowances = false)
     {
         if (!processing || manualReviewBusy || lifetime.IsCancellationRequested || !reset && nextWorkItemCursor is null) return;
         var requested = repository.Settings.LoadOrCreate();
         if (!CanReadCloudWorkItems(requested))
         {
+            allowanceReadNotice = string.Empty;
             ClearCloudWorkItems(string.Empty);
             SetLoading(false);
             return;
@@ -261,6 +263,8 @@ internal sealed class SyncIssuesForm : Form
         SetLoading(true);
         try
         {
+            if (refreshAllowances) await RefreshPendingAllowancesAsync(requested);
+            if (IsDisposed || lifetime.IsCancellationRequested || !SameWorkItemScope(requested)) return;
             using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
             var client = new CloudWorkItemClient(http, new Uri(requested.CloudBaseUrl),
                 repository.Settings.CloudDeviceToken(requested), requested.CloudWorkspaceId);
@@ -301,6 +305,23 @@ internal sealed class SyncIssuesForm : Form
                 SetManualReviewBusy(false);
                 SetLoading(false);
             }
+        }
+    }
+
+    private async Task RefreshPendingAllowancesAsync(Settings requested)
+    {
+        if (!SameWorkItemScope(requested)) return;
+        allowanceReadNotice = string.Empty;
+        try
+        {
+            await repository.Connections.RefreshPendingCloudAllowancesAsync(lifetime.Token);
+        }
+        catch (Exception error) when (error is not OperationCanceledException || !lifetime.IsCancellationRequested)
+        {
+            IssueDiagnosticLog.RecordProblem(error, "SyncIssuesForm.RefreshPendingAllowances");
+            allowanceReadNotice = error is CloudApiException { Code: "PENDING_ALLOWANCE_REFRESH_UNSUPPORTED" }
+                ? "雲端版本尚未支援折讓重新整理"
+                : "待核准折讓未能更新，請重新整理";
         }
     }
 
@@ -622,7 +643,8 @@ internal sealed class SyncIssuesForm : Form
                     };
             var unresolved = issues.Count(issue => issue.ResolvedUtc is null);
             summary.Text = processing ? $"處理中：{list.Items.Count} 項" +
-                (cloudReadNotice.Length == 0 ? string.Empty : "｜" + cloudReadNotice)
+                (cloudReadNotice.Length == 0 ? string.Empty : "｜" + cloudReadNotice) +
+                (allowanceReadNotice.Length == 0 ? string.Empty : "｜" + allowanceReadNotice)
                 : $"尚未解決：{unresolved} 項｜開立失敗：{failed.Count} 筆";
             moreWorkItems.Visible = processing && nextWorkItemCursor is not null;
             moreWorkItems.Enabled = !manualReviewBusy;

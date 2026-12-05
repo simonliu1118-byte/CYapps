@@ -12,6 +12,7 @@ async function bundle(path){
   Buffer.from(b.outputFiles[0].text).toString("base64"));
 }
 const {handleAllowances:handle}=await bundle("allowances-route.ts");
+const {handleRuntimeSync}=await bundle("runtime-sync.ts");
 const {approveCloudAllowanceAfterOfficialProof:approve}=
  await bundle("allowance-manager-approval.ts");
 const {reserveApprovedCloudAllowanceNumber:reserve}=
@@ -226,6 +227,23 @@ try{
  const testOnProd=await call({...environmentEmployee,APP_ENV:"production"},"create",{...input(testOnProdId),workspaceId:undefined,deviceId:undefined});
  assert.equal(testOnProd.status,200,JSON.stringify(testOnProd));
  assert.equal(environmentSql.prepare("SELECT environment FROM allowance_applications WHERE application_id=?").get(testOnProdId).environment,"test");
+ const runtimeEnv={...environmentManager,API_VERSION:"1",IDENTITY_AUTHORITY:{invalidateCache:async body=>{
+  assert.deepEqual(body.authorities,[]);
+  return {workspaceId:"identity_workspace",applicationId:"CYINVOICE",available:true,invalidated:[]};
+ }}};
+ const pending=async (environment,token=rawDevB)=>handleRuntimeSync(
+  new Request("https://fake.invalid/v1/runtime/sync",{method:"POST",headers:{authorization:"Bearer "+token},
+   body:JSON.stringify({synchronize:false,authorities:[],pendingAllowanceEnvironment:environment})}),runtimeEnv,
+  {waitUntil(){assert.fail("Pending refresh cannot schedule financial execution");}});
+ const testPending=await (await pending("test")).json();
+ assert.equal(testPending.pendingAllowanceRefresh,true);
+ assert.deepEqual(testPending.allowances.map(row=>row.application_id),[testOnProdId]);
+ assert.equal(testPending.allowances[0].originalInvoiceNumber,invoice);
+ assert.ok(!("allowanceEvents" in testPending)&&!("allowanceCursors" in testPending));
+ assert.deepEqual((await (await pending("production")).json()).allowances.map(row=>row.application_id),[prodId]);
+ assert.equal((await pending("test","cydev_"+"c".repeat(64))).status,401);
+ assert.equal((await pending("other")).status,400);
+ assert.equal(prodProvider.calls.length,0,"Refreshing cross-device pending work never calls AMEGO");
 
  } finally {environmentFixture.close();}
 

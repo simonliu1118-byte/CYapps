@@ -6,6 +6,56 @@ import { usesCyId, cyIdBinding, cyIdDevice, CyIdError, type CyIdEnv } from "./cy
 
 interface Env extends AllowanceExecutionEnv { API_VERSION: string }
 
+const pendingAllowanceLimit = 25;
+
+// Share the existing minimum display references between scheduled and manual reads.
+async function addAllowanceReferences(env: Env, workspaceId: string, projections: Array<Record<string, unknown>>) {
+  if (env.COMPANY_SETTINGS_KEY_HEX && projections.length) {
+    const keys=JSON.stringify(projections.map(x=>x.application_id));
+    const references=await Promise.all([
+      env.DB.prepare(`SELECT f.application_id,f.request_hash,f.template_ciphertext AS ciphertext,'issue' AS operation
+        FROM allowance_frozen_requests f WHERE f.workspace_id=?1
+        AND f.application_id IN (SELECT value FROM json_each(?2)) LIMIT 150`).bind(workspaceId,keys).all<Record<string,string>>(),
+      env.DB.prepare(`SELECT application_id,request_hash,frozen_ciphertext AS ciphertext,'void' AS operation
+        FROM allowance_void_requests WHERE workspace_id=?1
+        AND application_id IN (SELECT value FROM json_each(?2)) LIMIT 150`).bind(workspaceId,keys).all<Record<string,string>>()
+    ]);
+    for(const ref of references.flatMap(x=>x.results) as Array<Record<string,string>>){
+      const row=projections.find(x=>x.application_id===ref.application_id&&x.operation===ref.operation);
+      if(!row)continue;
+      try{
+        const field=(ref.operation==="issue"?"allowance-frozen/":"allowance-void/")+ref.application_id+"/"+ref.request_hash;
+        const frozen=JSON.parse(await decryptCompanyBusinessData(env.COMPANY_SETTINGS_KEY_HEX,workspaceId,field,ref.ciphertext));
+        const number=ref.operation==="void"?frozen.originalInvoiceNumber:JSON.parse(frozen.templateJson).ProductItem?.[0]?.OriginalInvoiceNumber;
+        if(typeof number==="string"&&/^[A-Z]{2}\d{8}$/.test(number))row.originalInvoiceNumber=number;
+        if(ref.operation==="void"&&typeof frozen.allowanceNumber==="string")row.allowanceNumber=frozen.allowanceNumber;
+      }catch{row.referenceError="ALLOWANCE_REFERENCE_UNAVAILABLE";}
+    }
+  }
+}
+
+async function readPendingAllowances(env: Env, workspaceId: string, environment: "test" | "production") {
+  // Each read uses the existing Workspace/status/updated_at index. Merge
+  // the first page of each pending status without traversing closed history.
+  const pages = await Promise.all(["open", "review"].map(status => env.DB.prepare(`
+    SELECT application_id, environment, status, execution_state, last_error, request_id, updated_at
+    FROM allowance_applications
+    WHERE workspace_id=?1 AND status=?2 AND environment=?3
+      AND execution_state='processing' AND returned_at IS NULL
+    ORDER BY updated_at DESC, application_id
+    LIMIT ?4`)
+    .bind(workspaceId, status, environment, pendingAllowanceLimit).all<{
+      application_id: string; updated_at: string; environment: string; status: string;
+      execution_state: string; last_error: string; request_id: string | null;
+    }>()));
+  const rows = pages.flatMap(page => page.results)
+    .sort((a, b) => b.updated_at.localeCompare(a.updated_at) || a.application_id.localeCompare(b.application_id))
+    .slice(0, pendingAllowanceLimit)
+    .map(({ updated_at, ...row }) => ({ ...row, operation: "issue", progress: "待主管核准" }));
+  await addAllowanceReferences(env, workspaceId, rows);
+  return rows;
+}
+
 export async function handleRuntimeSync(request: Request, env: Env, context?:ExecutionContext): Promise<Response | null> {
   if (request.method !== "POST" || new URL(request.url).pathname !== "/v1/runtime/sync") return null;
   const requestId = crypto.randomUUID();
@@ -17,9 +67,13 @@ export async function handleRuntimeSync(request: Request, env: Env, context?:Exe
   const respond = () => Response.json(result, { headers: { "cache-control": "no-store" } });
   // Return only terminal self-state. Provider state must never hide an explicit revoke.
   if (self.status === "revoked" || self.workspaceStatus !== "active") return respond();
-  let body: { synchronize?: boolean; authorities?: unknown[]; allowanceIds?:string[]; allowanceIssueCursor?:string; allowanceVoidCursor?:string;allowanceEventCursor?:number };
+  let body: { synchronize?: boolean; authorities?: unknown[]; allowanceIds?:string[]; allowanceIssueCursor?:string; allowanceVoidCursor?:string;allowanceEventCursor?:number; pendingAllowanceEnvironment?: unknown };
   try { body = await request.json(); } catch { return Response.json({ ok: false }, { status: 400 }); }
   if (!body || typeof body.synchronize !== "boolean" || !Array.isArray(body.authorities) || body.authorities.length > 10_000)
+    return Response.json({ ok: false }, { status: 400 });
+  const pendingEnvironment = body.pendingAllowanceEnvironment;
+  if (pendingEnvironment !== undefined &&
+      ((pendingEnvironment !== "test" && pendingEnvironment !== "production") || body.synchronize || body.authorities.length !== 0))
     return Response.json({ ok: false }, { status: 400 });
   try {
     if (usesCyId(env)) {
@@ -48,30 +102,8 @@ export async function handleRuntimeSync(request: Request, env: Env, context?:Exe
           .bind(binding.workspaceId,cursor(body.allowanceVoidCursor)).all<Record<string,unknown>>();
         result.allowances=[...new Map([...known.results,...issue.results,...voids.results]
           .map(row=>[`${row.operation}:${row.application_id}`,row])).values()];
-        // Display references only, in two bounded indexed reads. No official API queries or new state owner.
-        const projections=result.allowances as Array<Record<string,unknown>>;
-        if(env.COMPANY_SETTINGS_KEY_HEX&&projections.length){
-          const keys=JSON.stringify(projections.map(x=>x.application_id));
-          const references=await Promise.all([
-            env.DB.prepare(`SELECT f.application_id,f.request_hash,f.template_ciphertext AS ciphertext,'issue' AS operation
-              FROM allowance_frozen_requests f WHERE f.workspace_id=?1
-              AND f.application_id IN (SELECT value FROM json_each(?2)) LIMIT 150`).bind(binding.workspaceId,keys).all<Record<string,string>>(),
-            env.DB.prepare(`SELECT application_id,request_hash,frozen_ciphertext AS ciphertext,'void' AS operation
-              FROM allowance_void_requests WHERE workspace_id=?1
-              AND application_id IN (SELECT value FROM json_each(?2)) LIMIT 150`).bind(binding.workspaceId,keys).all<Record<string,string>>()
-          ]);
-          for(const ref of references.flatMap(x=>x.results) as Array<Record<string,string>>){
-            const row=projections.find(x=>x.application_id===ref.application_id&&x.operation===ref.operation);
-            if(!row)continue;
-            try{
-              const field=(ref.operation==="issue"?"allowance-frozen/":"allowance-void/")+ref.application_id+"/"+ref.request_hash;
-              const frozen=JSON.parse(await decryptCompanyBusinessData(env.COMPANY_SETTINGS_KEY_HEX,binding.workspaceId,field,ref.ciphertext));
-              const number=ref.operation==="void"?frozen.originalInvoiceNumber:JSON.parse(frozen.templateJson).ProductItem?.[0]?.OriginalInvoiceNumber;
-              if(typeof number==="string"&&/^[A-Z]{2}\d{8}$/.test(number))row.originalInvoiceNumber=number;
-              if(ref.operation==="void"&&typeof frozen.allowanceNumber==="string")row.allowanceNumber=frozen.allowanceNumber;
-            }catch{row.referenceError="ALLOWANCE_REFERENCE_UNAVAILABLE";}
-          }
-        }
+        const projections = result.allowances as Array<Record<string, unknown>>;
+        await addAllowanceReferences(env, binding.workspaceId, projections);
         for(const row of projections){
           if(row.returnedAt)row.status="withdrawn";
           row.progress=row.status==="withdrawn"?"已退回":row.execution_state==="completed"?(row.operation==="void"?"已作廢":"已完成"):
@@ -88,7 +120,7 @@ export async function handleRuntimeSync(request: Request, env: Env, context?:Exe
         result.allowanceCursors={issue:issue.results.length===25?issue.results.at(-1)!.application_id:"",
           void:voids.results.length===25?voids.results.at(-1)!.application_id:""};
       }
-      if (body.synchronize) {
+      if (body.synchronize || pendingEnvironment !== undefined) {
         if (!env.IDENTITY_AUTHORITY) throw new CyIdError(503, "IDENTITY_CONFIGURATION_INVALID");
         const sync = await env.IDENTITY_AUTHORITY.invalidateCache({ workspaceId: binding.identityWorkspaceId,
           applicationId: binding.applicationId, authorities: body.authorities }) as Record<string, unknown>;
@@ -97,6 +129,12 @@ export async function handleRuntimeSync(request: Request, env: Env, context?:Exe
             || sync.invalidated.some(id => typeof id !== "string")) throw new CyIdError(502, "IDENTITY_RESPONSE_INVALID");
         result.permissions = { ok: sync.available, invalidated: sync.invalidated,
           ...(sync.available ? {} : { code: "ACCESS_DENIED" }) };
+        if (pendingEnvironment !== undefined && sync.available) {
+          if (env.ALLOWANCE_API_ENABLED !== "true" || Number(env.SCHEMA_VERSION) < 23)
+            throw new CyIdError(503, "ALLOWANCES_NOT_READY");
+          result.allowances = await readPendingAllowances(env, binding.workspaceId, pendingEnvironment);
+          result.pendingAllowanceRefresh = true;
+        }
       } else {
         const health = await env.IDENTITY!.fetch(new Request("https://cyid.private/v1/health", { signal: AbortSignal.timeout(4000) }));
         const status = await health.json<Record<string, unknown>>();
@@ -124,6 +162,7 @@ export async function handleRuntimeSync(request: Request, env: Env, context?:Exe
     delete result.binding;
     delete result.permissions;
     delete result.allowances;
+    delete result.pendingAllowanceRefresh;
     delete result.allowanceCursors;
     delete result.allowanceEvents;
     delete result.allowanceEventCursor;

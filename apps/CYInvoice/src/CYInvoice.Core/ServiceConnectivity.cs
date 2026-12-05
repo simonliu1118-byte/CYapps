@@ -22,6 +22,8 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
 {
     private readonly SemaphoreSlim checkGate = new(1, 1);
     private static readonly HttpClient SharedHttp = new() { Timeout = TimeSpan.FromSeconds(8) };
+    private static readonly HttpClient PendingAllowanceHttp = new(new HttpClientHandler { AllowAutoRedirect = false })
+        { Timeout = TimeSpan.FromSeconds(8) };
     private readonly HttpClient client = http ?? SharedHttp;
     public ServiceConnectionState? Current { get; private set; }
 
@@ -47,6 +49,21 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
         finally { checkGate.Release(); }
     }
 
+    public async Task RefreshPendingCloudAllowancesAsync(CancellationToken cancellationToken = default)
+    {
+        await checkGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var current = settings.LoadOrCreate();
+            if (baseDirectory is null || current.CloudMode != CloudModes.CloudPreferred ||
+                current.CloudIdentityProvider != "CYID" || !current.CloudEmployeeAuthorityReady ||
+                settings.CyIdConfiguration(current) is null)
+                throw new InvalidOperationException("雲端折讓同步尚未完成裝置設定。");
+            await CheckCloudAsync(current, cancellationToken, pendingAllowancesOnly: true).ConfigureAwait(false);
+        }
+        finally { checkGate.Release(); }
+    }
+
     private async Task<ServiceConnectionState> CheckCoreAsync(CancellationToken cancellationToken)
     {
         var current = settings.LoadOrCreate();
@@ -65,9 +82,9 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
             cloudRequired, ame.Result.Problem, cloud.Result.Problem, rejected);
     }
 
-    private async Task CheckCloudAsync(Settings current, CancellationToken cancellationToken)
+    private async Task CheckCloudAsync(Settings current, CancellationToken cancellationToken, bool pendingAllowancesOnly = false)
     {
-        var synchronize = current.CloudMode == CloudModes.CloudPreferred && current.CloudEmployeeAuthorityReady;
+        var synchronize = !pendingAllowancesOnly && current.CloudMode == CloudModes.CloudPreferred && current.CloudEmployeeAuthorityReady;
         if (synchronize && cyIdOffline is not null) await cyIdOffline.AuthorityGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -91,9 +108,13 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
             using var cursors = JsonDocument.Parse(string.IsNullOrEmpty(savedCursors) ? "{}" : savedCursors);
             var issueCursor = cursors.RootElement.TryGetProperty("issue", out var ic) ? ic.GetString() ?? "" : "";
             var voidCursor = cursors.RootElement.TryGetProperty("void", out var vc) ? vc.GetString() ?? "" : "";
-            request.Content = JsonContent.Create(new { synchronize, authorities, allowanceIds,
-                allowanceIssueCursor = issueCursor, allowanceVoidCursor = voidCursor,allowanceEventCursor });
-            using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            request.Content = pendingAllowancesOnly
+                ? JsonContent.Create(new { synchronize = false, authorities = Array.Empty<object>(),
+                    pendingAllowanceEnvironment = Environments.ToCloud(current.Environment) })
+                : JsonContent.Create(new { synchronize, authorities, allowanceIds,
+                    allowanceIssueCursor = issueCursor, allowanceVoidCursor = voidCursor, allowanceEventCursor });
+            var transport = pendingAllowancesOnly ? http ?? PendingAllowanceHttp : client;
+            using var response = await transport.SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
                 throw new CloudApiException("RUNTIME_SYNC_UNSUPPORTED",
                     "雲端版本尚未提供裝置／權限合併同步。請先更新 Cloud，再測試新同步功能。", response.StatusCode);
@@ -103,7 +124,9 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
             var latest = settings.LoadOrCreate();
             if (latest.CloudWorkspaceId != current.CloudWorkspaceId || latest.CloudDeviceId != current.CloudDeviceId
                 || latest.CloudMode != current.CloudMode || latest.CloudIdentityProvider != current.CloudIdentityProvider
-                || latest.CloudBaseUrl != current.CloudBaseUrl || settings.CloudDeviceToken(latest) != settings.CloudDeviceToken(current))
+                || latest.CloudBaseUrl != current.CloudBaseUrl || settings.CloudDeviceToken(latest) != settings.CloudDeviceToken(current)
+                || pendingAllowancesOnly && (latest.Environment != current.Environment ||
+                    latest.ProductionInvoice != current.ProductionInvoice || !latest.CloudEmployeeAuthorityReady))
                 throw new InvalidDataException("同步期間裝置／Workspace 綁定已變更，請重新確認。");
             var root = json.RootElement;
             if (!root.GetProperty("ok").GetBoolean()) throw new InvalidDataException("同步回應無效。");
@@ -125,6 +148,8 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
                 {
                     throw new CloudApiException(code, "雲端驗證暫時無法連線。", System.Net.HttpStatusCode.ServiceUnavailable);
                 }
+                if (pendingAllowancesOnly && code == "ALLOWANCES_NOT_READY")
+                    throw new CloudApiException(code, "雲端折讓功能尚未就緒。", System.Net.HttpStatusCode.ServiceUnavailable);
                 throw new InvalidDataException("中央權限已拒絕：" + code);
             }
             var remote = root.GetProperty("binding");
@@ -163,9 +188,15 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
                     cyIdOffline.InvalidateEmployees(permissions.GetProperty("invalidated").EnumerateArray()
                         .Select(id => id.GetString() ?? throw new InvalidDataException("權限失效清單無效。")).ToHashSet(StringComparer.Ordinal));
             }
+            if (pendingAllowancesOnly &&
+                (!root.TryGetProperty("pendingAllowanceRefresh", out var confirmed) || confirmed.ValueKind != JsonValueKind.True))
+                throw new CloudApiException("PENDING_ALLOWANCE_REFRESH_UNSUPPORTED", "雲端版本尚未支援手動折讓刷新。", response.StatusCode);
+            if (pendingAllowancesOnly &&
+                (!root.TryGetProperty("permissions", out _) || !root.TryGetProperty("allowances", out _)))
+                throw new InvalidDataException("雲端折讓刷新回應缺少權限或清單。");
             if (dataDirectory is not null && root.TryGetProperty("allowances", out var allowances))
             {
-                if (allowances.ValueKind != JsonValueKind.Array || allowances.GetArrayLength() > 150)
+                if (allowances.ValueKind != JsonValueKind.Array || allowances.GetArrayLength() > (pendingAllowancesOnly ? 25 : 150))
                     throw new InvalidDataException("Cloud 折讓同步回應無效");
                 var store = new InvoiceSyncIssueStore(dataDirectory);
                 foreach (var item in allowances.EnumerateArray())
@@ -177,6 +208,10 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
                     if (!System.Text.RegularExpressions.Regex.IsMatch(id, @"^[A-Za-z0-9_-]{8,100}$") ||
                         operation is not ("issue" or "void") || state is not ("processing" or "problem" or "completed"))
                         throw new InvalidDataException("Cloud 折讓操作識別無效");
+                    if (pendingAllowancesOnly && (operation != "issue" || state != "processing" || status is not ("open" or "review") ||
+                        !item.TryGetProperty("environment", out var pendingEnvironment) ||
+                        pendingEnvironment.GetString() != Environments.ToCloud(current.Environment)))
+                        throw new InvalidDataException("雲端折讓刷新回應超出待核准清單範圍。");
                     var itemEnvironment = item.TryGetProperty("environment",out var remoteEnvironment)
                         ? Environments.FromCloud(remoteEnvironment.GetString() ?? "")
                         : current.Environment; // previous Worker had no environment in the projection
@@ -186,6 +221,11 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
                         ? Environments.Production+"|"+current.ProductionInvoice.Trim()
                         : Environments.Test+"|"+AmegoDefaults.TestInvoice;
                     var prior = store.CloudProjection(itemAccount, id, operation);
+                    // A response captured just before a decision must not
+                    // replace a decision already applied by this desktop.
+                    if (pendingAllowancesOnly && prior is not null &&
+                        (prior.Status is "approved" or "withdrawn" or "rejected" || prior.ExecutionState == "completed"))
+                        continue;
                     var diagnosticSaved = true;
                     if (prior?.Status != status || prior.ExecutionState != state) {
                         var correlation = item.TryGetProperty("request_id", out var requestId) ? requestId.GetString() ?? "runtime" : "runtime";
