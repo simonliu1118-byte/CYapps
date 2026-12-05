@@ -16,9 +16,9 @@
 
 - [x] V3.1.50：啟動旋轉提示涵蓋整段啟動流程、酷澎／鼎新選檔後立即顯示「匯入處理中」並涵蓋公司卡同步；使用者測試包驗收後合併 [#614](https://github.com/simonliu1118-byte/CYapps/pull/614) 並正式發行。GPT 舊轉圈 PR [#612](https://github.com/simonliu1118-byte/CYapps/pull/612) 已由 #614 取代關閉。
 - [x] V3.1.52 已合併與發行。包含本人待核准折讓的查看與撤回、主管審核、確認雲端撤回後精確清除該筆 pending 標記並刷新詳情、三區詳情、雙表序號、單行 20 字原因、折讓申請原生表格與儲存格編輯、鼎新零價贈品及日誌整理。Cloud 0.9.15 已完成部署。見 [#616](https://github.com/simonliu1118-byte/CYapps/pull/616) 與 [整合紀錄](PR602_INTEGRATION_20261112.md)。
-- [ ] #602 仍保留 Draft。雲端「處理中」的折讓摘要有完整資料時會顯示提出者與原因，但任一欄缺資料時，現版回退到一般訊息。#602 會分別顯示「提出者未取得」或「原因未取得」，並保留已知欄位。另有一項 Local 刷新差異：#602 在退回後主動刷新已開啟的發票詳情，現版靠詳情重新取得焦點時更新。若接續處理，針對這兩個差異驗證，沿用既有本機資料與投影。見 [#602](https://github.com/simonliu1118-byte/CYapps/pull/602)。
+- [x] V3.1.52 Build 1 補齊 #602 剩餘兩項差異。雲端「處理中」摘要保留已知欄位，缺欄時各自顯示「提出者未取得」或「原因未取得」。Local 退回成功後主動刷新已開啟的發票詳情。GitHub Windows Build、Cloud Check 與 Governance Check 通過後已合併，原 #602 已關閉。見 [#657](https://github.com/simonliu1118-byte/CYapps/pull/657) 與 [#602](https://github.com/simonliu1118-byte/CYapps/pull/602)。
 
-- [ ] 以 V3.1.52／Cloud 0.9.15 驗收同機真人正向流程、原角色、一次核准、自動執行與查回、重啟及異常顯示。具體案例見 [V3.2 計畫](V3_2_IMPLEMENTATION_PLAN.md#6-驗證與未完項)。
+- [ ] 以 V3.1.52 Build 1 工程包搭配 Cloud 0.9.15，先在測試環境驗收摘要缺欄及 Local 退回後的按鈕刷新，再依既有清單續驗同機角色、一次核准、自動執行與查回、重啟及異常顯示。見 [V3.2 計畫](V3_2_IMPLEMENTATION_PLAN.md#6-驗證與未完項)。
 - [ ] 跨機協同留下一版；雙Windows真人完整驗收依已批准決定延至3.2上線後，不把本批CI／無憑證拒絕／單機隔離測試算成跨機通過。
 - [ ] V3.0／V3.1延期真人驗收只在 [POST_RELEASE_ACCEPTANCE](POST_RELEASE_ACCEPTANCE.md) 補證據並勾選，RC_TEST僅作案例參考，不在此重複列同一清單。
 - [ ] 酷澎實際特殊樣本、一般跨機OrderID／Work Item／Audit與小型營運摘要等保留原後續需求；多公司仍是V4.0候選，不在本批增加功能或變更既定版本範圍。
