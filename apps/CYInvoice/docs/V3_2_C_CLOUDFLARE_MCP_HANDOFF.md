@@ -13,7 +13,7 @@
 
 2026-12-06 唯讀查核確認原 Worker 仍由該版本承接 100% 流量，健康檢查回報 storage 正常及 schema 23。部署 marker 為 23，兩個身分綁定指向正式 CYID，原 D1 綁定及折讓旗標仍與部署紀錄一致。本次查核範圍為 Worker 部署設定及健康回應。
 
-2026-12-06 原始碼比對確認 #602 的主要折讓功能已由 #616 發行。#602 仍為 Draft，剩餘差異是雲端處理中摘要的缺欄提示及 Local 退回後主動刷新詳情。啟動與匯入提示沿用 #614 的共用 BusySpinner。真人、DPI 與跨機驗收仍依原清單追蹤。見 [TODO](TODO.md#現行待辦索引) 與 [#614](https://github.com/simonliu1118-byte/CYapps/pull/614)。
+#602 的主要功能已由 #616 發行。剩餘兩項桌面行為已在 #657 合併為 V3.1.52 Build 1，原 #602 已關閉。雲端摘要沿用本機投影並逐欄處理缺值，Local 退回成功後沿用本機刷新。GitHub Windows Build（含啟動與封裝檢查）、Cloud Check 及 Governance Check 均通過。工程包搭配既有 Cloud 0.9.15，最新正式版為 V3.1.52。真人、DPI 與跨機驗收仍依原清單追蹤。見 [#657](https://github.com/simonliu1118-byte/CYapps/pull/657)、[Windows CI 與工程包](https://github.com/simonliu1118-byte/CYapps/actions/runs/47547373988) 與 [TODO](TODO.md#現行待辦索引)。
 
 - 沿原canonical deployment-preflight完成before→deploy→after，原Worker Cloud0.9.14→0.9.15、單一不可變版本100%流量；線上bundle與固定Source一致，health平台版本吻合，storage=ok、CYID_ONLY、schema／marker23、migration history及FK核對通過。
 - 原Workspace、5台Device、配對／邀請、雜湊與安全稽核連續性通過。正式CYID的兩個service binding、scope、Secrets繼承、Routes及全部設定保留；三個正常折讓旗標維持true，舊人工旗標維持關閉或未設定。
