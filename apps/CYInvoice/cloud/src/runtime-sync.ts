@@ -3,24 +3,28 @@ import {resumeApprovedCloudAllowances,type AllowanceExecutionEnv} from "./allowa
 import { readDeviceSelfStatus } from "./device-self-status";
 import { employeeSnapshot } from "./employee-authority";
 import { usesCyId, cyIdBinding, cyIdDevice, CyIdError, type CyIdEnv } from "./cyid";
+import type { AllowanceEnvironment } from "./allowance-notifications";
 
 interface Env extends AllowanceExecutionEnv { API_VERSION: string }
 
 const pendingAllowanceLimit = 25;
+const knownAllowanceLimit = 50;
+const isAllowanceId = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{8,100}$/.test(value);
 
 // Share the existing minimum display references between scheduled and manual reads.
 async function addAllowanceReferences(env: Env, workspaceId: string, projections: Array<Record<string, unknown>>) {
   if (env.COMPANY_SETTINGS_KEY_HEX && projections.length) {
-    const keys=JSON.stringify(projections.map(x=>x.application_id));
+    const keys = (operation: string) => JSON.stringify(projections.filter(row => row.operation === operation).map(row => row.application_id));
+    const issueKeys = keys("issue"), voidKeys = keys("void");
     const references=await Promise.all([
-      env.DB.prepare(`SELECT f.application_id,f.request_hash,f.template_ciphertext AS ciphertext,'issue' AS operation
+      issueKeys === "[]" ? [] : env.DB.prepare(`SELECT f.application_id,f.request_hash,f.template_ciphertext AS ciphertext,'issue' AS operation
         FROM allowance_frozen_requests f WHERE f.workspace_id=?1
-        AND f.application_id IN (SELECT value FROM json_each(?2)) LIMIT 150`).bind(workspaceId,keys).all<Record<string,string>>(),
-      env.DB.prepare(`SELECT application_id,request_hash,frozen_ciphertext AS ciphertext,'void' AS operation
+        AND f.application_id IN (SELECT value FROM json_each(?2)) LIMIT 150`).bind(workspaceId,issueKeys).all<Record<string,string>>().then(page => page.results),
+      voidKeys === "[]" ? [] : env.DB.prepare(`SELECT application_id,request_hash,frozen_ciphertext AS ciphertext,'void' AS operation
         FROM allowance_void_requests WHERE workspace_id=?1
-        AND application_id IN (SELECT value FROM json_each(?2)) LIMIT 150`).bind(workspaceId,keys).all<Record<string,string>>()
+        AND application_id IN (SELECT value FROM json_each(?2)) LIMIT 150`).bind(workspaceId,voidKeys).all<Record<string,string>>().then(page => page.results)
     ]);
-    for(const ref of references.flatMap(x=>x.results) as Array<Record<string,string>>){
+    for(const ref of references.flat()){
       const row=projections.find(x=>x.application_id===ref.application_id&&x.operation===ref.operation);
       if(!row)continue;
       try{
@@ -34,7 +38,16 @@ async function addAllowanceReferences(env: Env, workspaceId: string, projections
   }
 }
 
-async function readPendingAllowances(env: Env, workspaceId: string, environment: "test" | "production") {
+function describeAllowance(row: Record<string, unknown>) {
+  if(row.returnedAt)row.status="withdrawn";
+  row.progress=row.status==="withdrawn"?"已退回":row.execution_state==="completed"?(row.operation==="void"?"已作廢":"已完成"):
+    row.execution_state==="problem"?"處理未完成":row.status==="open"||row.status==="review"?"待主管核准":
+    row.providerCode===0||row.providerCode===4050141?(row.operation==="void"?"光貿已接收，等待作廢處理":"光貿已接收，等待處理"):
+    row.allowanceNumber?"正在依原單號送出／查證":"主管已核准，程式自動配號中";
+  delete row.providerCode; delete row.returnedAt;
+}
+
+async function readPendingAllowances(env: Env, workspaceId: string, environment: AllowanceEnvironment, knownIds: string[]) {
   // Each read uses the existing Workspace/status/updated_at index. Merge
   // the first page of each pending status without traversing closed history.
   const pages = await Promise.all(["open", "review"].map(status => env.DB.prepare(`
@@ -48,11 +61,23 @@ async function readPendingAllowances(env: Env, workspaceId: string, environment:
       application_id: string; updated_at: string; environment: string; status: string;
       execution_state: string; last_error: string; request_id: string | null;
     }>()));
-  const rows = pages.flatMap(page => page.results)
+  const pending = pages.flatMap(page => page.results)
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at) || a.application_id.localeCompare(b.application_id))
     .slice(0, pendingAllowanceLimit)
-    .map(({ updated_at, ...row }) => ({ ...row, operation: "issue", progress: "待主管核准" }));
+    .map(({ updated_at, ...row }) => ({ ...row, operation: "issue" }));
+  // A disappeared ID may simply have fallen off the first page. Read back
+  // known IDs explicitly so only an actual cloud decision can resolve them.
+  const known = knownIds.length === 0 ? [] : (await env.DB.prepare(`
+    SELECT application_id, environment, status, execution_state, last_error, request_id, returned_at AS returnedAt,
+      (SELECT l.allowance_number FROM allowance_number_ledger l WHERE l.application_id=a.application_id ORDER BY l.attempt DESC LIMIT 1) AS allowanceNumber,
+      (SELECT e.provider_code FROM allowance_execution_events e WHERE e.application_id=a.application_id AND e.stage='send_response' ORDER BY e.event_id DESC LIMIT 1) AS providerCode,
+      'issue' AS operation
+    FROM allowance_applications a
+    WHERE workspace_id=?1 AND environment=?2 AND application_id IN (SELECT value FROM json_each(?3))
+    LIMIT ?4`).bind(workspaceId, environment, JSON.stringify(knownIds), knownAllowanceLimit).all<Record<string, unknown>>()).results;
+  const rows = [...new Map([...pending, ...known].map(row => [row.application_id, row])).values()];
   await addAllowanceReferences(env, workspaceId, rows);
+  rows.forEach(describeAllowance);
   return rows;
 }
 
@@ -73,7 +98,8 @@ export async function handleRuntimeSync(request: Request, env: Env, context?:Exe
     return Response.json({ ok: false }, { status: 400 });
   const pendingEnvironment = body.pendingAllowanceEnvironment;
   if (pendingEnvironment !== undefined &&
-      ((pendingEnvironment !== "test" && pendingEnvironment !== "production") || body.synchronize || body.authorities.length !== 0))
+      ((pendingEnvironment !== "test" && pendingEnvironment !== "production") || body.synchronize || body.authorities.length !== 0 ||
+       body.allowanceIds !== undefined && (!Array.isArray(body.allowanceIds) || body.allowanceIds.length > knownAllowanceLimit || !body.allowanceIds.every(isAllowanceId))))
     return Response.json({ ok: false }, { status: 400 });
   try {
     if (usesCyId(env)) {
@@ -83,7 +109,7 @@ export async function handleRuntimeSync(request: Request, env: Env, context?:Exe
       if(body.synchronize&&env.ALLOWANCE_API_ENABLED==="true"&&Number(env.SCHEMA_VERSION)>=21){
         const work=resumeApprovedCloudAllowances(env,binding.workspaceId).catch(()=>console.warn("ALLOWANCE_RECOVERY_STORAGE_FAILED"));
         if(context)context.waitUntil(work);else await work;
-        const ids=Array.isArray(body.allowanceIds)?body.allowanceIds.filter(x=>typeof x==="string"&&/^[A-Za-z0-9_-]{8,100}$/.test(x)).slice(0,100):[];
+        const ids=Array.isArray(body.allowanceIds)?body.allowanceIds.filter(isAllowanceId).slice(0,100):[];
         const cursor=(value:unknown)=>typeof value==="string"&&/^[A-Za-z0-9_-]{8,100}$/.test(value)?value:"";
         const columns="application_id,environment,status,execution_state,last_error,request_id"+(Number(env.SCHEMA_VERSION)>=23?
           ",returned_at AS returnedAt,(SELECT allowance_number FROM allowance_number_ledger l WHERE l.application_id=a.application_id ORDER BY attempt DESC LIMIT 1) AS allowanceNumber,(SELECT provider_code FROM allowance_execution_events e WHERE e.application_id=a.application_id AND e.stage='send_response' ORDER BY event_id DESC LIMIT 1) AS providerCode":"");
@@ -104,14 +130,7 @@ export async function handleRuntimeSync(request: Request, env: Env, context?:Exe
           .map(row=>[`${row.operation}:${row.application_id}`,row])).values()];
         const projections = result.allowances as Array<Record<string, unknown>>;
         await addAllowanceReferences(env, binding.workspaceId, projections);
-        for(const row of projections){
-          if(row.returnedAt)row.status="withdrawn";
-          row.progress=row.status==="withdrawn"?"已退回":row.execution_state==="completed"?(row.operation==="void"?"已作廢":"已完成"):
-            row.execution_state==="problem"?"處理未完成":row.status==="open"||row.status==="review"?"待主管核准":
-            row.providerCode===0||row.providerCode===4050141?(row.operation==="void"?"光貿已接收，等待作廢處理":"光貿已接收，等待處理"):
-            row.allowanceNumber?"正在依原單號送出／查證":"主管已核准，程式自動配號中";
-          delete row.providerCode;delete row.returnedAt;
-        }
+        projections.forEach(describeAllowance);
         const after=Number.isSafeInteger(body.allowanceEventCursor)&&Number(body.allowanceEventCursor)>=0?Number(body.allowanceEventCursor):0;
         const events=await env.DB.prepare(`SELECT event_id,application_id,operation,stage,attempt,provider_code,http_status,response_received,request_id,error_code,recorded_at
           FROM allowance_execution_events WHERE workspace_id=?1 AND event_id>?2 ORDER BY event_id LIMIT 100`).bind(binding.workspaceId,after).all<{event_id:number}>();
@@ -132,7 +151,7 @@ export async function handleRuntimeSync(request: Request, env: Env, context?:Exe
         if (pendingEnvironment !== undefined && sync.available) {
           if (env.ALLOWANCE_API_ENABLED !== "true" || Number(env.SCHEMA_VERSION) < 23)
             throw new CyIdError(503, "ALLOWANCES_NOT_READY");
-          result.allowances = await readPendingAllowances(env, binding.workspaceId, pendingEnvironment);
+          result.allowances = await readPendingAllowances(env, binding.workspaceId, pendingEnvironment, body.allowanceIds ?? []);
           result.pendingAllowanceRefresh = true;
         }
       } else {

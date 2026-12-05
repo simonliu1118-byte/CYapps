@@ -140,6 +140,22 @@ internal static class ServiceConnectivityTests
         var testIds=issueStore.Unresolved("test|12345678").Select(i=>i.OrderId).ToHashSet();
         Check(testIds.SetEquals(new[]{"application_test","different_application"}),
             "repair only exact misclassified application and preserve unrelated operations");
+        services.Reply = new {
+            ok=true, pendingAllowanceRefresh=true,
+            device=new {workspaceId="ws_services",deviceId="dev_services",status="active",workspaceStatus="active"},
+            binding=new {provider="CYID",workspaceId="ws_services",identityWorkspaceId="identity_services",applicationId="CYINVOICE",consumerVersion="1.0.3"},
+            permissions=new {ok=true,invalidated=Array.Empty<string>()},
+            allowances=new[] {
+                new {application_id="application_test",operation="issue",environment="test",execution_state="processing",status="withdrawn",last_error=""},
+                new {application_id="application_new",operation="issue",environment="test",execution_state="processing",status="open",last_error=""}
+            }
+        };
+        await connection.RefreshPendingCloudAllowancesAsync();
+        Check(!services.Synchronizations.Last() && services.PendingEnvironment == "test",
+            "pending notifications and manual refresh use the read-only runtime request");
+        Check(issueStore.Unresolved("test|12345678").Select(i=>i.OrderId).ToHashSet()
+            .SetEquals(new[]{"application_new","different_application"}),
+            "a confirmed withdrawal clears only that application and new work uses the same cloud ID");
         services.Reply=null;services.CloudCalls=0;services.Synchronizations.Clear();
 
         await connection.CheckAsync();
@@ -202,6 +218,7 @@ internal static class ServiceConnectivityTests
         public object? Reply { get; set; }
         public HttpStatusCode? HttpFailure { get; set; }
         public List<bool> Synchronizations { get; } = [];
+        public string? PendingEnvironment { get; private set; }
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -211,6 +228,11 @@ internal static class ServiceConnectivityTests
             Check(request.Method == HttpMethod.Post && request.RequestUri.AbsolutePath == "/v1/runtime/sync", "only the aggregate route is used");
             using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync(cancellationToken).GetAwaiter().GetResult());
             Synchronizations.Add(body.RootElement.GetProperty("synchronize").GetBoolean());
+            if (body.RootElement.TryGetProperty("pendingAllowanceEnvironment", out var pending))
+            {
+                PendingEnvironment = pending.GetString();
+                Check(body.RootElement.GetProperty("allowanceIds").GetArrayLength() > 0, "known issues are checked by ID");
+            }
             CloudCalls++;
             if (HttpFailure is { } failure) return Task.FromResult(new HttpResponseMessage(failure)
                 { Content = JsonContent.Create(new { ok = false }) });

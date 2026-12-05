@@ -3,6 +3,8 @@ import deviceOnboarding from "./device-onboarding";
 import { handleDeviceLifecycle } from "./device-lifecycle";
 import { handleDeviceSelfStatus } from "./device-self-status";
 import { handleRuntimeSync } from "./runtime-sync";
+import { handleAllowanceNotifications, type AllowanceNotificationBinding } from "./allowance-notifications";
+export { AllowanceNotificationRoom } from "./allowance-notification-room";
 import { handleCompanySettings } from "./company-settings-route";
 import {handleWorkItems} from "./work-items-route";
 import {handleAllowances} from "./allowances-route";
@@ -11,7 +13,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { issueCyWebRecoveryInvitation, recoveryInvitationStatus, revokeRecoveryInvitation, type RecoveryIssueResult } from "./recovery-issuer";
 import type { CyWebRecoveryRequest } from "./recovery-authority";
 
-interface Env extends CyIdEnv {
+interface Env extends CyIdEnv, AllowanceNotificationBinding {
   DB: D1Database;
   API_VERSION: string;
   SCHEMA_VERSION: string;
@@ -109,6 +111,8 @@ export default {
 
     const runtimeSync = await handleRuntimeSync(request, env, context);
     if (runtimeSync) return runtimeSync;
+    const notifications = await handleAllowanceNotifications(request, env);
+    if (notifications) return notifications;
     const cyIdResponse = await handleCyId(request, env);
     if (cyIdResponse) return cyIdResponse;
     // Old Built-in routes must fail explicitly even when old schema tables

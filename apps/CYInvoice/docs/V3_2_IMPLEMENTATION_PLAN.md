@@ -1,5 +1,15 @@
 # CYInvoice V3.2：完整折讓與流程收斂計畫
 
+## 2026-12-06 跨機待核准開立折讓
+
+工程來源搭配 V3.2.0／Cloud 0.9.16，見 [#659](https://github.com/simonliu1118-byte/CYapps/pull/659)。原 Worker 仍為 Cloud 0.9.15／schema 23，最新正式 Release 為 V3.1.52。
+
+- 同一 Workspace 及業務環境各維持一個裝置連線，收到變動後沿唯讀同步查詢更新「處理中」。啟動／重連先補查最新 25 筆及至多 50 筆本機已知未結案項目；開窗時已連線並補查成功就直接讀本機資料。手動重新整理沿同一查詢，未加入折讓輪詢。
+- 核准、退回及執行狀態寫入後發出變動通知。通知只有固定文字，原申請資料仍由經裝置及 CYID 授權的查詢回傳。併發決策沿原 revision、Grant 與 Ledger，重複操作由雲端拒絕。
+- 工程驗證交 GitHub Actions。原 Worker 加上通知綁定及兩台 Windows 真人驗收分階段處理，正式上線維護見 [本機交接](V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。
+
+以下 2026-11-05 起的版號和部署狀態為歷史。
+
 2026-11-05新增獨立工程修正：**V3.1.46／BUILD0、Cloud Source0.9.14，已於2026-11-05完成原Worker部署與完整後驗**。原Cloud0.9.13／schema23已完成配套，原同機流程不變。本次只退役CYInvoice APP_ENV與其環境斷言，健康回報平台實際版本，部署後與流量版本核對；Windows兼容舊回應。無migration、新送出owner、財務旗標變動、定期查詢或真交易。具體維護與驗收停點見 [本機交接](V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。
 
 更新：2026-11-05（Asia/Taipei）。本檔是 V3.2 範圍、使用者已定案流程、後續實作順序與驗收的唯一現行計畫；TODO 只保留狀態與連結，REQUIREMENTS 只索引本計畫，不複製第二份流程。永久治理仍依 REPOSITORY_RULES.md、REPO_POLICY.md、CYInvoice/PROJECT_RULES.md。

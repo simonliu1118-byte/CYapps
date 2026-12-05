@@ -21,6 +21,9 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
     CyIdOfflineCache? cyIdOffline = null, CloudEmployeeCacheStore? builtInCache = null, string? baseDirectory = null)
 {
     private readonly SemaphoreSlim checkGate = new(1, 1);
+    private readonly object pendingAllowanceGate = new();
+    private (Settings Scope, Task Refresh)? pendingAllowanceRefresh;
+    private Settings? livePendingAllowanceScope;
     private static readonly HttpClient SharedHttp = new() { Timeout = TimeSpan.FromSeconds(8) };
     private static readonly HttpClient PendingAllowanceHttp = new(new HttpClientHandler { AllowAutoRedirect = false })
         { Timeout = TimeSpan.FromSeconds(8) };
@@ -49,17 +52,50 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
         finally { checkGate.Release(); }
     }
 
-    public async Task RefreshPendingCloudAllowancesAsync(CancellationToken cancellationToken = default)
+    public Task RefreshPendingCloudAllowancesAsync(CancellationToken cancellationToken = default)
     {
-        await checkGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var current = settings.LoadOrCreate();
+        lock (pendingAllowanceGate)
+        {
+            if (pendingAllowanceRefresh is not { } ongoing || ongoing.Refresh.IsCompleted ||
+                !SamePendingAllowanceScope(ongoing.Scope, current))
+                pendingAllowanceRefresh = (current, RefreshPendingCloudAllowancesCoreAsync(current));
+            return pendingAllowanceRefresh.Value.Refresh.WaitAsync(cancellationToken);
+        }
+    }
+
+    public static bool SamePendingAllowanceScope(Settings a, Settings b) =>
+        a.CloudMode == b.CloudMode && a.CloudIdentityProvider == b.CloudIdentityProvider &&
+        a.CloudEmployeeAuthorityReady == b.CloudEmployeeAuthorityReady &&
+        a.CloudWorkspaceId == b.CloudWorkspaceId && a.CloudDeviceId == b.CloudDeviceId &&
+        a.CloudBaseUrl == b.CloudBaseUrl && a.CloudDeviceTokenEncrypted == b.CloudDeviceTokenEncrypted &&
+        a.Environment == b.Environment && a.ProductionInvoice == b.ProductionInvoice;
+
+    public bool HasLivePendingAllowances(Settings scope)
+    {
+        var live = Volatile.Read(ref livePendingAllowanceScope);
+        return live is not null && SamePendingAllowanceScope(live, scope);
+    }
+
+    public void SetPendingAllowanceLive(Settings scope, bool live)
+    {
+        if (live) Volatile.Write(ref livePendingAllowanceScope, scope);
+        else Interlocked.CompareExchange(ref livePendingAllowanceScope, null, scope);
+    }
+
+    private async Task RefreshPendingCloudAllowancesCoreAsync(Settings current)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        await checkGate.WaitAsync(timeout.Token).ConfigureAwait(false);
         try
         {
-            var current = settings.LoadOrCreate();
             if (baseDirectory is null || current.CloudMode != CloudModes.CloudPreferred ||
                 current.CloudIdentityProvider != "CYID" || !current.CloudEmployeeAuthorityReady ||
-                settings.CyIdConfiguration(current) is null)
+                settings.CyIdConfiguration(current) is null ||
+                !SamePendingAllowanceScope(current, settings.LoadOrCreate()))
                 throw new InvalidOperationException("雲端折讓同步尚未完成裝置設定。");
-            await CheckCloudAsync(current, cancellationToken, pendingAllowancesOnly: true).ConfigureAwait(false);
+            await CheckCloudAsync(current, timeout.Token, pendingAllowancesOnly: true).ConfigureAwait(false);
         }
         finally { checkGate.Release(); }
     }
@@ -100,6 +136,11 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
             var allowanceIds = dataDirectory is null || !synchronize ? [] : new InvoiceSyncIssueStore(dataDirectory).Unresolved(accountKey)
                 .Where(i => i.IssueType.StartsWith("cloud_allowance_", StringComparison.Ordinal)).Select(i => i.OrderId)
                 .Concat(CloudAllowanceSubmissionService.PendingIds(dataDirectory, current.ProductionInvoice)).Distinct().Take(100).ToArray();
+            var knownPending = pendingAllowancesOnly && dataDirectory is not null
+                ? new InvoiceSyncIssueStore(dataDirectory).Unresolved(accountKey)
+                    .Where(i => i.IssueType.StartsWith("cloud_allowance_issue_", StringComparison.Ordinal))
+                    .Select(i => i.OrderId).Distinct(StringComparer.Ordinal).Take(50).ToHashSet(StringComparer.Ordinal)
+                : [];
             var cursorScope = "cloud-allowance-cursors:" + current.CloudWorkspaceId + ":" + new Uri(current.CloudBaseUrl).AbsoluteUri;
             var stateStore = dataDirectory is null || !synchronize ? null : new InvoiceSyncStateStore(dataDirectory);
             var savedCursors = stateStore?.Checkpoint(accountKey, cursorScope);
@@ -110,7 +151,7 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
             var voidCursor = cursors.RootElement.TryGetProperty("void", out var vc) ? vc.GetString() ?? "" : "";
             request.Content = pendingAllowancesOnly
                 ? JsonContent.Create(new { synchronize = false, authorities = Array.Empty<object>(),
-                    pendingAllowanceEnvironment = Environments.ToCloud(current.Environment) })
+                    pendingAllowanceEnvironment = Environments.ToCloud(current.Environment), allowanceIds = knownPending })
                 : JsonContent.Create(new { synchronize, authorities, allowanceIds,
                     allowanceIssueCursor = issueCursor, allowanceVoidCursor = voidCursor, allowanceEventCursor });
             var transport = pendingAllowancesOnly ? http ?? PendingAllowanceHttp : client;
@@ -196,7 +237,7 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
                 throw new InvalidDataException("雲端折讓刷新回應缺少權限或清單。");
             if (dataDirectory is not null && root.TryGetProperty("allowances", out var allowances))
             {
-                if (allowances.ValueKind != JsonValueKind.Array || allowances.GetArrayLength() > (pendingAllowancesOnly ? 25 : 150))
+                if (allowances.ValueKind != JsonValueKind.Array || allowances.GetArrayLength() > (pendingAllowancesOnly ? 25 + knownPending.Count : 150))
                     throw new InvalidDataException("Cloud 折讓同步回應無效");
                 var store = new InvoiceSyncIssueStore(dataDirectory);
                 foreach (var item in allowances.EnumerateArray())
@@ -208,7 +249,9 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
                     if (!System.Text.RegularExpressions.Regex.IsMatch(id, @"^[A-Za-z0-9_-]{8,100}$") ||
                         operation is not ("issue" or "void") || state is not ("processing" or "problem" or "completed"))
                         throw new InvalidDataException("Cloud 折讓操作識別無效");
-                    if (pendingAllowancesOnly && (operation != "issue" || state != "processing" || status is not ("open" or "review") ||
+                    var isPending = state == "processing" && status is ("open" or "review");
+                    if (pendingAllowancesOnly && (operation != "issue" ||
+                        !isPending && (!knownPending.Contains(id) || status is not ("approved" or "withdrawn" or "rejected")) ||
                         !item.TryGetProperty("environment", out var pendingEnvironment) ||
                         pendingEnvironment.GetString() != Environments.ToCloud(current.Environment)))
                         throw new InvalidDataException("雲端折讓刷新回應超出待核准清單範圍。");
@@ -224,7 +267,8 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
                     // A response captured just before a decision must not
                     // replace a decision already applied by this desktop.
                     if (pendingAllowancesOnly && prior is not null &&
-                        (prior.Status is "approved" or "withdrawn" or "rejected" || prior.ExecutionState == "completed"))
+                        (isPending && (prior.Status is "approved" or "withdrawn" or "rejected" || prior.ExecutionState == "completed") ||
+                         state != "completed" && prior.ExecutionState == "completed"))
                         continue;
                     var diagnosticSaved = true;
                     if (prior?.Status != status || prior.ExecutionState != state) {

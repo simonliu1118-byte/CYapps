@@ -663,6 +663,7 @@ internal sealed partial class MainForm : Form
     {
         var settings = repository.Settings.LoadOrCreate();
         UpdateRuntimeModeInitial(settings);
+        UpdateAllowanceNotifications(settings, repository.Connections.Current?.CloudAvailable == true);
         if (settings.Environment == Environments.Production)
         {
             environmentBadgeLabel.Text = "正式環境｜將開立正式發票";
@@ -1016,6 +1017,7 @@ internal sealed partial class MainForm : Form
             CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError7,"MainForm"); SetRuntimeModeState("公司卡同步待確認", Color.FromArgb(166,107,16), "保留本機設定，正式操作前會再確認公司卡。"); }
         }
         var identitySettings = repository.Settings.LoadOrCreate();
+        UpdateAllowanceNotifications(identitySettings, state.CloudAvailable);
         ownsAccountManagement = AllowsLocalAccountManagement(identitySettings);
         accountManagementButton.Visible = ownsAccountManagement;
         PositionHeaderButtons();
@@ -1103,6 +1105,7 @@ internal sealed partial class MainForm : Form
         shuttingDown = true;
         syncTimer.Stop();
         connectionTimer.Stop();
+        StopAllowanceNotifications();
         syncLifetime.Cancel();
     }
 

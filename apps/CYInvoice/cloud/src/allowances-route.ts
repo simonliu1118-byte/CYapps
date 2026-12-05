@@ -12,7 +12,8 @@ import {loadAmegoCompanySettingsForGateway,amegoCredentialsForEnvironment} from 
 import {reconcileOfficialAllowanceForOriginal} from "./allowance-official-proof";
 import {queryOfficialInvoiceReadOnly,OfficialInvoiceQueryError} from "./amego-invoice-query";
 import {parseAllowanceFinancialJson} from "./allowance-decimal";
-interface Env extends CyIdEnv {DB:D1Database;SCHEMA_VERSION:string;
+import {notifyAllowanceChange,type AllowanceNotificationBinding} from "./allowance-notifications";
+interface Env extends CyIdEnv, AllowanceNotificationBinding {DB:D1Database;SCHEMA_VERSION:string;
  ALLOWANCE_API_ENABLED?:string;ALLOWANCE_G0401_SEND_ENABLED?:string;ALLOWANCE_G0501_SEND_ENABLED?:string;COMPANY_SETTINGS_KEY_HEX?:string;}
 const keys:Record<string,readonly string[]>={
  create:["employeeNo","password","applicationId","environment","originalInvoiceNumber","allowanceDay","requestedGross","reason","unnumberedTemplateJson"],
@@ -131,6 +132,12 @@ export async function handleAllowances(req:Request,env:Env,context?:ExecutionCon
    return reply(400,{error:{code:"INVALID_ENVIRONMENT"}});
   const ctx:CloudAllowanceContext={encryptionKeyHex:env.COMPANY_SETTINGS_KEY_HEX,
    environment:environment==="production"?"production":"test"};
+  const publish = () => notifyAllowanceChange(env, binding.workspaceId, ctx.environment);
+  const scheduleNotification = async () => {
+   if (!env.ALLOWANCE_NOTIFICATIONS) return;
+   if (context) context.waitUntil(publish());
+   else await publish();
+  };
   if(action==="view"||action==="detail"){
    if(Number(env.SCHEMA_VERSION)<23)return reply(503,{error:{code:"ALLOWANCE_DETAIL_UPDATE_REQUIRED"}});
    const operation=input.operation==="void"?"void":"issue";
@@ -170,6 +177,7 @@ export async function handleAllowances(req:Request,env:Env,context?:ExecutionCon
       AND EXISTS(SELECT 1 FROM devices d JOIN workspaces w ON w.workspace_id=d.workspace_id WHERE d.device_id=?5 AND d.workspace_id=?2 AND d.status='active' AND d.employee_authority_state='cloud' AND w.status='active')`;
    const result=await env.DB.prepare(sql).bind(target.applicationId,target.workspaceId,target.expectedRevision,actor.employeeId,dev.device_id,at,ciphertext,manager(actor)?1:0).run();
    if(!Number.isSafeInteger(result.meta.changes)||result.meta.changes<=0)return reply(409,{error:{code:"RETURN_NOT_PENDING"}});
+   if(operation==="issue")await scheduleNotification();
    try {await recordExecutionEvent(env.DB,target,operation,"returned",requestId,()=>new Date());}catch{console.warn("ALLOWANCE_RETURN_DIAGNOSTIC_FAILED");}
    return reply(200,{applicationId:target.applicationId,status:"withdrawn",revision:target.expectedRevision+(operation==="issue"?1:0)});
   }
@@ -181,6 +189,7 @@ export async function handleAllowances(req:Request,env:Env,context?:ExecutionCon
    const result=await createEncryptedCloudAllowance(env.DB,{...target,environment:ctx.environment,
     originalInvoiceNumber:input.originalInvoiceNumber,allowanceDay:input.allowanceDay,
     requestedGross:input.requestedGross as number,reason:input.reason,unnumberedTemplateJson:input.unnumberedTemplateJson},ctx,authority);
+   await scheduleNotification();
    return reply(200,{...result,officialActionPerformed:false});
   }
   if(action==="void-create"){
@@ -229,9 +238,11 @@ export async function handleAllowances(req:Request,env:Env,context?:ExecutionCon
    };
    await reportStage("approval_started");
    const grant=await approveCloudAllowanceAfterOfficialProof(env.DB,target,ctx,authority,fetch,()=>new Date(),reportStage);
+   await scheduleNotification();
    const executionAuthority=context?approvedExecutionAuthority(env,target.workspaceId,grant.authoritySnapshot??null,
     grant.managerActorId,{applicationId:target.applicationId,operation:"issue"}):authority;
-   const work=executeApprovedCloudAllowance(env.DB,{...target,expectedRevision:grant.approvedRevision},ctx,executionAuthority,fetch,()=>new Date(),requestId);
+   const work=executeApprovedCloudAllowance(env.DB,{...target,expectedRevision:grant.approvedRevision},ctx,executionAuthority,fetch,()=>new Date(),requestId)
+    .finally(publish);
    if(context){
     // The existing execution owner continues after the durable decision. Runtime sync resumes interruptions.
     context.waitUntil(work);

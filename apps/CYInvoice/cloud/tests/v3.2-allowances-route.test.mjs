@@ -13,6 +13,7 @@ async function bundle(path){
 }
 const {handleAllowances:handle}=await bundle("allowances-route.ts");
 const {handleRuntimeSync}=await bundle("runtime-sync.ts");
+const {handleAllowanceNotifications}=await bundle("allowance-notifications.ts");
 const {approveCloudAllowanceAfterOfficialProof:approve}=
  await bundle("allowance-manager-approval.ts");
 const {reserveApprovedCloudAllowanceNumber:reserve}=
@@ -211,8 +212,13 @@ try{
  const environmentSql=environmentFixture.sql;
  for(const [device,raw] of [[devA,rawDevA],[devB,rawDevB]])
   environmentSql.prepare("UPDATE devices SET token_hash=? WHERE device_id=?").run(await hash(raw),device);
- const environmentEmployee=config(environmentFixture.db,principal("USER","employee"));
- const environmentManager=config(environmentFixture.db,principal("ADMIN","manager"));
+ const pushed=[], subscribed=[];
+ const ALLOWANCE_NOTIFICATIONS={getByName:room=>({
+  changed:async()=>{pushed.push(room);},
+  fetch:async request=>{assert.equal(request.headers.get("authorization"),null);subscribed.push(room);return new Response(null,{status:204});}
+ })};
+ const environmentEmployee={...config(environmentFixture.db,principal("USER","employee")),ALLOWANCE_NOTIFICATIONS};
+ const environmentManager={...config(environmentFixture.db,principal("ADMIN","manager")),ALLOWANCE_NOTIFICATIONS};
  // APP_ENV is a deployment label; persisted business environment selects credentials.
  const prodId="application_production_environment";
  const prodCreate=await call(environmentEmployee,"create",{...input(prodId),environment:"production",workspaceId:undefined,deviceId:undefined});
@@ -231,9 +237,9 @@ try{
   assert.deepEqual(body.authorities,[]);
   return {workspaceId:"identity_workspace",applicationId:"CYINVOICE",available:true,invalidated:[]};
  }}};
- const pending=async (environment,token=rawDevB)=>handleRuntimeSync(
+ const pending=async (environment,token=rawDevB,allowanceIds)=>handleRuntimeSync(
   new Request("https://fake.invalid/v1/runtime/sync",{method:"POST",headers:{authorization:"Bearer "+token},
-   body:JSON.stringify({synchronize:false,authorities:[],pendingAllowanceEnvironment:environment})}),runtimeEnv,
+   body:JSON.stringify({synchronize:false,authorities:[],pendingAllowanceEnvironment:environment,allowanceIds})}),runtimeEnv,
   {waitUntil(){assert.fail("Pending refresh cannot schedule financial execution");}});
  const testPending=await (await pending("test")).json();
  assert.equal(testPending.pendingAllowanceRefresh,true);
@@ -243,7 +249,28 @@ try{
  assert.deepEqual((await (await pending("production")).json()).allowances.map(row=>row.application_id),[prodId]);
  assert.equal((await pending("test","cydev_"+"c".repeat(64))).status,401);
  assert.equal((await pending("other")).status,400);
- assert.equal(prodProvider.calls.length,0,"Refreshing cross-device pending work never calls AMEGO");
+ const subscribe=(environment,token=rawDevB,env=runtimeEnv)=>handleAllowanceNotifications(
+  new Request("https://fake.invalid/v1/allowance-notifications?environment="+environment,
+   {headers:{upgrade:"websocket",authorization:"Bearer "+token}}),env);
+ assert.equal((await subscribe("test")).status,204);
+ assert.equal((await subscribe("production")).status,204);
+ assert.equal((await subscribe("test","cydev_"+"c".repeat(64))).status,401);
+ assert.equal((await subscribe("other")).status,400);
+ assert.equal((await subscribe("test",rawDevB,{...runtimeEnv,IDENTITY_AUTHORITY:undefined})).status,403);
+ assert.deepEqual(subscribed,[JSON.stringify([ws,"test"]),JSON.stringify([ws,"production"])]);
+ assert.deepEqual(pushed,[subscribed[1],subscribed[0]],"Only the matching environment receives each committed create");
+ const returnedAcrossDevices=await call(environmentManager,"withdraw",
+  {applicationId:testOnProdId,operation:"issue",reason:"合成退回",expectedRevision:1},rawDevB);
+ assert.equal(returnedAcrossDevices.status,200,JSON.stringify(returnedAcrossDevices));
+ assert.equal(pushed.at(-1),subscribed[0]);
+ const reconciled=await (await pending("test",rawDevA,[testOnProdId,prodId])).json();
+ assert.deepEqual(reconciled.allowances.map(row=>[row.application_id,row.status]),[[testOnProdId,"withdrawn"]]);
+ assert.deepEqual((await (await pending("test")).json()).allowances,[]);
+ const staleReturn=await call(environmentManager,"withdraw",
+  {applicationId:testOnProdId,operation:"issue",reason:"合成退回",expectedRevision:1},rawDevB);
+ assert.equal(staleReturn.status,409);
+ assert.equal(pushed.length,3,"A conflicting request does not publish an update");
+ assert.equal(prodProvider.calls.length,0,"Refreshing and returning cross-device pending work never calls AMEGO");
 
  } finally {environmentFixture.close();}
 

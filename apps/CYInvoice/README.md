@@ -7,10 +7,10 @@ Copyright © 2026 C.C. Liu, Chihyuan Co. All Rights Reserved.
 
 ## 版本狀態
 
-- 工程版本為 **V3.1.52 Build 1**，以 `VERSION`／`BUILD` 為準。最新正式版為 **V3.1.52**。見 [正式 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v3.1.52) 與 [待辦](docs/TODO.md)。
+- 工程版本為 **V3.2.0**，以 `VERSION`／`BUILD` 為準。最新正式版為 **V3.1.52**。見 [正式 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v3.1.52) 與 [待辦](docs/TODO.md)。
 - 原Worker：**Cloud0.9.15／API1／schema與marker23／CYID_ONLY**。2026-11-24已由本機MCP部署為100%流量，平台版本、線上程式SHA及原資料／production CYID／Secrets／scope／Routes／旗標前後核對通過。固定部署Source為 `abcf554809842973f218ee30d9dde484850d23b3`，無migration或真交易；後續文件與版號提交不取代部署Source。
 - 正式 Release：[CYInvoice 最新版下載頁](https://github.com/simonliu1118-byte/CYapps/releases/latest)；V3.1.49 起內建自動更新；仍在 V3.1.48 以前的安裝須先手動下載一次。
-- 同機折讓與作廢的一次主管核准、自動處理及完整詳情已實作；完整真人業務驗收尚未全部完成。跨機協同依現行計畫留下一版，雙Windows真人驗收依既有延期決定追蹤。
+- 跨機待核准開立折讓查詢及即時通知已進入 V3.2.0 工程驗證，配套 Cloud 0.9.16 尚未部署。雙 Windows 真人驗收依現行計畫追蹤。
 - 版本歷史只在 [CHANGELOG](CHANGELOG.md) 保存；目前工程待辦見 [TODO](docs/TODO.md)、流程見 [V3.2計畫](docs/V3_2_IMPLEMENTATION_PLAN.md)、維護完成證據見 [MCP交接](docs/V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。
 
 ## 現行主要功能

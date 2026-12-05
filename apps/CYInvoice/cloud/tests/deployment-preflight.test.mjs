@@ -624,6 +624,14 @@ try {
   assert.equal(productionConfig.vars.IDENTITY_WORKSPACE_ID,preparation.IDENTITY_WORKSPACE_ID);
   const productionAudit=JSON.parse(fs.readFileSync(statePath,'utf8'));
   assert.equal(productionAudit.provider.environment,'production');
+  assert.equal(productionConfig.durable_objects,undefined,"A regular code-only rollout cannot add a notification namespace");
+  const noticeBinding={name:'ALLOWANCE_NOTIFICATIONS',type:'durable_object_namespace',class_name:'AllowanceNotificationRoom'};
+  const noticeConfig={...productionConfig,durable_objects:{bindings:[{name:noticeBinding.name,class_name:noticeBinding.class_name}]},
+    exports:{AllowanceNotificationRoom:{type:'durable-object',storage:'sqlite'}}};
+  assert.throws(()=>checkSettings({...productionAudit.settings,bindings:[...productionAudit.settings.bindings,
+    {...noticeBinding,script_name:'synthetic-other-worker'}]},noticeConfig,{allowCyId:true}),/UNREVIEWED_RESOURCE_BINDING/);
+  await assert.rejects(deployReviewedVersion(structuredClone(productionAudit),noticeConfig,'export default {};',
+    ()=>assert.fail('a new namespace must require explicit opt-in'),()=>{},Date.parse(productionAudit.capturedAt)),/NOTIFICATION_DEPLOYMENT_CONFIG_INVALID/);
   assert.deepEqual(resolveActiveCyId(productionAudit.settings,'synthetic-provider',
     [{workspace_id:'workspace_synthetic',status:'active'}]),preparation);
   const staleTemplate={...productionConfig,vars:{...productionConfig.vars,SCHEMA_VERSION:'13',

@@ -104,7 +104,8 @@ internal sealed class SyncIssuesForm : Form
         Shown += async (_, _) =>
         {
             FitToRows();
-            if (!startupSmokeTest && processing) await LoadCloudWorkItemsAsync(reset: true, refreshAllowances: true);
+            if (!startupSmokeTest && processing)
+                await LoadCloudWorkItemsAsync(reset: true, refreshAllowances: !repository.Connections.HasLivePendingAllowances(repository.Settings.LoadOrCreate()));
         };
         FormClosing += (_, _) => lifetime.Cancel();
     }
@@ -222,14 +223,14 @@ internal sealed class SyncIssuesForm : Form
         value.CloudMode != CloudModes.LocalOnly && value.CloudIdentityProvider == "CYID" &&
         value.CloudEmployeeAuthorityReady && value.CloudWorkspaceId.Length != 0 && value.CloudDeviceId.Length != 0;
 
-    private bool SameWorkItemScope(Settings requested)
+    private bool SameWorkItemScope(Settings requested) =>
+        ServiceConnectivity.SamePendingAllowanceScope(requested, repository.Settings.LoadOrCreate());
+
+    internal void ApplyAllowanceNotification()
     {
-        var current = repository.Settings.LoadOrCreate();
-        return current.CloudMode == requested.CloudMode && current.CloudIdentityProvider == requested.CloudIdentityProvider &&
-            current.CloudEmployeeAuthorityReady == requested.CloudEmployeeAuthorityReady &&
-            current.CloudWorkspaceId == requested.CloudWorkspaceId && current.CloudDeviceId == requested.CloudDeviceId &&
-            current.CloudBaseUrl == requested.CloudBaseUrl && current.CloudDeviceTokenEncrypted == requested.CloudDeviceTokenEncrypted &&
-            current.Environment == requested.Environment && current.ProductionInvoice == requested.ProductionInvoice;
+        if (!processing || IsDisposed || lifetime.IsCancellationRequested) return;
+        allowanceReadNotice = string.Empty;
+        if (!manualReviewBusy) ReloadAll();
     }
 
     private void ClearCloudWorkItems(string notice)

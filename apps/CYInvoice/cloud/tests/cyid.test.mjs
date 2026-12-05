@@ -9,7 +9,7 @@ const compare = (a,b) => a[0]-b[0] || a[1]-b[1] || a[2]-b[2];
 assert.ok(compare(parsedVersions[0], parsedVersions[1]) <= 0 && compare(parsedVersions[1], parsedVersions[2]) <= 0, 'consumer version must be inside canonical support window');
 
 async function moduleFrom(path) {
-  const result = await build({ entryPoints: [path], bundle: true, write: false, format: 'esm', platform: 'node', plugins: [{ name: 'worker-entrypoint-test', setup(b) { b.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'workers', namespace: 'test-runtime' })); b.onLoad({ filter: /.*/, namespace: 'test-runtime' }, () => ({ contents: 'export class WorkerEntrypoint { constructor(ctx, env) { this.env = env; } }', loader: 'js' })); } }] });
+  const result = await build({ entryPoints: [path], bundle: true, write: false, format: 'esm', platform: 'node', plugins: [{ name: 'worker-entrypoint-test', setup(b) { b.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: 'workers', namespace: 'test-runtime' })); b.onLoad({ filter: /.*/, namespace: 'test-runtime' }, () => ({ contents: 'export class WorkerEntrypoint { constructor(ctx, env) { this.ctx = ctx; this.env = env; } } export class DurableObject extends WorkerEntrypoint {}', loader: 'js' })); } }] });
   return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`);
 }
 const { default: invoice } = await moduleFrom('src/app.ts');
