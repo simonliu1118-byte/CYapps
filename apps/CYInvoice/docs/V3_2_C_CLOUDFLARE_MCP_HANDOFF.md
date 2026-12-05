@@ -9,7 +9,11 @@
 
 # 已完成：Cloud0.9.15／V3.1.52 配套（2026-11-24）
 
-使用者本批已批准原Worker更新、PR #616合併及正式Release，並確認發行版號V3.1.52／BUILD0。Cloud部署已完成，固定部署Source `abcf554809842973f218ee30d9dde484850d23b3`；後續版號與文件提交不改寫此部署身分。正式Release是否已完成以 `cyinvoice-v3.1.52` tag及Release workflow為準。
+#616 已合併，V3.1.52／BUILD0 已正式發布，發行來源為 `412f8ec46890cb3a9058af8feadd173f1391b19b`，發行 CI 成功。Cloud 0.9.15 的固定部署來源為 `abcf554809842973f218ee30d9dde484850d23b3`。見 [#616](https://github.com/simonliu1118-byte/CYapps/pull/616)、[正式 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v3.1.52) 與 [發行 CI](https://github.com/simonliu1118-byte/CYapps/actions/runs/45429582294)。
+
+2026-12-06 唯讀查核確認原 Worker 仍由該版本承接 100% 流量，健康檢查回報 storage 正常及 schema 23。部署 marker 為 23，兩個身分綁定指向正式 CYID，原 D1 綁定及折讓旗標仍與部署紀錄一致。本次查核範圍為 Worker 部署設定及健康回應。
+
+2026-12-06 原始碼比對確認 #602 的主要折讓功能已由 #616 發行。#602 仍為 Draft，剩餘差異是雲端處理中摘要的缺欄提示及 Local 退回後主動刷新詳情。啟動與匯入提示沿用 #614 的共用 BusySpinner。真人、DPI 與跨機驗收仍依原清單追蹤。見 [TODO](TODO.md#現行待辦索引) 與 [#614](https://github.com/simonliu1118-byte/CYapps/pull/614)。
 
 - 沿原canonical deployment-preflight完成before→deploy→after，原Worker Cloud0.9.14→0.9.15、單一不可變版本100%流量；線上bundle與固定Source一致，health平台版本吻合，storage=ok、CYID_ONLY、schema／marker23、migration history及FK核對通過。
 - 原Workspace、5台Device、配對／邀請、雜湊與安全稽核連續性通過。正式CYID的兩個service binding、scope、Secrets繼承、Routes及全部設定保留；三個正常折讓旗標維持true，舊人工旗標維持關閉或未設定。

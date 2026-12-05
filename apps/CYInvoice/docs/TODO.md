@@ -2,7 +2,7 @@
 
 2026-11-05部署識別修正：V3.1.46／Cloud0.9.14 Source退役APP_ENV、使用平台版本資訊；本批原Worker已於2026-11-05由本機MCP完成部署、平台版本與線上程式SHA後驗；schema23不變。原0.9.13及本次成功維護均不重跑。完整完成摘要及後續驗收見 [本機交接](V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)；原同機流程與真人待驗項目不因本次修改結案。
 
-更新日期：2026-11-24（Asia/Taipei）。本批 **V3.1.52／BUILD0** 已獲使用者明確批准合併及正式發行，結果以 `cyinvoice-v3.1.52` tag與Release workflow為準；原Worker **Cloud0.9.15／schema與marker23** 已完成部署。本檔保留工程／產品待辦與歷史 checkpoint，精確 Release 結果以 GitHub tag／CI 為準。V3.0+V3.1 真人未驗收項**僅**在 [唯一的發行後待驗收清單](POST_RELEASE_ACCEPTANCE.md) 勾選及追蹤，本檔／舊 RC 表不得代替真人已完成證據。下方較舊 V3.0.0／schema15／0016 草稿描述保留歷史，不是目前狀態。
+更新日期：2026-12-06（Asia/Taipei）。**V3.1.52／BUILD0** 已正式發行，來源 `412f8ec46890cb3a9058af8feadd173f1391b19b`。原 Worker **Cloud 0.9.15／schema 與 marker 23** 已部署，12/06 唯讀查核確認健康及 100% 流量。V3.0／V3.1 真人驗收項只在唯一清單勾選。下方較舊版號、schema 及草稿段落保留為歷史。見 [正式 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v3.1.52)、[發行 CI](https://github.com/simonliu1118-byte/CYapps/actions/runs/45429582294) 與 [發行後待驗收清單](POST_RELEASE_ACCEPTANCE.md)。
 
 - [V2.6.19 歷史 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v2.6.19) 與 [歷史 Release CI #38336787968](https://github.com/simonliu1118-byte/CYapps/actions/runs/38336787968) 已完成。沿用使用者接受本批本地／隔離測試及精確 source CI 的決定；人工折讓歷史缺欄位留 V3.0，不重新打開本批 Release gate。
 - 本公司 CYID activation 已完成；2026-10-13 另經獨立批准完成私有加密備份／本地還原核對 → 原 Worker 相容升級 → 原 D1 四張舊帳號／轉換表退役 → 保留資料逐筆核對。部署證據：[Development Deploy #38396129643](https://github.com/simonliu1118-byte/CYapps/actions/runs/38396129643)；完成範圍見 §7.7。這是原 development 維護，不是另一個 production 環境或新 Windows Release。
@@ -15,9 +15,10 @@
 ## 現行待辦索引
 
 - [x] V3.1.50：啟動旋轉提示涵蓋整段啟動流程、酷澎／鼎新選檔後立即顯示「匯入處理中」並涵蓋公司卡同步；使用者測試包驗收後合併 [#614](https://github.com/simonliu1118-byte/CYapps/pull/614) 並正式發行。GPT 舊轉圈 PR [#612](https://github.com/simonliu1118-byte/CYapps/pull/612) 已由 #614 取代關閉。
-- [ ] **PR [#616](https://github.com/simonliu1118-byte/CYapps/pull/616)** 已分階段移植歷史 [#602](https://github.com/simonliu1118-byte/CYapps/pull/602) 的原生表格、三區詳情、提出者撤回及精確終態刷新，並整合 Cloud Source 0.9.15、鼎新零價贈品及日誌路徑。Build 1 修正 runtime sync 的舊方法殘留呼叫；最新精確 source CI、工程封裝與真人驗收仍依 [整合紀錄](PR602_INTEGRATION_20261112.md) 追蹤。保留正式 BusySpinner、自動更新及 AutoInput，不搬回 #602 舊 StartupCheckOverlay 或舊版號。Cloud0.9.15已依本批授權完成部署及後驗；V3.1.52合併／發行結果依最新CI與tag核對，真人驗收另行追蹤。
+- [x] V3.1.52 已合併與發行。包含本人待核准折讓的查看與撤回、主管審核、確認雲端撤回後精確清除該筆 pending 標記並刷新詳情、三區詳情、雙表序號、單行 20 字原因、折讓申請原生表格與儲存格編輯、鼎新零價贈品及日誌整理。Cloud 0.9.15 已完成部署。見 [#616](https://github.com/simonliu1118-byte/CYapps/pull/616) 與 [整合紀錄](PR602_INTEGRATION_20261112.md)。
+- [ ] #602 仍保留 Draft。雲端「處理中」的折讓摘要有完整資料時會顯示提出者與原因，但任一欄缺資料時，現版回退到一般訊息。#602 會分別顯示「提出者未取得」或「原因未取得」，並保留已知欄位。另有一項 Local 刷新差異：#602 在退回後主動刷新已開啟的發票詳情，現版靠詳情重新取得焦點時更新。若接續處理，針對這兩個差異驗證，沿用既有本機資料與投影。見 [#602](https://github.com/simonliu1118-byte/CYapps/pull/602)。
 
-- [ ] 以V3.1.46／Cloud0.9.14完成同機真人正向流程、原角色、一次核准、自動執行／查回及重啟／異常展示的完整驗收；具體案例與需求差異只在 [唯一V3.2計畫](V3_2_IMPLEMENTATION_PLAN.md#6-驗證與未完項) 維護。
+- [ ] 以 V3.1.52／Cloud 0.9.15 驗收同機真人正向流程、原角色、一次核准、自動執行與查回、重啟及異常顯示。具體案例見 [V3.2 計畫](V3_2_IMPLEMENTATION_PLAN.md#6-驗證與未完項)。
 - [ ] 跨機協同留下一版；雙Windows真人完整驗收依已批准決定延至3.2上線後，不把本批CI／無憑證拒絕／單機隔離測試算成跨機通過。
 - [ ] V3.0／V3.1延期真人驗收只在 [POST_RELEASE_ACCEPTANCE](POST_RELEASE_ACCEPTANCE.md) 補證據並勾選，RC_TEST僅作案例參考，不在此重複列同一清單。
 - [ ] 酷澎實際特殊樣本、一般跨機OrderID／Work Item／Audit與小型營運摘要等保留原後續需求；多公司仍是V4.0候選，不在本批增加功能或變更既定版本範圍。
