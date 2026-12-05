@@ -2,7 +2,7 @@
 
 ## 2026-12-06 跨機待核准開立折讓
 
-工程來源搭配 V3.2.0／Cloud 0.9.16，見 [#659](https://github.com/simonliu1118-byte/CYapps/pull/659)。原 Worker 仍為 Cloud 0.9.15／schema 23，最新正式 Release 為 V3.1.52。
+工程來源搭配 V3.2.0 Build 1／Cloud 0.9.16，見 [#659](https://github.com/simonliu1118-byte/CYapps/pull/659)。原 Worker 仍為 Cloud 0.9.15／schema 23，最新正式 Release 為 V3.1.52。
 
 - 同一 Workspace 及業務環境各維持一個裝置連線，收到變動後沿唯讀同步查詢更新「處理中」。啟動／重連先補查最新 25 筆及至多 50 筆本機已知未結案項目；開窗時已連線並補查成功就直接讀本機資料。手動重新整理沿同一查詢，未加入折讓輪詢。
 - 核准、退回及執行狀態寫入後發出變動通知。通知只有固定文字，原申請資料仍由經裝置及 CYID 授權的查詢回傳。併發決策沿原 revision、Grant 與 Ledger，重複操作由雲端拒絕。

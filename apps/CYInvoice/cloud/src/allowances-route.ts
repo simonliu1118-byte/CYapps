@@ -3,7 +3,7 @@ import {encryptCompanyBusinessData} from "./company-settings";
 import {cyIdBinding,cyIdDevice,usesCyId,CyIdError,type CyIdEnv,type CyIdPrincipal} from "./cyid";
 import {createEncryptedCloudAllowance,loadEncryptedCloudAllowance,readAllowanceParticipant,allowanceParticipantText,type AllowanceActor,type AllowanceActorSource,type CloudAllowanceContext} from "./allowance-frozen-store";
 import {approveCloudAllowanceAfterOfficialProof} from "./allowance-manager-approval";
-import {approvedExecutionAuthority,recordExecutionEvent,saveExecutionResult,executeApprovedCloudAllowance} from "./allowance-one-shot-coordinator";
+import {approvedExecutionAuthority,recordExecutionEvent,saveExecutionResult,savePendingIssueApprovalFailure,executeApprovedCloudAllowance} from "./allowance-one-shot-coordinator";
 import {executeCloudVoidOnce} from "./allowance-void-one-shot-coordinator";
 import {createCloudAllowanceVoidApplication,readCloudAllowanceVoidApplication,loadCloudAllowanceVoidForManager} from "./allowance-void-applications";
 import {previewCloudVoidForManager} from "./allowance-void-manager-preview";
@@ -101,7 +101,8 @@ export async function handleAllowances(req:Request,env:Env,context?:ExecutionCon
  const requestId=/^[A-Za-z0-9_.:-]{1,128}$/.test(supplied)?supplied:"req-"+crypto.randomUUID();
  let stage="request_authority_check";
  let reportStage:((stage:string,errorCode?:string)=>Promise<void>)|undefined;
- let failureTarget:{workspaceId:string;applicationId:string}|undefined;
+ let failureTarget:{workspaceId:string;applicationId:string;expectedRevision:number}|undefined;
+ let publishApprovalFailure:(()=>Promise<void>)|undefined;
  let diagnosticSaved=true;
  try{
   const binding=cyIdBinding(env),dev=await cyIdDevice(req,env),authority=auth(env),actor=action==="view"?null:await authority.revalidate();
@@ -231,6 +232,7 @@ export async function handleAllowances(req:Request,env:Env,context?:ExecutionCon
   if(!manager(actor))return reply(403,{error:{code:"MANAGER_REQUIRED"}});
   if(action==="approve"){
    failureTarget=target;
+   publishApprovalFailure=scheduleNotification;
    reportStage=async(next,errorCode)=>{
     stage=next;
     try {await recordExecutionEvent(env.DB,target,"issue",next,requestId,()=>new Date(),{errorCode});}
@@ -305,8 +307,13 @@ export async function handleAllowances(req:Request,env:Env,context?:ExecutionCon
    }
    await reportStage("approval_failed",code);
    if(causeCode)await reportStage("approval_storage_rejected",causeCode);
-   try {await saveExecutionResult(env.DB,failureTarget,action==="void-approve"?"void":"issue",{applicationId:failureTarget.applicationId,
-    executionState:"problem",errorCode:code},requestId,()=>new Date());}catch{diagnosticSaved=false;}
+   try {
+    if (action==="approve") {
+     if(await savePendingIssueApprovalFailure(env.DB,failureTarget,code,requestId,()=>new Date()))
+      await publishApprovalFailure?.();
+    } else await saveExecutionResult(env.DB,failureTarget,"void",{applicationId:failureTarget.applicationId,
+     executionState:"problem",errorCode:code},requestId,()=>new Date());
+   }catch{diagnosticSaved=false;}
   }
   return reply(error instanceof CyIdError?error.status:code.includes("NOT_FOUND")?404:409,{error:{code,stage:failedStage,requestId,
    diagnosticSaved:action==="detail"?undefined:diagnosticSaved,causeCode,officialQuery}});

@@ -28,16 +28,32 @@ export async function recordExecutionEvent(db:D1Database,t:{workspaceId:string;a
   evidence.httpStatus??null,evidence.responseReceived===undefined?null:evidence.responseReceived?1:0,
   requestId,evidence.errorCode??"",clock().toISOString()).run();
 }
-export async function saveExecutionResult(db:D1Database,t:{workspaceId:string;applicationId:string},
- operation:"issue"|"void",result:CloudExecutionResult,requestId:string,clock:()=>Date){
+async function writeExecutionResult(db:D1Database,t:{workspaceId:string;applicationId:string},
+ operation:"issue"|"void",result:CloudExecutionResult,requestId:string,clock:()=>Date,pendingRevision?:number){
  const table=operation==="issue"?"allowance_applications":"allowance_void_requests";
  const error=result.errorCode??"";
- await db.prepare(`UPDATE ${table} SET execution_state=?3,
+ // A failed approval attempt may record a problem only while its own
+ // revision is still pending. A concurrent winner owns execution state.
+ const pendingFence=pendingRevision===undefined?"":`
+  AND status IN ('open','review') AND revision=?7
+  AND NOT EXISTS(SELECT 1 FROM allowance_execution_approvals g WHERE g.application_id=?2)`;
+ return db.prepare(`UPDATE ${table} SET execution_state=?3,
   first_error=CASE WHEN first_error='' AND ?4<>'' THEN ?4 ELSE first_error END,
-  last_error=?4,next_check_at=?5,request_id=?6 WHERE workspace_id=?1 AND application_id=?2 AND (execution_state<>'completed' OR ?3='completed')`)
+  last_error=?4,next_check_at=?5,request_id=?6 WHERE workspace_id=?1 AND application_id=?2 AND (execution_state<>'completed' OR ?3='completed')${pendingFence}`)
  .bind(t.workspaceId,t.applicationId,result.executionState,error,
-  new Date(clock().valueOf()+(result.executionState==="problem"?300_000:60_000)).toISOString(),requestId).run();
+  new Date(clock().valueOf()+(result.executionState==="problem"?300_000:60_000)).toISOString(),requestId,
+  ...(pendingRevision===undefined?[]:[pendingRevision])).run();
+}
+export async function saveExecutionResult(db:D1Database,t:{workspaceId:string;applicationId:string},
+ operation:"issue"|"void",result:CloudExecutionResult,requestId:string,clock:()=>Date){
+ await writeExecutionResult(db,t,operation,result,requestId,clock);
  return result;
+}
+export async function savePendingIssueApprovalFailure(db:D1Database,
+ t:{workspaceId:string;applicationId:string;expectedRevision:number},code:string,requestId:string,clock:()=>Date){
+ const saved=await writeExecutionResult(db,t,"issue",{applicationId:t.applicationId,executionState:"problem",errorCode:code},
+  requestId,clock,t.expectedRevision);
+ return saved.meta.changes===1;
 }
 export function executionError(error:unknown):string{
  const code=error instanceof Error?error.message:"ALLOWANCE_EXECUTION_FAILED";

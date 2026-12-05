@@ -147,7 +147,8 @@ internal static class ServiceConnectivityTests
             permissions=new {ok=true,invalidated=Array.Empty<string>()},
             allowances=new[] {
                 new {application_id="application_test",operation="issue",environment="test",execution_state="processing",status="withdrawn",last_error=""},
-                new {application_id="application_new",operation="issue",environment="test",execution_state="processing",status="open",last_error=""}
+                new {application_id="application_new",operation="issue",environment="test",execution_state="processing",status="open",last_error=""},
+                new {application_id="different_application",operation="issue",environment="test",execution_state="problem",status="open",last_error="SIMULATED_APPROVAL_FAILURE"}
             }
         };
         await connection.RefreshPendingCloudAllowancesAsync();
@@ -156,6 +157,8 @@ internal static class ServiceConnectivityTests
         Check(issueStore.Unresolved("test|12345678").Select(i=>i.OrderId).ToHashSet()
             .SetEquals(new[]{"application_new","different_application"}),
             "a confirmed withdrawal clears only that application and new work uses the same cloud ID");
+        Check(issueStore.CloudProjection("test|12345678","different_application")?.ExecutionState == "problem",
+            "a preapproval problem stays attached to its known application");
         services.Reply=null;services.CloudCalls=0;services.Synchronizations.Clear();
 
         await connection.CheckAsync();

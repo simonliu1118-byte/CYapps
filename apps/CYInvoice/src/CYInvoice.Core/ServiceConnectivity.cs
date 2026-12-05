@@ -251,7 +251,7 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
                         throw new InvalidDataException("Cloud 折讓操作識別無效");
                     var isPending = state == "processing" && status is ("open" or "review");
                     if (pendingAllowancesOnly && (operation != "issue" ||
-                        !isPending && (!knownPending.Contains(id) || status is not ("approved" or "withdrawn" or "rejected")) ||
+                        !isPending && (!knownPending.Contains(id) || status is not ("open" or "review" or "approved" or "withdrawn" or "rejected")) ||
                         !item.TryGetProperty("environment", out var pendingEnvironment) ||
                         pendingEnvironment.GetString() != Environments.ToCloud(current.Environment)))
                         throw new InvalidDataException("雲端折讓刷新回應超出待核准清單範圍。");
@@ -267,7 +267,7 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
                     // A response captured just before a decision must not
                     // replace a decision already applied by this desktop.
                     if (pendingAllowancesOnly && prior is not null &&
-                        (isPending && (prior.Status is "approved" or "withdrawn" or "rejected" || prior.ExecutionState == "completed") ||
+                        (status is ("open" or "review") && (prior.Status is "approved" or "withdrawn" or "rejected" || prior.ExecutionState == "completed") ||
                          state != "completed" && prior.ExecutionState == "completed"))
                         continue;
                     var diagnosticSaved = true;

@@ -403,6 +403,11 @@ try{
   assert.equal(ack.status,200,JSON.stringify(ack));assert.equal(ack.body.executionState,"processing");
   assert.equal(same.sql.prepare("SELECT status FROM allowance_applications WHERE application_id=?").get(sameId).status,"approved");
   assert.equal(same.sql.prepare("SELECT COUNT(*) AS n FROM allowance_execution_approvals WHERE application_id=?").get(sameId).n,1);
+  const staleApprove=await call(admin,"approve",{applicationId:sameId,expectedRevision:1},rawDevB);
+  assert.equal(staleApprove.status,409);
+  const duringSend=same.sql.prepare("SELECT execution_state,last_error FROM allowance_applications WHERE application_id=?").get(sameId);
+  assert.equal(duringSend.execution_state,"processing","Losing device cannot replace a winning device's execution state");
+  assert.equal(duringSend.last_error,"");
   admin.cyIdContext.revalidate=async()=>{throw new Error("LIVE_SESSION_ALREADY_CLOSED");};
   release();await Promise.all(pending);
   assert.equal(slow.calls.filter(x=>x.endsWith("/g0401")).length,1);
