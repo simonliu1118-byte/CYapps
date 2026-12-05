@@ -510,8 +510,8 @@ internal sealed class SyncIssuesForm : Form
                     var projection = issueStore.CloudProjection(accountKey, issue.OrderId);
                     var applicant = projection?.DetailRows.FirstOrDefault(r => r.Key == "申請員工").Value;
                     var reason = projection?.DetailRows.FirstOrDefault(r => r.Key == "折讓原因").Value;
-                    if (!string.IsNullOrWhiteSpace(applicant) && !string.IsNullOrWhiteSpace(reason))
-                        summary = $"{applicant}：{reason}";
+                    summary = $"{(string.IsNullOrWhiteSpace(applicant) ? "提出者未取得" : applicant)}：" +
+                              (string.IsNullOrWhiteSpace(reason) ? "原因未取得" : reason);
                 }
                 if (processing && IsAllowanceManualReview(issue))
                 {
@@ -784,7 +784,24 @@ internal sealed class SyncIssuesForm : Form
             var cloudRow = sample.list.Items.Cast<ListViewItem>().Single(row => row.Tag is InvoiceSyncIssue x && x.OrderId == "application_synthetic_cloud");
             if (cloudRow.SubItems[1].Text != "折讓申請" || cloudRow.SubItems[2].Text != "AA00000001" || cloudRow.SubItems[3].Text != "AA00000001")
                 throw new InvalidOperationException("Cloud 申請 ID 不得冒充訂單號，清單類型必須為業務文字。");
+            if (cloudRow.SubItems[4].Text != "提出者未取得：原因未取得")
+                throw new InvalidOperationException("Cloud 折讓摘要沒有本機明細時，必須分別標示兩個欄位。");
             var cloudIssue = (InvoiceSyncIssue)cloudRow.Tag!;
+            foreach (var (applicant, reason, expected) in new[]
+            {
+                ("合成提出者", "", "合成提出者：原因未取得"),
+                (" ", "合成原因", "提出者未取得：合成原因"),
+                ("合成提出者", "合成原因", "合成提出者：合成原因"),
+            })
+            {
+                store.SaveCloudDetail("test|12345678", new(cloudIssue.OrderId, "issue", "open", 1,
+                    [new("申請員工", applicant), new("折讓原因", reason)], "", ""));
+                sample.ReloadAll();
+                var updatedRow = sample.list.Items.Cast<ListViewItem>().Single(row =>
+                    row.Tag is InvoiceSyncIssue item && item.Id == cloudIssue.Id);
+                if (updatedRow.SubItems[4].Text != expected || updatedRow.SubItems[5].Text != "待主管核准")
+                    throw new InvalidOperationException("Cloud 折讓摘要必須保留已知欄位，並獨立顯示狀態。");
+            }
             store.UpdateMessage(cloudIssue.Id, "SYNTHETIC_ERROR_MESSAGE_CHANGED");
             sample.ReloadAll();
             var changed = store.All("test|12345678").Single(x => x.Id == cloudIssue.Id);
@@ -1522,6 +1539,7 @@ internal sealed class SyncIssuesForm : Form
                 voidWorkflow.CancelManualReview(issue, login.EnteredEmployeeNo, login.AuthenticatedPassword);
                 MessageBox.Show(this, "已取消退回；未向光貿送出作廢。", "已取消", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
+            RefreshOpenInvoiceDetails();
             ReloadAll();
         }
         catch (Exception error)

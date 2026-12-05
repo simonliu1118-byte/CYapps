@@ -7,7 +7,7 @@ Copyright © 2026 C.C. Liu, Chihyuan Co. All Rights Reserved.
 
 ## 版本狀態
 
-- 目前程式版本以 `VERSION`／`BUILD` 為唯一來源：**V3.1.52／BUILD0**，使用者已批准本批正式發行；發行結果以 `cyinvoice-v3.1.52` tag及Release workflow為準。整合與待驗證狀態見 [整合紀錄](docs/PR602_INTEGRATION_20261112.md)。
+- 工程版本為 **V3.1.52 Build 1**，以 `VERSION`／`BUILD` 為準。最新正式版為 **V3.1.52**。見 [正式 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v3.1.52) 與 [待辦](docs/TODO.md)。
 - 原Worker：**Cloud0.9.15／API1／schema與marker23／CYID_ONLY**。2026-11-24已由本機MCP部署為100%流量，平台版本、線上程式SHA及原資料／production CYID／Secrets／scope／Routes／旗標前後核對通過。固定部署Source為 `abcf554809842973f218ee30d9dde484850d23b3`，無migration或真交易；後續文件與版號提交不取代部署Source。
 - 正式 Release：[CYInvoice 最新版下載頁](https://github.com/simonliu1118-byte/CYapps/releases/latest)；V3.1.49 起內建自動更新；仍在 V3.1.48 以前的安裝須先手動下載一次。
 - 同機折讓與作廢的一次主管核准、自動處理及完整詳情已實作；完整真人業務驗收尚未全部完成。跨機協同依現行計畫留下一版，雙Windows真人驗收依既有延期決定追蹤。
