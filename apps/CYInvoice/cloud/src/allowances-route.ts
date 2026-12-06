@@ -3,7 +3,7 @@ import {encryptCompanyBusinessData} from "./company-settings";
 import {cyIdBinding,cyIdDevice,usesCyId,CyIdError,type CyIdEnv,type CyIdPrincipal} from "./cyid";
 import {createEncryptedCloudAllowance,loadEncryptedCloudAllowance,readAllowanceParticipant,allowanceParticipantText,type AllowanceActor,type AllowanceActorSource,type CloudAllowanceContext} from "./allowance-frozen-store";
 import {approveCloudAllowanceAfterOfficialProof} from "./allowance-manager-approval";
-import {approvedExecutionAuthority,recordExecutionEvent,saveExecutionResult,executeApprovedCloudAllowance} from "./allowance-one-shot-coordinator";
+import {approvedExecutionAuthority,recordExecutionEvent,savePendingApprovalFailure,executeApprovedCloudAllowance} from "./allowance-one-shot-coordinator";
 import {executeCloudVoidOnce} from "./allowance-void-one-shot-coordinator";
 import {createCloudAllowanceVoidApplication,readCloudAllowanceVoidApplication,loadCloudAllowanceVoidForManager} from "./allowance-void-applications";
 import {previewCloudVoidForManager} from "./allowance-void-manager-preview";
@@ -12,8 +12,10 @@ import {loadAmegoCompanySettingsForGateway,amegoCredentialsForEnvironment} from 
 import {reconcileOfficialAllowanceForOriginal} from "./allowance-official-proof";
 import {queryOfficialInvoiceReadOnly,OfficialInvoiceQueryError} from "./amego-invoice-query";
 import {parseAllowanceFinancialJson} from "./allowance-decimal";
+import {describePreApproval} from "./allowance-approval-display";
 interface Env extends CyIdEnv {DB:D1Database;SCHEMA_VERSION:string;
  ALLOWANCE_API_ENABLED?:string;ALLOWANCE_G0401_SEND_ENABLED?:string;ALLOWANCE_G0501_SEND_ENABLED?:string;COMPANY_SETTINGS_KEY_HEX?:string;}
+type ReviewState={environment:string;status:string;manager_actor_id:string|null;last_error:string};
 const keys:Record<string,readonly string[]>={
  create:["employeeNo","password","applicationId","environment","originalInvoiceNumber","allowanceDay","requestedGross","reason","unnumberedTemplateJson"],
  get:["employeeNo","password","applicationId"],list:["employeeNo","password","status","limit"],
@@ -100,7 +102,8 @@ export async function handleAllowances(req:Request,env:Env,context?:ExecutionCon
  const requestId=/^[A-Za-z0-9_.:-]{1,128}$/.test(supplied)?supplied:"req-"+crypto.randomUUID();
  let stage="request_authority_check";
  let reportStage:((stage:string,errorCode?:string)=>Promise<void>)|undefined;
- let failureTarget:{workspaceId:string;applicationId:string}|undefined;
+ let failureTarget:{workspaceId:string;applicationId:string;expectedRevision:number}|undefined;
+ let failureStatus:string|undefined;
  let diagnosticSaved=true;
  try{
   const binding=cyIdBinding(env),dev=await cyIdDevice(req,env),authority=auth(env),actor=action==="view"?null:await authority.revalidate();
@@ -119,13 +122,15 @@ export async function handleAllowances(req:Request,env:Env,context?:ExecutionCon
    target.applicationId=linked.application_id;
   }
   let environment:unknown=input.environment;
+  let reviewState:ReviewState|undefined;
   if(action!=="create"&&action!=="void-create"&&action!=="list"){
    const isVoid=action.startsWith("void-")||(["detail","view","diagnostics","withdraw"].includes(action)&&input.operation==="void");
    const table=isVoid?"allowance_void_requests":"allowance_applications";
-   const source=await env.DB.prepare(`SELECT environment FROM ${table} WHERE workspace_id=?1 AND application_id=?2 LIMIT 1`)
-    .bind(binding.workspaceId,target.applicationId).first<{environment:string}>();
+   const source=await env.DB.prepare(`SELECT environment,status,manager_actor_id,last_error FROM ${table} WHERE workspace_id=?1 AND application_id=?2 LIMIT 1`)
+    .bind(binding.workspaceId,target.applicationId).first<ReviewState>();
    if(!source)return reply(404,{error:{code:"NOT_FOUND"}});
    environment=source.environment;
+   reviewState=source;
   }
   if(action!=="list"&&environment!=="test"&&environment!=="production")
    return reply(400,{error:{code:"INVALID_ENVIRONMENT"}});
@@ -138,7 +143,8 @@ export async function handleAllowances(req:Request,env:Env,context?:ExecutionCon
    // The frozen issue loader authorizes USER by immutable requester actor ID
    // and pending status. Void/history detail retains its manager-only policy.
    if(action==="detail"&&(!actor||operation==="void"&&!manager(actor)))return reply(403,{error:{code:"MANAGER_REQUIRED"}});
-   const view=await allowanceView(env.DB,target,ctx,operation,action==="view"?{deviceRead:true}:authority);
+   const view=await allowanceView(env.DB,target,ctx,operation,action==="view"?{deviceRead:true}:authority,
+    actor,env.cyIdContext?.employeeDisplay);
    if(historyDetail&&view.rows.find(row=>row.label==="原發票")?.value!==input.originalInvoiceNumber)return reply(404,{error:{code:"NOT_FOUND"}});
    if(!await checkDevice(env.DB,dev.device_id,binding.workspaceId))return reply(403,{error:{code:"DEVICE_INVALID"}});
    return reply(200,view);
@@ -220,8 +226,15 @@ export async function handleAllowances(req:Request,env:Env,context?:ExecutionCon
     environment:f.environment,requestedGross:f.requestedGross,allowanceDay:f.allowanceDay,reason:f.reason},officialActionPerformed:false});
   }
   if(!manager(actor))return reply(403,{error:{code:"MANAGER_REQUIRED"}});
+  // A stored unconfirmed-approval code does not block retry: the fenced failure
+  // write proved no grant was saved, and the approval/return SQL itself refuses
+  // any row that already has a grant.
+  if ((action==="approve" || action==="void-approve") && reviewState &&
+      reviewState.status==="review" && reviewState.manager_actor_id!==actor.employeeId)
+   return reply(403,{error:{code:"ALLOWANCE_APPROVAL_REVIEWER_REQUIRED"}});
   if(action==="approve"){
    failureTarget=target;
+   failureStatus=reviewState?.status;
    reportStage=async(next,errorCode)=>{
     stage=next;
     try {await recordExecutionEvent(env.DB,target,"issue",next,requestId,()=>new Date(),{errorCode});}
@@ -245,6 +258,7 @@ export async function handleAllowances(req:Request,env:Env,context?:ExecutionCon
    if(Number(env.SCHEMA_VERSION)>=23&&await env.DB.prepare("SELECT application_id FROM allowance_void_requests WHERE application_id=?1 AND workspace_id=?2 AND returned_at IS NOT NULL").bind(target.applicationId,target.workspaceId).first())
     return reply(409,{error:{code:"RETURN_NOT_PENDING"}});
    failureTarget=target;
+   failureStatus=reviewState?.status;
    reportStage=async(next,errorCode)=>{
     stage=next;
     try {await recordExecutionEvent(env.DB,target,"void",next,requestId,()=>new Date(),{errorCode});}
@@ -252,6 +266,7 @@ export async function handleAllowances(req:Request,env:Env,context?:ExecutionCon
    };
    await reportStage("void_approval_official_check");
    const preview=await previewCloudVoidForManager(env.DB,target,ctx,authority);
+   await reportStage("approval_save_started");
    await approveCloudVoidAfterOfficialProof(env.DB,{...target,expectedRevision:1,requestHash:preview.requestHash,
     expectedOfficialSnapshotHash:preview.officialSnapshotHash},ctx,authority);
    await reportStage("void_approval_saved");
@@ -284,6 +299,7 @@ export async function handleAllowances(req:Request,env:Env,context?:ExecutionCon
   const code=error instanceof CyIdError?error.code:
    error instanceof Error&&/^[A-Z0-9_]{3,100}$/.test(error.message)?error.message:"ALLOWANCE_RESULT_OR_STORAGE_UNKNOWN";
   const failedStage=stage;
+  let approvalProblem:ReturnType<typeof describePreApproval>;
   let causeCode="";
   if(officialQuery)causeCode="OFFICIAL_QUERY_"+officialQuery.failureKind.toUpperCase();
   if(reportStage&&failureTarget){
@@ -294,10 +310,12 @@ export async function handleAllowances(req:Request,env:Env,context?:ExecutionCon
    }
    await reportStage("approval_failed",code);
    if(causeCode)await reportStage("approval_storage_rejected",causeCode);
-   try {await saveExecutionResult(env.DB,failureTarget,action==="void-approve"?"void":"issue",{applicationId:failureTarget.applicationId,
-    executionState:"problem",errorCode:code},requestId,()=>new Date());}catch{diagnosticSaved=false;}
+   try {
+    if (await savePendingApprovalFailure(env.DB,failureTarget,action==="approve"?"issue":"void",code,requestId,()=>new Date()))
+     approvalProblem=describePreApproval(failureStatus,"problem",code,failedStage);
+   }catch{diagnosticSaved=false;}
   }
   return reply(error instanceof CyIdError?error.status:code.includes("NOT_FOUND")?404:409,{error:{code,stage:failedStage,requestId,
-   diagnosticSaved:action==="detail"?undefined:diagnosticSaved,causeCode,officialQuery}});
+   diagnosticSaved:action==="detail"?undefined:diagnosticSaved,causeCode,officialQuery,approvalProblem}});
  }
 }

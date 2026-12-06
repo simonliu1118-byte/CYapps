@@ -1020,6 +1020,7 @@ internal sealed partial class MainForm : Form
         accountManagementButton.Visible = ownsAccountManagement;
         PositionHeaderButtons();
         ApplyConnectionControls(state);
+        foreach (var queue in Application.OpenForms.OfType<SyncIssuesForm>().ToArray()) queue.ApplyAllowanceSyncResult(state);
         foreach (var detail in Application.OpenForms.OfType<RecordDetailForm>().ToArray()) detail.ApplyServiceState();
         foreach (var import in Application.OpenForms.OfType<ImportConfirmationForm>().ToArray()) import.ApplyServiceState();
         SetAmegoConnectionState(state.AmegoAvailable ? "光貿連線正常" : "光貿連線異常",

@@ -7,6 +7,19 @@
 
 以下歷史完成紀錄中的本機開窗測試是過往事實，不是後續部署的操作指令。
 
+## 待授權維護：核准未保存解鎖（Cloud 0.9.17）
+
+本批為 [#659](https://github.com/simonliu1118-byte/CYapps/pull/659) V3.2.0 Build 1。修正 0.9.16 會把「核准未保存」的申請永久鎖住、無法核准或退回的缺陷；無 schema、綁定或旗標變更。
+
+獲當批部署授權後：
+1. 先唯讀查正式 D1：`allowance_applications` 中 status 為 open／review、`allowance_void_requests` 中 status 為 open，且 `returned_at IS NULL`、`last_error LIKE '%READBACK%'` 的筆數。只回報數量與 ID 數，不貼內容。這些就是被 0.9.16 鎖住的申請，0.9.17 上線後即可重新核准或退回，不需改資料。
+2. 沿原 before／deploy／after 更新程式，維持 schema、marker 23、綁定與旗標，回復版本為 0.9.16。
+3. 兩台 Windows 驗收：核准失敗後重新核准、退回，以及原有的例行／手動同步、晚啟動、退回及競爭核准。
+
+## 已完成：跨機未結案折讓同步（Cloud 0.9.16，2026-12-06）
+
+依使用者當批指示，本機 Cloudflare MCP 將原 Worker 更新為 Cloud 0.9.16，部署來源 `30465ddfa8bd702d5fc2967851bf550bb01c4147`，承接 100% 流量，線上健康檢查正常，程式與已驗證來源打包一致。schema／marker 23、23 筆 migration 紀錄、原 D1、正式 CYID、25 個綁定及原旗標前後一致；Cloud 0.9.15 回退版本可讀取，原程式、設定與 D1 Time Travel 書籤已加密保存並驗證可解密。本批 D1 查核讀取 124 列、寫入 0，健康檢查 2 次；未執行 migration 或真實光貿交易。上線後發現「核准未保存被永久鎖住」缺陷，由 0.9.17 修正。
+
 # 已完成：Cloud0.9.15／V3.1.52 配套（2026-11-24）
 
 #616 已合併，V3.1.52／BUILD0 已正式發布，發行來源為 `412f8ec46890cb3a9058af8feadd173f1391b19b`，發行 CI 成功。Cloud 0.9.15 的固定部署來源為 `abcf554809842973f218ee30d9dde484850d23b3`。見 [#616](https://github.com/simonliu1118-byte/CYapps/pull/616)、[正式 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v3.1.52) 與 [發行 CI](https://github.com/simonliu1118-byte/CYapps/actions/runs/45429582294)。

@@ -184,8 +184,8 @@ export default {
           if (path === "/v1/work-items/list" && body &&
               !("employeeNo" in body) && !("password" in body))
             return await dispatchRequest(request, env, context);
-          return await withCyIdSession(env, body?.employeeNo, body?.password, async (_, revalidate, verifiedEmail) =>
-            dispatchRequest(request, { ...env, cyIdContext: { revalidate, verifiedEmail } }, context));
+          return await withCyIdSession(env, body?.employeeNo, body?.password, async (_, revalidate, verifiedEmail, employeeDisplay) =>
+            dispatchRequest(request, { ...env, cyIdContext: { revalidate, verifiedEmail, employeeDisplay } }, context));
         }
       }
       return await dispatchRequest(request, env, context);

@@ -32,6 +32,7 @@ public sealed record CloudAllowanceOperationDetail(string ApplicationId, string 
 {
     public IReadOnlyList<BusinessDetailTable> Tables { get; init; } = [];
     public string ExecutionState { get; init; } = "processing";
+    public bool? CanApprove { get; init; }
 }
 public sealed record CloudAllowanceExecution(string ApplicationId, string ExecutionState, string ErrorCode);
 
@@ -109,6 +110,7 @@ public sealed class CloudAllowanceClient
         string? serverStage=null, serverCause=null;
         bool? serverDiagnosticsSaved=null;
         CloudOfficialQueryDiagnostic? officialQuery=null;
+        CloudAllowanceApprovalProblem? approvalProblem=null;
         void Log(string phase, string? code=null, Exception? error=null, string? status=null, string? executionState=null) {
             if(!IssueDiagnosticLog.RecordCloud(dataDirectory,action,phase,requestId,applicationId,timer.ElapsedMilliseconds,
                 httpStatus,responseReceived,code,error,serverStage,status,executionState))
@@ -151,6 +153,8 @@ public sealed class CloudAllowanceClient
             serverStage=failedStage.GetString();
         if(root.ValueKind==JsonValueKind.Object&&root.TryGetProperty("error",out var errorDetail)&&errorDetail.ValueKind==JsonValueKind.Object) {
             officialQuery=CloudOfficialQueryDiagnostic.Read(errorDetail);
+            if(errorDetail.TryGetProperty("approvalProblem",out var problem)&&problem.ValueKind==JsonValueKind.Object)
+                approvalProblem=CloudAllowanceApprovalProblem.Read(problem);
             if(errorDetail.TryGetProperty("causeCode",out var cause)&&cause.ValueKind==JsonValueKind.String)serverCause=cause.GetString();
             if(errorDetail.TryGetProperty("diagnosticSaved",out var saved)&&saved.ValueKind is JsonValueKind.True or JsonValueKind.False) {
                 serverDiagnosticsSaved=saved.GetBoolean();
@@ -168,15 +172,21 @@ public sealed class CloudAllowanceClient
                 "OFFICIAL_SEND_DISABLED" => "折讓送出功能尚未啟用。",
                 "LOGIN_FAILED" or "AUTH_INVALID" => "帳號或密碼錯誤。",
                 "ACCESS_DENIED" or "MANAGER_AUTH_REQUIRED" or "MANAGER_REQUIRED" or "ALLOWANCE_APPROVAL_MANAGER_REQUIRED" => "權限不足。",
+                "ALLOWANCE_APPROVAL_REVIEWER_REQUIRED" => "這筆折讓已由另一位主管覆核，請由原覆核主管重新核准。",
+                // With approvalProblem the cloud has already proven no grant was saved; only
+                // an unproven outcome keeps the read-back-only instruction.
+                "ALLOWANCE_APPROVAL_READBACK_REQUIRED" or "VOID_APPROVAL_UNCONFIRMED_READBACK_ONLY" =>
+                    approvalProblem?.Summary ?? "尚未確認核准紀錄，請只讀回原申請，勿再次核准或送出。",
                 "DEVICE_INVALID" => "目前裝置授權已失效，請重新確認連線。",
                 "INVALID_REQUEST" => "折讓申請資料不符，請保留問題診斷供查證。",
-                _ => "折讓操作未完成（" + (Regex.IsMatch(code,@"^[A-Z0-9_]{3,100}$")?code:"UNKNOWN") + "），原申請已保留，請查看 log 紀錄。"
+                _ => approvalProblem?.Summary ?? ("折讓操作未完成（" + (Regex.IsMatch(code,@"^[A-Z0-9_]{3,100}$")?code:"UNKNOWN") + "），原申請已保留，請查看 log 紀錄。")
             },
             res.StatusCode);
         } catch (Exception error)
         {
             CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"CloudAllowanceClient");
             if(officialQuery is not null)error.Data["OfficialQuery"]=officialQuery;
+            if(approvalProblem is not null)error.Data["CloudApprovalProblem"]=approvalProblem;
             if(serverCause is not null)error.Data["CloudCauseCode"]=serverCause;
             if(serverDiagnosticsSaved is not null)error.Data["CloudDiagnosticsSaved"]=serverDiagnosticsSaved.Value;
             Log("request_failed",error is CloudApiException cloud?cloud.Code:null,error);
@@ -407,7 +417,9 @@ public sealed class CloudAllowanceClient
         return new(id, operation, Required(root,"status"), RequiredRevision(root), rows,
             root.GetProperty("requestHash").GetString() ?? "", root.GetProperty("officialSnapshotHash").GetString() ?? "",
             root.TryGetProperty("canWithdraw", out var cancel) && cancel.ValueKind == JsonValueKind.True) {
-                Tables=tables, ExecutionState=root.TryGetProperty("executionState",out var execution)?execution.GetString()??"processing":"processing"
+                Tables=tables, ExecutionState=root.TryGetProperty("executionState",out var execution)?execution.GetString()??"processing":"processing",
+                CanApprove=root.TryGetProperty("canApprove",out var approve) && approve.ValueKind is JsonValueKind.True or JsonValueKind.False
+                    ? approve.GetBoolean() : null
             };
     }
 

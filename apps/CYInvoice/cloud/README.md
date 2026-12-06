@@ -1,5 +1,7 @@
 # CYInvoice Cloud Reference Backend
 
+Cloud 0.9.17 為 V3.2.0 Build 1 工程來源：既有同步回傳本環境所有未結案的開立與作廢折讓，且核准未保存的申請可再核准或退回。原 Worker 為 2026-12-06 部署的 Cloud 0.9.16（來源 `30465dd`）／schema 23，0.9.17 尚未部署。受控維護見 [本機交接](../docs/V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。
+
 Canonical migration為0023。桌面V3.1.52／Cloud0.9.15；使用者已批准本批合併及正式發行，Release結果以tag與workflow為準。2026-11-24本機MCP已完成原Worker受控更新與before／deploy／after、平台版本及線上bundle驗證，固定部署Source `abcf554809842973f218ee30d9dde484850d23b3`。schema與marker23／CYID_ONLY、正式CYID兩綁定、scope、Secrets、Routes與原折讓旗標保留，沒有migration或真交易。提出者可依原actor／Workspace／Device／revision／Grant／Ledger防護讀取與撤回本人未核准G0401，不擴大主管核准或G0501權限。詳見 [本機交接](../docs/V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)；真人業務及DPI驗收仍待完成。
 
 ## Environment labels and last verified identity target

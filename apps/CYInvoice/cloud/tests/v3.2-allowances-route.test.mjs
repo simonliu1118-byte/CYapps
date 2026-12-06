@@ -12,6 +12,7 @@ async function bundle(path){
   Buffer.from(b.outputFiles[0].text).toString("base64"));
 }
 const {handleAllowances:handle}=await bundle("allowances-route.ts");
+const {handleRuntimeSync}=await bundle("runtime-sync.ts");
 const {approveCloudAllowanceAfterOfficialProof:approve}=
  await bundle("allowance-manager-approval.ts");
 const {reserveApprovedCloudAllowanceNumber:reserve}=
@@ -226,6 +227,108 @@ try{
  const testOnProd=await call({...environmentEmployee,APP_ENV:"production"},"create",{...input(testOnProdId),workspaceId:undefined,deviceId:undefined});
  assert.equal(testOnProd.status,200,JSON.stringify(testOnProd));
  assert.equal(environmentSql.prepare("SELECT environment FROM allowance_applications WHERE application_id=?").get(testOnProdId).environment,"test");
+ const issueIds=[],voidIds=[];
+ for(let row=0;row<31;row++){
+  const issueId="application_sync_"+String(row).padStart(2,"0"),voidId="void_application_sync_"+String(row).padStart(2,"0");
+  assert.equal((await call(environmentEmployee,"create",{...input(issueId),workspaceId:undefined,deviceId:undefined})).status,200);
+  assert.equal((await call(environmentEmployee,"void-create",{applicationId:voidId,environment:"test",allowanceNumber:"SYNC-"+row,
+   originalInvoiceNumber:invoice,reason:"合成作廢原因"})).status,200);
+  issueIds.push(issueId);voidIds.push(voidId);
+ }
+ const failedId=issueIds.at(-1),reviewId=issueIds.at(-2),readbackId=issueIds.at(-3),readbackReturnId=issueIds.at(-4);
+ environmentSql.prepare(`UPDATE allowance_applications SET status='review',revision=2,manager_actor_id='review-owner',
+  actor_id='review-owner',updated_by_device_id=? WHERE application_id=?`).run(devB,reviewId);
+ for (const [id,code,stage] of [[failedId,"OFFICIAL_QUERY_FAILED","approval_official_check"],
+   [reviewId,"ALLOWANCE_APPROVAL_COMPANY_CHANGED","approval_request_check"],
+   [readbackId,"ALLOWANCE_APPROVAL_READBACK_REQUIRED","approval_save_started"],
+   [readbackReturnId,"ALLOWANCE_APPROVAL_READBACK_REQUIRED","approval_save_started"]]){
+  const requestId="synthetic_"+id;
+  environmentSql.prepare("UPDATE allowance_applications SET execution_state='problem',last_error=?,request_id=? WHERE application_id=?")
+   .run(code,requestId,id);
+  for (const entry of [stage,"approval_failed"])
+   environmentSql.prepare(`INSERT INTO allowance_execution_events
+    (workspace_id,application_id,operation,stage,request_id,error_code,recorded_at) VALUES(?,?,'issue',?,?,?,?)`)
+    .run(ws,id,entry,requestId,entry==="approval_failed"?code:"",time.toISOString());
+ }
+ environmentSql.prepare("UPDATE allowance_void_requests SET execution_state='problem',last_error='VOID_APPROVAL_FAILED' WHERE application_id=?")
+  .run(voidIds.at(-1));
+ const voidReadbackId=voidIds.at(-2);
+ environmentSql.prepare("UPDATE allowance_void_requests SET execution_state='problem',last_error='VOID_APPROVAL_UNCONFIRMED_READBACK_ONLY' WHERE application_id=?")
+  .run(voidReadbackId);
+ const runtimeEnv={...environmentManager,API_VERSION:"1",IDENTITY_AUTHORITY:{invalidateCache:async body=>{
+  assert.deepEqual(body.authorities,[]);
+  return {workspaceId:"identity_workspace",applicationId:"CYINVOICE",available:true,invalidated:[]};
+ }}};
+ const sync=async (environment,token=rawDevB,allowanceIds=[])=>handleRuntimeSync(
+  new Request("https://fake.invalid/v1/runtime/sync",{method:"POST",headers:{authorization:"Bearer "+token},
+   body:JSON.stringify({synchronize:true,authorities:[],allowanceEnvironment:environment,allowanceIds})}),runtimeEnv);
+ const testPending=await (await sync("test")).json();
+ assert.equal(testPending.permissions.ok,true,JSON.stringify(testPending.permissions));
+ assert.ok(testPending.allowanceCursors.issue&&testPending.allowanceCursors.void&&testPending.allowanceEventCursor>0);
+ assert.equal(testPending.allowances.length,50);
+ assert.deepEqual(new Set(testPending.unclosedAllowances.map(row=>row.application_id)),new Set([testOnProdId,...issueIds,...voidIds]));
+ const find=id=>testPending.unclosedAllowances.find(row=>row.application_id===id);
+ assert.equal(find(failedId).originalInvoiceNumber,invoice);
+ assert.equal(find(failedId).execution_state,"problem");
+ assert.equal(find(failedId).approvalProblem.label,"核准未完成");
+ assert.equal(find(failedId).approvalProblem.step,"向光貿查詢原發票");
+ assert.match(find(failedId).approvalProblem.next,/任一主管重新核准/);
+ assert.equal(find(voidIds.at(-1)).execution_state,"problem");
+ // A stored unconfirmed approval on a still-pending row was proven unsaved by
+ // the fenced failure write. It must never lock the application forever.
+ assert.equal(find(readbackId).approvalProblem.label,"核准未完成");
+ assert.equal(find(readbackId).approvalProblem.step,"寫入核准紀錄");
+ assert.match(find(readbackId).approvalProblem.next,/任一主管重新核准/);
+ assert.doesNotMatch(JSON.stringify(find(readbackId).approvalProblem),/只讀回|勿再次核准/);
+ const readbackGuard={...environmentManager,ALLOWANCE_G0401_SEND_ENABLED:"true"};
+ const readbackDetail=await call(readbackGuard,"detail",{applicationId:readbackId,operation:"issue"},rawDevB);
+ assert.equal(readbackDetail.status,200,JSON.stringify(readbackDetail));
+ assert.equal(readbackDetail.body.canApprove,true,"An unsaved approval can be approved again");
+ assert.equal(readbackDetail.body.canWithdraw,true,"An unsaved approval can still be returned");
+ const retryProvider=fakeOneShotProvider("A20261019001");globalThis.fetch=retryProvider.transport;
+ const retried=await call(readbackGuard,"approve",{applicationId:readbackId,expectedRevision:1},rawDevB);
+ assert.equal(retried.status,200,JSON.stringify(retried));
+ assert.equal(retried.body.executionState,"completed");
+ assert.equal(retryProvider.calls.filter(x=>x.endsWith("/g0401")).length,1,"Retry sends exactly once");
+ assert.equal(environmentSql.prepare("SELECT COUNT(*) AS n FROM allowance_execution_approvals WHERE application_id=?").get(readbackId).n,1);
+ assert.equal((await call(readbackGuard,"approve",{applicationId:readbackId,expectedRevision:1},rawDevB)).status,409,"No second approval after a grant exists");
+ assert.equal(retryProvider.calls.filter(x=>x.endsWith("/g0401")).length,1);
+ const readbackReturn=await call(environmentEmployee,"withdraw",
+  {applicationId:readbackReturnId,operation:"issue",reason:"合成退回",expectedRevision:1},rawDevA);
+ assert.equal(readbackReturn.status,200,"The requester can return an application whose approval was not saved");
+ assert.equal(find(voidReadbackId).approvalProblem.label,"核准未完成");
+ assert.equal(find(voidReadbackId).approvalProblem.step,"寫入核准紀錄");
+ const voidReadbackDetail=await call(environmentManager,"detail",{applicationId:voidReadbackId,operation:"void"},rawDevB);
+ assert.equal(voidReadbackDetail.status,200,JSON.stringify(voidReadbackDetail));
+ assert.equal(voidReadbackDetail.body.canApprove,true);assert.equal(voidReadbackDetail.body.canWithdraw,true);
+ const voidReadbackReturn=await call(environmentManager,"withdraw",
+  {applicationId:voidReadbackId,operation:"void",reason:"合成退回",expectedRevision:1},rawDevB);
+ assert.equal(voidReadbackReturn.status,200,"An unsaved void approval can still be returned");
+ globalThis.fetch=prodProvider.transport;
+ const otherReviewer={...readbackGuard,cyIdContext:{...readbackGuard.cyIdContext,
+  employeeDisplay:async id=>{assert.equal(id,"review-owner");return "1235 合成主管";}}};
+ assert.equal((await call(otherReviewer,"approve",{applicationId:reviewId,expectedRevision:2},rawDevB)).body.error.code,
+  "ALLOWANCE_APPROVAL_REVIEWER_REQUIRED");
+ const reviewerDetail=await call(otherReviewer,"detail",{applicationId:reviewId,operation:"issue"},rawDevB);
+ assert.equal(reviewerDetail.body.canApprove,false);
+ assert.ok(reviewerDetail.body.rows.some(row=>row.label==="覆核主管"&&row.value==="1235 合成主管"));
+ assert.ok(reviewerDetail.body.rows.some(row=>row.label==="下一步"&&row.value.includes("1235 合成主管")));
+ const originalReviewer=config(environmentFixture.db,principal("ADMIN","review-owner"));
+ assert.equal((await call(originalReviewer,"detail",{applicationId:reviewId,operation:"issue"},rawDevB)).body.canApprove,true);
+ assert.deepEqual((await (await sync("production")).json()).unclosedAllowances.map(row=>row.application_id),[prodId]);
+ assert.equal((await sync("test","cydev_"+"c".repeat(64))).status,401);
+ assert.equal((await sync("other")).status,400);
+ assert.ok(!("unclosedAllowances" in await (await sync(undefined)).json()),"Clients without the additive field retain the existing payload");
+ const returnedAcrossDevices=await call(environmentManager,"withdraw",
+  {applicationId:testOnProdId,operation:"issue",reason:"合成退回",expectedRevision:1},rawDevB);
+ assert.equal(returnedAcrossDevices.status,200,JSON.stringify(returnedAcrossDevices));
+ const reconciled=await (await sync("test",rawDevA,[testOnProdId])).json();
+ assert.equal(reconciled.allowances.find(row=>row.application_id===testOnProdId)?.status,"withdrawn");
+ assert.ok(!reconciled.unclosedAllowances.some(row=>row.application_id===testOnProdId));
+ const staleReturn=await call(environmentManager,"withdraw",
+  {applicationId:testOnProdId,operation:"issue",reason:"合成退回",expectedRevision:1},rawDevB);
+ assert.equal(staleReturn.status,409);
+ assert.equal(prodProvider.calls.length,0,"Refreshing and returning cross-device pending work never calls AMEGO");
 
  } finally {environmentFixture.close();}
 
@@ -358,6 +461,11 @@ try{
   assert.equal(ack.status,200,JSON.stringify(ack));assert.equal(ack.body.executionState,"processing");
   assert.equal(same.sql.prepare("SELECT status FROM allowance_applications WHERE application_id=?").get(sameId).status,"approved");
   assert.equal(same.sql.prepare("SELECT COUNT(*) AS n FROM allowance_execution_approvals WHERE application_id=?").get(sameId).n,1);
+  const staleApprove=await call(admin,"approve",{applicationId:sameId,expectedRevision:1},rawDevB);
+  assert.equal(staleApprove.status,409);
+  const duringSend=same.sql.prepare("SELECT execution_state,last_error FROM allowance_applications WHERE application_id=?").get(sameId);
+  assert.equal(duringSend.execution_state,"processing","Losing device cannot replace a winning device's execution state");
+  assert.equal(duringSend.last_error,"");
   admin.cyIdContext.revalidate=async()=>{throw new Error("LIVE_SESSION_ALREADY_CLOSED");};
   release();await Promise.all(pending);
   assert.equal(slow.calls.filter(x=>x.endsWith("/g0401")).length,1);

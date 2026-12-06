@@ -21,6 +21,8 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
     CyIdOfflineCache? cyIdOffline = null, CloudEmployeeCacheStore? builtInCache = null, string? baseDirectory = null)
 {
     private readonly SemaphoreSlim checkGate = new(1, 1);
+    private readonly object checkTaskGate = new();
+    private (Settings Scope, Task<ServiceConnectionState> Task)? inFlightCheck;
     private static readonly HttpClient SharedHttp = new() { Timeout = TimeSpan.FromSeconds(8) };
     private readonly HttpClient client = http ?? SharedHttp;
     public ServiceConnectionState? Current { get; private set; }
@@ -42,14 +44,36 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
 
     public async Task<ServiceConnectionState> CheckAsync(CancellationToken cancellationToken = default)
     {
-        await checkGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try { return await CheckCoreAsync(cancellationToken).ConfigureAwait(false); }
+        cancellationToken.ThrowIfCancellationRequested();
+        var current = settings.LoadOrCreate();
+        Task<ServiceConnectionState> check;
+        lock (checkTaskGate)
+        {
+            if (inFlightCheck is { } ongoing && !ongoing.Task.IsCompleted && SameCloudScope(ongoing.Scope, current))
+                check = ongoing.Task;
+            else
+                inFlightCheck = (current, check = CheckUnderGateAsync(current));
+        }
+        // Closing a window cancels its wait without cancelling the shared round.
+        return await check.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public static bool SameCloudScope(Settings a, Settings b) =>
+        a.CloudMode == b.CloudMode && a.CloudIdentityProvider == b.CloudIdentityProvider &&
+        a.CloudEmployeeAuthorityReady == b.CloudEmployeeAuthorityReady &&
+        a.CloudWorkspaceId == b.CloudWorkspaceId && a.CloudDeviceId == b.CloudDeviceId &&
+        a.CloudBaseUrl == b.CloudBaseUrl && a.CloudDeviceTokenEncrypted == b.CloudDeviceTokenEncrypted &&
+        a.Environment == b.Environment && a.ProductionInvoice == b.ProductionInvoice;
+
+    private async Task<ServiceConnectionState> CheckUnderGateAsync(Settings current)
+    {
+        await checkGate.WaitAsync().ConfigureAwait(false);
+        try { return await CheckCoreAsync(current, CancellationToken.None).ConfigureAwait(false); }
         finally { checkGate.Release(); }
     }
 
-    private async Task<ServiceConnectionState> CheckCoreAsync(CancellationToken cancellationToken)
+    private async Task<ServiceConnectionState> CheckCoreAsync(Settings current, CancellationToken cancellationToken)
     {
-        var current = settings.LoadOrCreate();
         var cloudRequired = current.CloudMode != CloudModes.LocalOnly;
         var ame = CheckServiceAsync(() => new AmegoConnectivityProbe(client).CheckAsync(cancellationToken), cancellationToken);
         var cloud = cloudRequired
@@ -91,8 +115,11 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
             using var cursors = JsonDocument.Parse(string.IsNullOrEmpty(savedCursors) ? "{}" : savedCursors);
             var issueCursor = cursors.RootElement.TryGetProperty("issue", out var ic) ? ic.GetString() ?? "" : "";
             var voidCursor = cursors.RootElement.TryGetProperty("void", out var vc) ? vc.GetString() ?? "" : "";
-            request.Content = JsonContent.Create(new { synchronize, authorities, allowanceIds,
-                allowanceIssueCursor = issueCursor, allowanceVoidCursor = voidCursor,allowanceEventCursor });
+            request.Content = synchronize
+                ? JsonContent.Create(new { synchronize, authorities, allowanceIds, allowanceIssueCursor = issueCursor,
+                    allowanceVoidCursor = voidCursor, allowanceEventCursor, allowanceEnvironment = Environments.ToCloud(current.Environment) })
+                : JsonContent.Create(new { synchronize, authorities, allowanceIds, allowanceIssueCursor = issueCursor,
+                    allowanceVoidCursor = voidCursor, allowanceEventCursor });
             using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
                 throw new CloudApiException("RUNTIME_SYNC_UNSUPPORTED",
@@ -103,7 +130,9 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
             var latest = settings.LoadOrCreate();
             if (latest.CloudWorkspaceId != current.CloudWorkspaceId || latest.CloudDeviceId != current.CloudDeviceId
                 || latest.CloudMode != current.CloudMode || latest.CloudIdentityProvider != current.CloudIdentityProvider
-                || latest.CloudBaseUrl != current.CloudBaseUrl || settings.CloudDeviceToken(latest) != settings.CloudDeviceToken(current))
+                || latest.CloudBaseUrl != current.CloudBaseUrl || settings.CloudDeviceToken(latest) != settings.CloudDeviceToken(current)
+                || synchronize && (latest.Environment != current.Environment ||
+                    latest.ProductionInvoice != current.ProductionInvoice || !latest.CloudEmployeeAuthorityReady))
                 throw new InvalidDataException("同步期間裝置／Workspace 綁定已變更，請重新確認。");
             var root = json.RootElement;
             if (!root.GetProperty("ok").GetBoolean()) throw new InvalidDataException("同步回應無效。");
@@ -168,7 +197,23 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
                 if (allowances.ValueKind != JsonValueKind.Array || allowances.GetArrayLength() > 150)
                     throw new InvalidDataException("Cloud 折讓同步回應無效");
                 var store = new InvoiceSyncIssueStore(dataDirectory);
-                foreach (var item in allowances.EnumerateArray())
+                var projections = allowances.EnumerateArray().ToDictionary(AllowanceKey);
+                if (root.TryGetProperty("unclosedAllowances", out var unclosed))
+                {
+                    if (!synchronize || unclosed.ValueKind != JsonValueKind.Array)
+                        throw new InvalidDataException("雲端未結案折讓回應無效。");
+                    foreach (var item in unclosed.EnumerateArray())
+                    {
+                        if (item.GetProperty("environment").GetString() != Environments.ToCloud(current.Environment) ||
+                            item.GetProperty("status").GetString() is not ("open" or "review"))
+                            throw new InvalidDataException("雲端未結案折讓環境或狀態不符。");
+                        var key = AllowanceKey(item);
+                        if (!projections.TryGetValue(key, out var historical) ||
+                            historical.GetProperty("status").GetString() is ("open" or "review"))
+                            projections[key] = item;
+                    }
+                }
+                foreach (var item in projections.Values)
                 {
                     var id = item.GetProperty("application_id").GetString()!;
                     var operation = item.GetProperty("operation").GetString()!;
@@ -186,6 +231,12 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
                         ? Environments.Production+"|"+current.ProductionInvoice.Trim()
                         : Environments.Test+"|"+AmegoDefaults.TestInvoice;
                     var prior = store.CloudProjection(itemAccount, id, operation);
+                    // A response captured just before a decision must not
+                    // replace a decision already applied by this desktop.
+                    if (prior is not null &&
+                        (status is ("open" or "review") && (prior.Status is "approved" or "withdrawn" or "rejected" || prior.ExecutionState == "completed") ||
+                         state != "completed" && prior.ExecutionState == "completed"))
+                        continue;
                     var diagnosticSaved = true;
                     if (prior?.Status != status || prior.ExecutionState != state) {
                         var correlation = item.TryGetProperty("request_id", out var requestId) ? requestId.GetString() ?? "runtime" : "runtime";
@@ -196,7 +247,8 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
                         item.TryGetProperty("originalInvoiceNumber", out var originalNumber) && originalNumber.ValueKind == JsonValueKind.String ? originalNumber.GetString() : null,
                         item.TryGetProperty("originalOrderId", out var originalOrder) && originalOrder.ValueKind == JsonValueKind.String ? originalOrder.GetString() : null,
                         item.TryGetProperty("allowanceNumber",out var allowanceNumber)&&allowanceNumber.ValueKind==JsonValueKind.String?allowanceNumber.GetString():null,
-                        item.TryGetProperty("progress",out var progress)&&progress.ValueKind==JsonValueKind.String?progress.GetString():null);
+                        item.TryGetProperty("progress",out var progress)&&progress.ValueKind==JsonValueKind.String?progress.GetString():null,
+                        item.TryGetProperty("approvalProblem",out var problem) ? CloudAllowanceApprovalProblem.Read(problem) : null);
                     if (!diagnosticSaved) {
                         var currentIssue = store.Unresolved(itemAccount).FirstOrDefault(x => x.OrderId == id && x.IssueType.StartsWith("cloud_allowance_", StringComparison.Ordinal));
                         if (currentIssue is not null) store.UpdateMessage(currentIssue.Id, currentIssue.Message + "；程式同目錄 log 寫入失敗，請確認權限與磁碟空間。");
@@ -233,6 +285,9 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
         }
         finally { if (synchronize && cyIdOffline is not null) cyIdOffline.AuthorityGate.Release(); }
     }
+
+    private static (string? Operation, string? Id) AllowanceKey(JsonElement row) =>
+        (row.GetProperty("operation").GetString(), row.GetProperty("application_id").GetString());
 
     private static async Task<(string Problem, bool Rejected)> CheckServiceAsync(Func<Task> check, CancellationToken cancellationToken)
     {
