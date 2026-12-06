@@ -4,6 +4,12 @@
 >
 > 目前文件入口： [README.md](README.md)、[WORK_HANDOFF.md](WORK_HANDOFF.md)、[TODO.md](TODO.md)、[BACKUP_ARCHITECTURE_HANDOFF.md](BACKUP_ARCHITECTURE_HANDOFF.md)。
 
+## V1.2.1 — 2026/12/06（待確認桌機介面）
+
+- 確認視窗沿用帳簿搜尋視窗的標題與底部區塊樣式，補上內容留白並讓小視窗可以捲動。
+- 桌機搜尋狀態使用完整摘要區，避免「待確認項目（不限日期）」被擠到第二行；摘要旁「確認」改為低調的文字按鈕，保留滑鼠及鍵盤操作。
+- 僅調整版面及資源快取識別；不修改帳務、搜尋、權限或資料庫結構。
+
 ## V1.2.0 — 2026/11/23（改由 CY Web 登入）
 
 - 登入改走 CY Web：未登入的頁面請求由 Worker 產生 state（`__Host-cyacc_sso_state`，10 分鐘）後 303 導向 CY Web；`/auth/sso/callback` 驗證 state、兌換交換碼並設定原本的 `cyaccounting_session` Cookie，再回到原頁面（僅接受站內相對路徑，其餘回 `/`）。`/auth/sso/*` 一律 no-store、no-referrer。
