@@ -824,6 +824,21 @@ internal sealed class SyncIssuesForm : Form
             var detailRows = sample.CommonDetailRows(changed).ToDictionary(x => x.Key, x => x.Value);
             if (detailRows["發票號碼"] != "AA00000001" || detailRows["訂單編號"] != "AA00000001")
                 throw new InvalidOperationException("清單與詳情必須顯示同一原發票及訂單。");
+            const string approvalProblemId = "application_approval_problem_smoke";
+            store.ApplyCloudAllowance("test|12345678", approvalProblemId, "issue", "problem", "open", "OFFICIAL_QUERY_FAILED",
+                originalInvoiceNumber: "AA00000002", approvalProblem: new("核准未完成", "向光貿查詢原發票",
+                    "請先確認原單資料與光貿連線。", "可由任一主管重新核准。"));
+            sample.ReloadAll();
+            if (sample.list.Items.Cast<ListViewItem>().Any(row => row.Tag is InvoiceSyncIssue item && item.OrderId == approvalProblemId))
+                throw new InvalidOperationException("核准問題應保留在上傳問題。");
+            using var uploadIssues = new SyncIssuesForm(sampleRepository, startupSmokeTest: true);
+            uploadIssues.Show();
+            var problemRow = uploadIssues.list.Items.Cast<ListViewItem>().Single(row =>
+                row.Tag is InvoiceSyncIssue item && item.OrderId == approvalProblemId);
+            if (problemRow.SubItems[1].Text != "核准未完成" || problemRow.SubItems[5].Text != "核准未完成" ||
+                !problemRow.SubItems[4].Text.Contains("向光貿查詢原發票") || problemRow.SubItems[4].Text.Contains("待查證"))
+                throw new InvalidOperationException("未送出的核准問題應顯示失敗步驟，且不應標為待查證。");
+            uploadIssues.Close();
             sample.Close();
         }
         finally { Directory.Delete(directory, recursive: true); }

@@ -19,7 +19,8 @@ export function describePreApproval(status: unknown, state: unknown, code: unkno
   const next = status === "review"
     ? (reviewer ? `請由原覆核主管 ${reviewer} 重新核准。` : "請由原覆核主管重新核准。")
     : "確認問題已排除後，可由任一主管重新核准。";
-  if (step === "approval_official_check" || step === "void_approval_official_check") return {
+  if (step === "approval_official_check" || step === "void_approval_official_check" ||
+      code.startsWith("OFFICIAL_QUERY_") || code === "ALLOWANCE_APPROVAL_PROOF_INVALID_OR_STALE") return {
     label: "核准未完成",
     step: "向光貿查詢原發票",
     reason: "未能取得或核對光貿的原發票／折讓資料。請先確認原單資料與光貿連線。",
@@ -33,9 +34,11 @@ export function describePreApproval(status: unknown, state: unknown, code: unkno
   };
   return {
     label: "核准未完成",
-    step: "確認主管身分與權限",
+    step: step === "approval_started" || step === "approval_request_check" || step === "approval_official_checked" ||
+      code.includes("AUTH") || code.includes("COMPANY_CHANGED") ? "確認主管身分與權限" : "核准步驟尚未取得",
     reason: code.includes("COMPANY_CHANGED") ? "公司設定已變更，請先核對目前公司設定。"
-      : "主管權限、裝置授權或申請版本未能通過核對。請確認權限並重新整理。",
+      : step ? "主管權限、裝置授權或申請版本未能通過核對。請確認權限並重新整理。"
+        : "這次核准沒有留下可辨識的步驟。請重新整理查看原申請狀態。",
     next,
   };
 }
