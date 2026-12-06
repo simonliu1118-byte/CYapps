@@ -1,8 +1,12 @@
 # CYAccountingWeb 工作交接
 
-更新：2026/11/05（台灣時間）。現行正式基準與交接摘要在本節；下列舊版段落全屬**歷史工作紀錄**，不代表目前部署狀態。永久規則依根 `REPOSITORY_RULES.md`、`REPO_POLICY.md` 及專案 `PROJECT_RULES.md`，本文件不另立規則。
+更新：2026/12/06（台灣時間）。現行正式基準與交接摘要在本節；下列舊版段落全屬**歷史工作紀錄**，不代表目前部署狀態。永久規則依根 `REPOSITORY_RULES.md`、`REPO_POLICY.md` 及專案 `PROJECT_RULES.md`，本文件不另立規則。
 
-## 最新工作：V1.2.0 改由 CY Web 登入（2026/11/23）
+## 最新工作：V1.2.1 待確認桌機介面
+
+確認視窗補齊標題、表單與按鈕區內距；搜尋狀態橫跨摘要欄；列內確認改用文字按鈕。沿用原有 `ledger-tools.js`、CSS 與交易送出路徑，手機／平板操作入口不變，schema 維持 16。正式發布狀態以對應 Deploy Run 為準。
+
+## V1.2.0 改由 CY Web 登入（2026/11/23）
 
 使用者決定 CYACC 登入改走 CY Web 並移除舊登入頁（無備援）。新增 `src/sso.js`（state／返回路徑 cookie、callback、已登出頁）與 `identity-adapter.js` 的 `redeemSsoHandoff`；移除 `/login`、`POST /login`、`/api/auth/login`、密碼重設 API、`/api/auth/account-portal`、`public/login.*` 與其測試／部署檢查。Session cookie 屬性不變。測試：`tests/sso-login.mjs`、更新後的 `tests/cyid-integration.mjs`。**部署前置：先在 CY Web「系統登記 → 設定」登記 `https://<記帳系統公開網域>/auth/sso/callback`，再部署。**尚待：登記後以真實 CY Web 做端到端與各裝置（含平板 Safari）登入驗收。
 

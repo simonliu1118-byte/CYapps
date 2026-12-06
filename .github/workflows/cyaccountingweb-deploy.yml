@@ -354,7 +354,7 @@ jobs:
           verify_asset "$base/quick-entry-settings.js?rev=settings-general" 'setupQuickEntrySettingsPane'
           verify_asset "$base/category-management.js?rev=category-management" 'setupSequentialLockControls'
           verify_asset "$base/ledger-tools.js?rev=pending-confirmation-ledger" 'function revealSavedTransaction'
-          verify_asset "$base/ledger-search.css?rev=pending-search-controls" 'width: min(400px'
+          verify_asset "$base/ledger-search.css?rev=pending-confirmation-layout" 'width: min(400px'
           verify_asset "$base/ledger-tools.js?rev=pending-confirmation-ledger" 'function clearLedgerPeriodSearch'
           verify_asset "$base/ledger-tools.js?rev=pending-confirmation-ledger" 'data-confirm-transaction'
           verify_asset "$base/app.js?rev=pending-confirmation-mutation" 'persistPendingConfirmation'
