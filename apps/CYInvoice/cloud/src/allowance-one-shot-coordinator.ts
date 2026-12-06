@@ -34,9 +34,10 @@ async function writeExecutionResult(db:D1Database,t:{workspaceId:string;applicat
  const error=result.errorCode??"";
  // A failed approval attempt may record a problem only while its own
  // revision is still pending. A concurrent winner owns execution state.
+ const approvals=operation==="issue"?"allowance_execution_approvals":"allowance_void_approvals";
  const pendingFence=pendingRevision===undefined?"":`
-  AND status IN ('open','review') AND revision=?7
-  AND NOT EXISTS(SELECT 1 FROM allowance_execution_approvals g WHERE g.application_id=?2)`;
+  AND status IN (${operation==="issue"?"'open','review'":"'open'"}) AND revision=?7
+  AND NOT EXISTS(SELECT 1 FROM ${approvals} g WHERE g.application_id=?2)`;
  return db.prepare(`UPDATE ${table} SET execution_state=?3,
   first_error=CASE WHEN first_error='' AND ?4<>'' THEN ?4 ELSE first_error END,
   last_error=?4,next_check_at=?5,request_id=?6 WHERE workspace_id=?1 AND application_id=?2 AND (execution_state<>'completed' OR ?3='completed')${pendingFence}`)
@@ -49,9 +50,10 @@ export async function saveExecutionResult(db:D1Database,t:{workspaceId:string;ap
  await writeExecutionResult(db,t,operation,result,requestId,clock);
  return result;
 }
-export async function savePendingIssueApprovalFailure(db:D1Database,
- t:{workspaceId:string;applicationId:string;expectedRevision:number},code:string,requestId:string,clock:()=>Date){
- const saved=await writeExecutionResult(db,t,"issue",{applicationId:t.applicationId,executionState:"problem",errorCode:code},
+export async function savePendingApprovalFailure(db:D1Database,
+ t:{workspaceId:string;applicationId:string;expectedRevision:number},operation:"issue"|"void",
+ code:string,requestId:string,clock:()=>Date){
+ const saved=await writeExecutionResult(db,t,operation,{applicationId:t.applicationId,executionState:"problem",errorCode:code},
   requestId,clock,t.expectedRevision);
  return saved.meta.changes===1;
 }

@@ -141,24 +141,38 @@ internal static class ServiceConnectivityTests
         Check(testIds.SetEquals(new[]{"application_test","different_application"}),
             "repair only exact misclassified application and preserve unrelated operations");
         services.Reply = new {
-            ok=true, pendingAllowanceRefresh=true,
+            ok=true,
             device=new {workspaceId="ws_services",deviceId="dev_services",status="active",workspaceStatus="active"},
             binding=new {provider="CYID",workspaceId="ws_services",identityWorkspaceId="identity_services",applicationId="CYINVOICE",consumerVersion="1.0.3"},
             permissions=new {ok=true,invalidated=Array.Empty<string>()},
             allowances=new[] {
-                new {application_id="application_test",operation="issue",environment="test",execution_state="processing",status="withdrawn",last_error=""},
-                new {application_id="application_new",operation="issue",environment="test",execution_state="processing",status="open",last_error=""},
-                new {application_id="different_application",operation="issue",environment="test",execution_state="problem",status="open",last_error="SIMULATED_APPROVAL_FAILURE"}
-            }
+                new {application_id="application_test",operation="issue",environment="test",execution_state="completed",status="withdrawn",last_error=""}
+            },
+            unclosedAllowances=Enumerable.Range(0,31).SelectMany(i => new[] {
+                new {application_id=$"application_new_{i}",operation="issue",environment="test",execution_state="processing",status="open",last_error=""},
+                new {application_id=$"application_void_{i}",operation="void",environment="test",execution_state="processing",status="open",last_error=""}
+            }).Cast<object>().Append(new {application_id="application_problem_new",operation="issue",environment="test",
+                execution_state="problem",status="open",last_error="SIMULATED_APPROVAL_FAILURE",
+                approvalProblem=new {label="核准未完成",step="向光貿查詢原發票",reason="請先確認光貿連線。",next="由任一主管重新核准。"}})
         };
-        await connection.RefreshPendingCloudAllowancesAsync();
-        Check(!services.Synchronizations.Last() && services.PendingEnvironment == "test",
-            "pending notifications and manual refresh use the read-only runtime request");
-        Check(issueStore.Unresolved("test|12345678").Select(i=>i.OrderId).ToHashSet()
-            .SetEquals(new[]{"application_new","different_application"}),
-            "a confirmed withdrawal clears only that application and new work uses the same cloud ID");
-        Check(issueStore.CloudProjection("test|12345678","different_application")?.ExecutionState == "problem",
-            "a preapproval problem stays attached to its known application");
+        services.CloudCalls=0;
+        services.CloudRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var periodic = connection.CheckAsync();
+        var opened = connection.CheckAsync();
+        var refreshed = connection.CheckAsync();
+        Check(services.CloudCalls == 1 && services.SelectedEnvironment == "test",
+            "the window and manual refresh join the same in-flight runtime round");
+        services.CloudRelease.SetResult();
+        services.CloudRelease=null;
+        var shared = await Task.WhenAll(periodic, opened, refreshed);
+        Check(shared.All(result => ReferenceEquals(result,shared[0])) && shared[0].CloudAvailable,
+            "overlapping checks receive one successful result");
+        var projected = new InvoiceWorkQueue(repository).Load();
+        Check(projected.ProcessingIssues.Count == 63 && projected.ProcessingIssues.All(issue=>issue.OrderId!="application_test"),
+            "one round imports all 62 open applications and resolves only the returned ID");
+        var problem = projected.UploadIssues.Single(issue=>issue.OrderId=="application_problem_new");
+        Check(problem.Message.Contains("向光貿查詢原發票") && !problem.Message.Contains("待查證"),
+            "unseen preapproval problems appear in Upload Issues with a friendly step");
         services.Reply=null;services.CloudCalls=0;services.Synchronizations.Clear();
 
         await connection.CheckAsync();
@@ -221,7 +235,8 @@ internal static class ServiceConnectivityTests
         public object? Reply { get; set; }
         public HttpStatusCode? HttpFailure { get; set; }
         public List<bool> Synchronizations { get; } = [];
-        public string? PendingEnvironment { get; private set; }
+        public string? SelectedEnvironment { get; private set; }
+        public TaskCompletionSource? CloudRelease { get; set; }
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -231,15 +246,12 @@ internal static class ServiceConnectivityTests
             Check(request.Method == HttpMethod.Post && request.RequestUri.AbsolutePath == "/v1/runtime/sync", "only the aggregate route is used");
             using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync(cancellationToken).GetAwaiter().GetResult());
             Synchronizations.Add(body.RootElement.GetProperty("synchronize").GetBoolean());
-            if (body.RootElement.TryGetProperty("pendingAllowanceEnvironment", out var pending))
-            {
-                PendingEnvironment = pending.GetString();
-                Check(body.RootElement.GetProperty("allowanceIds").GetArrayLength() > 0, "known issues are checked by ID");
-            }
+            if (body.RootElement.TryGetProperty("allowanceEnvironment", out var selected))
+                SelectedEnvironment = selected.GetString();
             CloudCalls++;
             if (HttpFailure is { } failure) return Task.FromResult(new HttpResponseMessage(failure)
                 { Content = JsonContent.Create(new { ok = false }) });
-            if (Reply is not null) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(Reply) });
+            if (Reply is { } reply) return RespondAsync(reply, CloudRelease?.Task, cancellationToken);
             if (!Cloud) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
                 { Content = JsonContent.Create(new { ok = false, error = new { code = "STORAGE_UNAVAILABLE" } }) });
             if (Revoked) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)
@@ -247,6 +259,12 @@ internal static class ServiceConnectivityTests
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new {
                 ok = true, device = new { workspaceId = "ws_services", deviceId = "dev_services", status = "active", workspaceStatus = "active" },
                 binding = new { provider = "CYID", workspaceId = "ws_services", identityWorkspaceId="identity_services", applicationId="CYINVOICE", consumerVersion="1.0.3" }, permissions = new { ok = true, invalidated=Array.Empty<string>() } }) });
+        }
+
+        private static async Task<HttpResponseMessage> RespondAsync(object reply, Task? release, CancellationToken cancellationToken)
+        {
+            if (release is not null) await release.WaitAsync(cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(reply) };
         }
     }
 

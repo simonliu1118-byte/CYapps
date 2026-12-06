@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {createRequire} from "node:module";
 import {readFileSync} from "node:fs";
-import {setTimeout as delay} from "node:timers/promises";
 import {build} from "esbuild";
 
 // Use the exact workerd/Miniflare shipped with pinned Wrangler. Unlike Node
@@ -101,51 +100,3 @@ try{
  assert.equal(calls.length,2);assert.equal(unexpected,0);
  console.log(`Workers-native AMEGO adapters: ${checks} checks passed; signed POSTs, all7 adapters, 301/302/303/307/308, same/foreign targets, no follow/retry or external service access.`);
 }finally{await mf.dispose();}
-
-// Exercise the production notification room under workerd, with no remote services.
-const notifications = await build({
- stdin:{contents:`
-  import {notifyAllowanceChange} from './src/allowance-notifications';
-  export {AllowanceNotificationRoom} from './src/allowance-notification-room';
-  export default {async fetch(request, env) {
-   const [workspace, environment] = new URL(request.url).pathname.slice(1).split('/');
-   if (request.method === 'POST') {
-    await notifyAllowanceChange(env, workspace, environment);
-    return new Response(null, {status:204});
-   }
-   return env.ALLOWANCE_NOTIFICATIONS.getByName(JSON.stringify([workspace, environment])).fetch(request);
-  }};
- `,resolveDir:process.cwd(),sourcefile:"notification-test-entry.ts"},
- bundle:true,write:false,format:"esm",platform:"neutral",external:["cloudflare:workers"],
-});
-const notificationRuntime=new Miniflare(convertV4MiniflareOptions({
- modules:true,compatibilityDate:runtimeConfig.compatibility_date,script:notifications.outputFiles[0].text,
- durableObjects:{ALLOWANCE_NOTIFICATIONS:{className:"AllowanceNotificationRoom",useSQLite:true}},
- outboundService:()=>assert.fail("Notification room must not access an external service"),
-}));
-const sockets=[];
-async function subscribe(path) {
- const response=await notificationRuntime.dispatchFetch("http://localhost/"+path,{headers:{Upgrade:"websocket"}});
- assert.equal(response.status,101);
- assert.ok(response.webSocket);
- const messages=[];
- response.webSocket.addEventListener("message",event=>messages.push(event.data));
- response.webSocket.accept();
- sockets.push(response.webSocket);
- return messages;
-}
-try {
- const a=await subscribe("workspaceA/test"), b=await subscribe("workspaceA/test");
- const production=await subscribe("workspaceA/production"), other=await subscribe("workspaceB/test");
- const changed=await notificationRuntime.dispatchFetch("http://localhost/workspaceA/test",{method:"POST"});
- assert.equal(changed.status,204);
- for(let attempts=0;attempts<100&&(!a.length||!b.length);attempts++)await delay(20);
- assert.deepEqual(a,["allowances-changed"]);
- assert.deepEqual(b,["allowances-changed"]);
- assert.deepEqual(production,[]);
- assert.deepEqual(other,[]);
- console.log("Workers-native notification room sends one signal to each connected device in the matching Workspace and environment.");
-} finally {
- for(const socket of sockets)socket.close();
- await notificationRuntime.dispose();
-}

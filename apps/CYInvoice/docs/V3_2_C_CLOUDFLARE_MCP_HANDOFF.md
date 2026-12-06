@@ -7,11 +7,11 @@
 
 以下歷史完成紀錄中的本機開窗測試是過往事實，不是後續部署的操作指令。
 
-## 待授權維護：跨機折讓即時通知（Cloud 0.9.16）
+## 待授權維護：跨機未結案折讓同步（Cloud 0.9.16）
 
 本批為 [#659](https://github.com/simonliu1118-byte/CYapps/pull/659) 工程驗證。原 Worker 仍為 Cloud 0.9.15／schema 與 marker 23。未操作遠端資源。
 
-獲當批部署授權後，先唯讀核對原綁定、用量及回復版本。首次加上原 Worker 的 `ALLOWANCE_NOTIFICATIONS` 自有 Durable Object 綁定，沿原 before／deploy／after 以 `CYINVOICE_DEPLOYMENT_MODE=deploy` 及 `CYINVOICE_ALLOWANCE_NOTIFICATIONS=enable` 執行。此選項只新增通知用 SQLite namespace，沿既有綁定、旗標與版本回讀保護，與 D1 migration 或折讓旗標變更分開。舊 Worker 版本可作程式回退；不需刪除 namespace。GitHub 工程驗證後仍需兩台 Windows 驗收提案、晚啟動、重連、退回及競爭核准。
+獲當批部署授權後，先唯讀核對原綁定、帳號用量及回復版本，再沿原 before／deploy／after 更新程式。維持原 schema、marker 23、綁定與旗標。既有同步增加本環境未結案清單，無須新增資源或 migration。GitHub 工程驗證後仍需兩台 Windows 驗收例行與手動同步、晚啟動、退回及競爭核准。
 
 # 已完成：Cloud0.9.15／V3.1.52 配套（2026-11-24）
 

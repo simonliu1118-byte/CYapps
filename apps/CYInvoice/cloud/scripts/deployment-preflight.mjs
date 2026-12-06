@@ -11,19 +11,6 @@ const check = (condition, code) => { if (!condition) fail(code); };
 const rowLimit = 10000;
 const migrationHistorySql = 'SELECT name FROM d1_migrations ORDER BY id LIMIT 23';
 const uuid = value => /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value ?? '');
-const notificationBinding = {name:'ALLOWANCE_NOTIFICATIONS',type:'durable_object_namespace',class_name:'AllowanceNotificationRoom'};
-const notificationExports = {AllowanceNotificationRoom:{type:'durable-object',storage:'sqlite'}};
-function isNotificationBinding(binding, worker) {
-  return binding.name === notificationBinding.name && binding.type === notificationBinding.type &&
-    binding.class_name === notificationBinding.class_name && !binding.dispatch_namespace &&
-    (!binding.script_name || binding.script_name === worker) && (!binding.environment || binding.environment === 'production');
-}
-function notificationDeployConfig(config, settings, enabled) {
-  const {durable_objects, exports, ...rest} = config;
-  if (!enabled && !settings.bindings.some(b => isNotificationBinding(b, config.name))) return rest;
-  return {...rest, durable_objects:{bindings:[{name:notificationBinding.name,class_name:notificationBinding.class_name}]},
-    exports:notificationExports};
-}
 const tables = {
   workspaces: 'workspace_id, status, employee_revision',
   devices: 'device_id, workspace_id, token_hash, status, revoked_at, employee_authority_state',
@@ -64,8 +51,7 @@ export function checkSettings(settings, config, {allowCyId = false} = {}) {
     named('DB').length === 1 && named('DB')[0].type === 'd1' &&
     named('DB')[0].id === config.d1_databases?.[0]?.database_id, 'ORIGINAL_DATABASE_BINDING_REQUIRED');
   // Unknown resources must not be silently removed by the additive deployment.
-  check(bindings.every(b => b.name === notificationBinding.name ? isNotificationBinding(b,config.name) :
-    ['plain_text', 'secret_text', 'd1', 'ratelimit', 'service', 'version_metadata'].includes(b.type)),
+  check(bindings.every(b => ['plain_text', 'secret_text', 'd1', 'ratelimit', 'service', 'version_metadata'].includes(b.type)),
     'UNREVIEWED_RESOURCE_BINDING');
   const metadata = bindings.filter(b => b.type === 'version_metadata');
   check(metadata.length <= 1 && metadata.every(b => b.name === 'CF_VERSION_METADATA'),
@@ -97,8 +83,6 @@ export function bindingState(bindings) {
       namespace_id:String(b.namespace_id), simple:{limit:b.simple?.limit, period:b.simple?.period} };
     if (b.type === 'service') return { name:b.name, type:b.type, service:b.service,
       environment:b.environment ?? 'production', entrypoint:b.entrypoint ?? 'default' };
-    if (b.type === notificationBinding.type) return { name:b.name,type:b.type,class_name:b.class_name,
-      script_name:b.script_name ?? '',environment:b.environment ?? 'production',namespace_id:b.namespace_id ?? '' };
     fail('UNREVIEWED_RESOURCE_BINDING');
   }).sort((a,b) => a.name.localeCompare(b.name));
 }
@@ -344,14 +328,6 @@ export async function deployReviewedVersion(audit, config, code, request, save, 
       'CYID_ACTIVATION_VARIABLE_CHANGE');
   }
   const additions = expectedServices.filter(b => !preserved.some(existing => existing.name === b.name));
-  const existingNotification = preserved.find(b => isNotificationBinding(b, config.name));
-  const addNotification = audit.allowanceNotifications === true && !existingNotification;
-  if (audit.allowanceNotifications)
-    check(activeCyId && audit.operation === 'deploy' && !audit.schemaUpgrade && !audit.allowanceActivation &&
-      vars.SCHEMA_VERSION === '23' && vars.ALLOWANCE_API_ENABLED === 'true', 'NOTIFICATION_DEPLOYMENT_INTENT_INVALID');
-  const notificationConfig = notificationDeployConfig(config, audit.settings, addNotification);
-  check(digest(config.durable_objects ?? null) === digest(notificationConfig.durable_objects ?? null) &&
-    digest(config.exports ?? null) === digest(notificationConfig.exports ?? null), 'NOTIFICATION_DEPLOYMENT_CONFIG_INVALID');
   check(!Object.keys(vars).some(name => preserved.some(b => b.name === name)), 'BINDING_NAMES_INVALID');
   const metadata = {type:'version_metadata',name:'CF_VERSION_METADATA'};
   const expected = [...preserved, ...additions, metadata, ...Object.entries(vars).map(([name,text]) => ({type:'plain_text',name,text}))];
@@ -378,9 +354,8 @@ export async function deployReviewedVersion(audit, config, code, request, save, 
     main_module:'app.js', compatibility_date:config.compatibility_date,
     compatibility_flags:config.compatibility_flags ?? [],
     bindings:[...preserved.map(b => ({name:b.name,type:'inherit',version_id:original[0].version_id})),
-      ...additions, ...(addNotification ? [notificationBinding] : []), metadata,
+      ...additions, metadata,
       ...expected.filter(b => b.type === 'plain_text')],
-    ...(addNotification ? {exports:notificationExports} : {}),
     modules:[{name:'app.js',content_type:'application/javascript+module',content_base64:Buffer.from(code).toString('base64')}],
     annotations:{'workers/message':activating ? 'CYInvoice reviewed CYID activation; original Workspace retained' :
       'CYInvoice reviewed business code; original authority and resources retained'},
@@ -388,15 +363,9 @@ export async function deployReviewedVersion(audit, config, code, request, save, 
   check(uuid(created?.id) && created.id !== original[0].version_id, 'UPLOADED_VERSION_ID_INVALID');
   // Save intent before deployment: a lost response is never retried automatically.
   audit.uploadedVersionId = created.id;
-  save(audit);
-  const uploaded = await request(prefix+'/'+created.id);
-  if (addNotification) {
-    const binding = uploaded?.bindings?.find(b => isNotificationBinding(b, config.name));
-    check(binding, 'NOTIFICATION_BINDING_MISSING');
-    expected.push(binding);
-  }
   audit.expectedBindings = bindingState(expected);
   save(audit);
+  const uploaded = await request(prefix+'/'+created.id);
   check(uploaded?.id === created.id && uploaded.compatibility_date === config.compatibility_date &&
     digest(uploaded.compatibility_flags ?? []) === digest(config.compatibility_flags ?? []) &&
     digest(bindingState(uploaded.bindings)) === digest(audit.expectedBindings), 'UPLOADED_BINDINGS_MISMATCH');
@@ -532,10 +501,7 @@ export async function main(mode, statePath, env = process.env, bundlePath) {
   check(['before', 'after', 'deploy'].includes(mode) && statePath, 'DEPLOYMENT_AUDIT_ARGUMENTS_INVALID');
   check(env.CLOUDFLARE_API_TOKEN && env.CLOUDFLARE_ACCOUNT_ID, 'CLOUDFLARE_CREDENTIALS_REQUIRED');
   const operation = env.CYINVOICE_DEPLOYMENT_MODE ?? 'preflight';
-  const allowanceNotifications = env.CYINVOICE_ALLOWANCE_NOTIFICATIONS === 'enable';
   check(['preflight','deploy','prepare-cyid','activate-cyid'].includes(operation), 'DEPLOYMENT_MODE_INVALID');
-  check(!env.CYINVOICE_ALLOWANCE_NOTIFICATIONS || allowanceNotifications && operation === 'deploy' &&
-    !env.CYINVOICE_ALLOWANCE_ACTIVATION && !env.CYINVOICE_SCHEMA_UPGRADE, 'NOTIFICATION_DEPLOYMENT_INTENT_INVALID');
   check(!env.CYINVOICE_ALLOWANCE_ACTIVATION || (operation==='deploy' && !env.CYINVOICE_SCHEMA_UPGRADE && ['enable','disable'].includes(env.CYINVOICE_ALLOWANCE_ACTIVATION)), 'ALLOWANCE_ACTIVATION_INTENT_INVALID');
   check(!env.CYINVOICE_SCHEMA_UPGRADE || (operation === 'deploy' && Object.hasOwn(schemaUpgrades, env.CYINVOICE_SCHEMA_UPGRADE)),
     'SCHEMA_UPGRADE_INTENT_INVALID');
@@ -583,7 +549,6 @@ export async function main(mode, statePath, env = process.env, bundlePath) {
       operation, env.CYINVOICE_SCHEMA_UPGRADE);
     check(digest(upgrade ?? null) === digest(audit.schemaUpgrade ?? null), 'SCHEMA_UPGRADE_AUDIT_MISMATCH');
     check((audit.allowanceActivation??'')===(env.CYINVOICE_ALLOWANCE_ACTIVATION??''),'ALLOWANCE_ACTIVATION_AUDIT_MISMATCH');
-    check(Boolean(audit.allowanceNotifications) === allowanceNotifications, 'NOTIFICATION_DEPLOYMENT_AUDIT_MISMATCH');
     const required=requiredDeploymentMigrations(audit.settings,canonical,env.CYINVOICE_ALLOWANCE_ACTIVATION);
     checkMigrations(applied, required, !upgrade);
     check(String(deployConfig.vars?.SCHEMA_VERSION) === String(upgrade?.to ?? required.length), 'DEPLOYMENT_SCHEMA_MARKER_MISMATCH');
@@ -653,7 +618,6 @@ export async function main(mode, statePath, env = process.env, bundlePath) {
   const activating = mode === 'before' && operation === 'activate-cyid';
   const before = mode === 'after' ? JSON.parse(fs.readFileSync(statePath, 'utf8')) : undefined;
   if(before)check((before.allowanceActivation??'')===(env.CYINVOICE_ALLOWANCE_ACTIVATION??''),'ALLOWANCE_ACTIVATION_AUDIT_MISMATCH');
-  if (before) check(Boolean(before.allowanceNotifications) === allowanceNotifications, 'NOTIFICATION_DEPLOYMENT_AUDIT_MISMATCH');
   if (before) check(Boolean(before.schemaUpgrade) === Boolean(env.CYINVOICE_SCHEMA_UPGRADE) &&
     (!before.schemaUpgrade || `${before.schemaUpgrade.from}:${before.schemaUpgrade.to}` === env.CYINVOICE_SCHEMA_UPGRADE),
     'SCHEMA_UPGRADE_AUDIT_MISMATCH');
@@ -698,7 +662,6 @@ export async function main(mode, statePath, env = process.env, bundlePath) {
     check(typeof bookmark?.bookmark === 'string' && bookmark.bookmark.length > 0, 'RESTORE_BOOKMARK_REQUIRED');
     // Preserve runtime vars/services rather than deleting them with a static template.
     let deployConfig = preservedDeployConfig(runtimeConfig, settings, activating);
-    deployConfig = notificationDeployConfig(deployConfig, settings, allowanceNotifications);
     if (schemaUpgrade) deployConfig.vars.SCHEMA_VERSION = schemaUpgrade.to;
     deployConfig=applyAllowanceActivation(deployConfig,settings,env.CYINVOICE_ALLOWANCE_ACTIVATION);
     if (cyIdPreparation) deployConfig = prepareCyIdConfig(deployConfig, settings, cyIdPreparation, state.workspaces);
@@ -708,7 +671,6 @@ export async function main(mode, statePath, env = process.env, bundlePath) {
       bookmark, deployments, settings, routes, workerSubdomain, origin, capturedAt, operation,
       provider:providerCheckpoint, ...(schemaUpgrade ? {schemaUpgrade} : {}),
       ...(env.CYINVOICE_ALLOWANCE_ACTIVATION ? {allowanceActivation:env.CYINVOICE_ALLOWANCE_ACTIVATION} : {}),
-      ...(allowanceNotifications ? {allowanceNotifications} : {}),
       ...(cyIdPreparation ? {cyIdPreparation} : {}), ...(cyIdActivation ? {cyIdActivation} : {}) }), { mode: 0o600 });
     console.log(`Private recovery checkpoint captured at ${capturedAt}; retrieve its bookmark by timestamp from the original D1 if recovery is needed. Never restore automatically.`);
     console.log(`Preflight passed: Cloud ${health.cloudVersion}; storage ${applied.length}; pending ${pending.length}; ` +
@@ -734,7 +696,7 @@ export async function main(mode, statePath, env = process.env, bundlePath) {
     check(digest(routes) === digest(before.routes) && digest(workerSubdomain) === digest(before.workerSubdomain),
       'WORKER_ROUTES_CHANGED');
     checkContinuity(before.state, state);
-    if (before.schemaUpgrade || before.allowanceActivation || before.allowanceNotifications)
+    if (before.schemaUpgrade || before.allowanceActivation)
       check(before.deploymentRequested && before.uploadedVersionId && versionId === before.uploadedVersionId,
         'SCHEMA_UPGRADE_NOT_DEPLOYED');
     if (before.uploadedVersionId && versionId === before.uploadedVersionId) {

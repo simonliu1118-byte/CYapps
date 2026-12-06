@@ -26,12 +26,22 @@ public sealed record InvoiceSyncIssue(
     DateTimeOffset CreatedUtc,
     DateTimeOffset? ResolvedUtc);
 
+public sealed record CloudAllowanceApprovalProblem(string Label, string Step, string Reason, string Next)
+{
+    public string Summary => string.Join("｜", Step, Reason, Next);
+
+    public static CloudAllowanceApprovalProblem Read(JsonElement problem) => new(
+        problem.GetProperty("label").GetString() ?? "", problem.GetProperty("step").GetString() ?? "",
+        problem.GetProperty("reason").GetString() ?? "", problem.GetProperty("next").GetString() ?? "");
+}
+
 // Read-only UI projection in the existing sync_state. Never an execution or authority owner.
 public sealed record CloudAllowanceProjection(string Status, string ExecutionState,
     string OriginalInvoiceNumber = "", string OriginalOrderId = "")
 {
     public string AllowanceNumber { get; init; } = "";
     public string Progress { get; init; } = "";
+    public CloudAllowanceApprovalProblem? ApprovalProblem { get; init; }
     public IReadOnlyList<KeyValuePair<string,string>> DetailRows { get; init; } = [];
     public IReadOnlyList<BusinessDetailTable> Tables { get; init; } = [];
 }
@@ -227,7 +237,7 @@ public sealed class InvoiceSyncIssueStore
     public void ApplyCloudAllowance(string accountKey, string applicationId, string operation,
         string state, string status, string error, string? previousAccountKey = null,
         string? originalInvoiceNumber = null, string? originalOrderId = null,
-        string? allowanceNumber = null, string? progress = null)
+        string? allowanceNumber = null, string? progress = null, CloudAllowanceApprovalProblem? approvalProblem = null)
     {
         var previous = CloudProjection(accountKey, applicationId, operation);
         var projection = (previous ?? new CloudAllowanceProjection(status, state)) with {
@@ -235,7 +245,8 @@ public sealed class InvoiceSyncIssueStore
             OriginalInvoiceNumber=originalInvoiceNumber ?? previous?.OriginalInvoiceNumber ?? "",
             OriginalOrderId=originalOrderId ?? previous?.OriginalOrderId ?? "",
             AllowanceNumber=allowanceNumber ?? previous?.AllowanceNumber ?? "",
-            Progress=progress ?? previous?.Progress ?? ""
+            Progress=progress ?? previous?.Progress ?? "",
+            ApprovalProblem=approvalProblem ?? (previous?.Status==status && previous?.ExecutionState==state ? previous?.ApprovalProblem : null)
         };
         new InvoiceSyncStateStore(dataDirectory).SaveCheckpoint(accountKey,
             "cloud-allowance:" + operation + ":" + applicationId, JsonSerializer.Serialize(projection));
@@ -267,8 +278,8 @@ public sealed class InvoiceSyncIssueStore
         }
         else
         {
-            var message = progress is {Length:>0} ? progress : state == "problem" ? "折讓處理未完成：" + error :
-                status is "open" or "review" ? "等待主管核准" : "主管已核准，系統自動處理中";
+            var message = projection.ApprovalProblem?.Summary ?? (progress is {Length:>0} ? progress : state == "problem" ? "折讓處理未完成：" + error :
+                status is "open" or "review" ? "等待主管核准" : "主管已核准，系統自動處理中");
             if (existing is null)
             {
                 Record(accountKey, "", applicationId, type, message, DateTimeOffset.UtcNow);
