@@ -887,8 +887,12 @@ function renderLedgerRow(tx, balance, accountBalances = new Map(), accountOnly =
   const pending=Number(tx.pending_confirmation)===1;
   const pendingAction=pending&&id>0&&document.body.dataset.cyaccReadOnly!=='true'
     ? `<button type="button" class="pending-confirm-button" data-confirm-transaction="${id}">確認</button>`:'';
+  const pendingSummary = pending ? escapeHtml(pendingSummaryBody(tx.summary)) : '';
+  const pendingMark = '<mark class="transaction-text-highlight" data-marker-color="pink">';
   const highlightedSummary = pending
-    ? `<mark class="transaction-text-highlight" data-marker-color="pink"><span>(待確認)</span>${pendingAction}${escapeHtml(pendingSummaryBody(tx.summary))}</mark>`
+    ? pendingAction
+      ? `${pendingMark}(待確認)</mark>${pendingAction}${pendingSummary ? pendingMark + pendingSummary + '</mark>' : ''}`
+      : `${pendingMark}(待確認)${pendingSummary}</mark>`
     : markerName && markerTarget === 'summary'
     ? `<mark class="transaction-text-highlight" data-marker-color="${markerColor}" title="${markTitle}">${summaryText}</mark>`
     : summaryText;
