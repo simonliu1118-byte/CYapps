@@ -104,7 +104,7 @@ const helper=frontend.slice(frontend.indexOf('function pendingSummaryBody('),fro
 const renderer=vm.runInNewContext(helper+ledger.slice(ledger.indexOf('function renderLedgerRow('),ledger.indexOf('let cyMarkerPicker'))+'\nrenderLedgerRow',{
   window:{cyLedgerBalanceBreakdowns:new Map()},document:{body:{dataset:{}}},isLocked:()=>true,escapeHtml:value=>String(value).replaceAll('<','&lt;'),splitLedgerAccountName:name=>[name],ledgerAccountVisual:()=>({slot:1,background:'#fff',foreground:'#000'}),money:String});
 const html=renderer({id:1,tx_date:'2021-04-01',account_name:'TEST',kind:'expense',category_name:'TEST',summary:'(待確認)<TEST>',amount:1,pending_confirmation:1},null);
-assert.match(html,/\(待確認\)<\/span><button[^>]+data-confirm-transaction="1"/);
+assert.match(html,/\(待確認\)<\/mark><button[^>]+data-confirm-transaction="1"[^>]*>確認<\/button><mark[^>]+data-marker-color="pink">&lt;TEST><\/mark>/);
 assert.match(html,/data-marker-color="pink"/);assert.match(html,/&lt;TEST>/);
 assert.match(html,/data-edit-id="1"[^>]*disabled/,'confirmation does not unlock normal edit');
 const menu=ledger.slice(ledger.indexOf('function openTransactionMarkerPicker('));

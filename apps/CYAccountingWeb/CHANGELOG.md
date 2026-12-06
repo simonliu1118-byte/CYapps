@@ -4,6 +4,11 @@
 >
 > 目前文件入口： [README.md](README.md)、[WORK_HANDOFF.md](WORK_HANDOFF.md)、[TODO.md](TODO.md)、[BACKUP_ARCHITECTURE_HANDOFF.md](BACKUP_ARCHITECTURE_HANDOFF.md)。
 
+## V1.2.1 Build 1 — 2026/12/07（待確認介面返修）
+
+- 摘要旁的「確認」恢復為有外框的小按鈕，使用淡藍底色，與粉色標記分開並保留鍵盤焦點提示。
+- 確認視窗的科目、摘要標籤及欄位文字調整為 16px，與桌機左側記帳欄一致。
+
 ## V1.2.1 — 2026/12/06（待確認桌機介面）
 
 - 確認視窗沿用帳簿搜尋視窗的標題與底部區塊樣式，補上內容留白並讓小視窗可以捲動。
