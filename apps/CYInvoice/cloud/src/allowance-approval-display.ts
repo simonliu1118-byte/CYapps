@@ -3,19 +3,16 @@ export const approvalSteps = [
   "approval_save_started", "approval_saved", "void_approval_official_check", "void_approval_saved",
 ] as const;
 
-export function approvalReadbackRequired(code: string): boolean {
+// An approval response that could not be confirmed. Once the fenced failure
+// write has stored it on a still-pending row, the same statement proved that no
+// approval grant exists and the revision is unchanged: nothing was saved.
+function approvalUnconfirmed(code: string): boolean {
   return code.endsWith("READBACK_REQUIRED") || code.endsWith("READBACK_ONLY");
 }
 
 export function describePreApproval(status: unknown, state: unknown, code: unknown, step: unknown, reviewer?: string) {
   if ((status !== "open" && status !== "review") || state !== "problem" || typeof code !== "string" || !code)
     return undefined;
-  if (approvalReadbackRequired(code)) return {
-    label: "核准結果待確認",
-    step: "寫入核准紀錄",
-    reason: "雲端尚未確認核准紀錄是否已寫入。",
-    next: "只讀回原申請與核准紀錄，請勿再次核准或送出。",
-  };
   const next = status === "review"
     ? (reviewer ? `請由原覆核主管 ${reviewer} 重新核准。` : "請由原覆核主管重新核准。")
     : "確認問題已排除後，可由任一主管重新核准。";
@@ -24,6 +21,12 @@ export function describePreApproval(status: unknown, state: unknown, code: unkno
     label: "核准未完成",
     step: "向光貿查詢原發票",
     reason: "未能取得或核對光貿的原發票／折讓資料。請先確認原單資料與光貿連線。",
+    next,
+  };
+  if (approvalUnconfirmed(code)) return {
+    label: "核准未完成",
+    step: "寫入核准紀錄",
+    reason: "雲端已確認本次核准沒有保存，未配號也未送光貿。",
     next,
   };
   if (step === "approval_save_started" || step === "approval_saved" || step === "void_approval_saved") return {

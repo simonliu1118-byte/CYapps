@@ -173,7 +173,10 @@ public sealed class CloudAllowanceClient
                 "LOGIN_FAILED" or "AUTH_INVALID" => "帳號或密碼錯誤。",
                 "ACCESS_DENIED" or "MANAGER_AUTH_REQUIRED" or "MANAGER_REQUIRED" or "ALLOWANCE_APPROVAL_MANAGER_REQUIRED" => "權限不足。",
                 "ALLOWANCE_APPROVAL_REVIEWER_REQUIRED" => "這筆折讓已由另一位主管覆核，請由原覆核主管重新核准。",
-                "ALLOWANCE_APPROVAL_READBACK_REQUIRED" or "VOID_APPROVAL_UNCONFIRMED_READBACK_ONLY" => "尚未確認核准紀錄，請只讀回原申請，勿再次核准或送出。",
+                // With approvalProblem the cloud has already proven no grant was saved; only
+                // an unproven outcome keeps the read-back-only instruction.
+                "ALLOWANCE_APPROVAL_READBACK_REQUIRED" or "VOID_APPROVAL_UNCONFIRMED_READBACK_ONLY" =>
+                    approvalProblem?.Summary ?? "尚未確認核准紀錄，請只讀回原申請，勿再次核准或送出。",
                 "DEVICE_INVALID" => "目前裝置授權已失效，請重新確認連線。",
                 "INVALID_REQUEST" => "折讓申請資料不符，請保留問題診斷供查證。",
                 _ => approvalProblem?.Summary ?? ("折讓操作未完成（" + (Regex.IsMatch(code,@"^[A-Z0-9_]{3,100}$")?code:"UNKNOWN") + "），原申請已保留，請查看 log 紀錄。")

@@ -2,7 +2,7 @@ import {loadEncryptedCloudAllowance,allowanceParticipantText,type AllowanceActor
 import {loadCloudAllowanceVoidForManager} from "./allowance-void-applications";
 import {decryptCompanyBusinessData} from "./company-settings";
 import {parseAllowanceFinancialJson} from "./allowance-decimal";
-import {approvalReadbackRequired,approvalSteps,describePreApproval} from "./allowance-approval-display";
+import {approvalSteps,describePreApproval} from "./allowance-approval-display";
 
 type Table={title:string;columns:string[];rows:string[][]};
 type Target={workspaceId:string;applicationId:string;deviceId:string};
@@ -85,6 +85,6 @@ export async function allowanceView(db:D1Database,target:Target,ctx:CloudAllowan
  return {applicationId:target.applicationId,operation,status:state.returned_at?"withdrawn":frozen.status,revision:frozen.revision,
   executionState:state.execution_state,allowanceNumber:rows.find(row=>row.label==="折讓單號")?.value,
   rows,tables,requestHash:"",officialSnapshotHash:"",
-  canApprove:pending&&manager&&(frozen.status==="open"||state.manager_actor_id===actor?.employeeId)&&!approvalReadbackRequired(state.last_error),
-  canWithdraw:pending&&!approvalReadbackRequired(state.last_error)};
+  canApprove:pending&&manager&&(frozen.status==="open"||state.manager_actor_id===actor?.employeeId),
+  canWithdraw:pending};
 }

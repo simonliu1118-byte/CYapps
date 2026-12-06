@@ -235,12 +235,13 @@ try{
    originalInvoiceNumber:invoice,reason:"合成作廢原因"})).status,200);
   issueIds.push(issueId);voidIds.push(voidId);
  }
- const failedId=issueIds.at(-1),reviewId=issueIds.at(-2),readbackId=issueIds.at(-3);
+ const failedId=issueIds.at(-1),reviewId=issueIds.at(-2),readbackId=issueIds.at(-3),readbackReturnId=issueIds.at(-4);
  environmentSql.prepare(`UPDATE allowance_applications SET status='review',revision=2,manager_actor_id='review-owner',
   actor_id='review-owner',updated_by_device_id=? WHERE application_id=?`).run(devB,reviewId);
  for (const [id,code,stage] of [[failedId,"OFFICIAL_QUERY_FAILED","approval_official_check"],
    [reviewId,"ALLOWANCE_APPROVAL_COMPANY_CHANGED","approval_request_check"],
-   [readbackId,"ALLOWANCE_APPROVAL_READBACK_REQUIRED","approval_save_started"]]){
+   [readbackId,"ALLOWANCE_APPROVAL_READBACK_REQUIRED","approval_save_started"],
+   [readbackReturnId,"ALLOWANCE_APPROVAL_READBACK_REQUIRED","approval_save_started"]]){
   const requestId="synthetic_"+id;
   environmentSql.prepare("UPDATE allowance_applications SET execution_state='problem',last_error=?,request_id=? WHERE application_id=?")
    .run(code,requestId,id);
@@ -251,6 +252,9 @@ try{
  }
  environmentSql.prepare("UPDATE allowance_void_requests SET execution_state='problem',last_error='VOID_APPROVAL_FAILED' WHERE application_id=?")
   .run(voidIds.at(-1));
+ const voidReadbackId=voidIds.at(-2);
+ environmentSql.prepare("UPDATE allowance_void_requests SET execution_state='problem',last_error='VOID_APPROVAL_UNCONFIRMED_READBACK_ONLY' WHERE application_id=?")
+  .run(voidReadbackId);
  const runtimeEnv={...environmentManager,API_VERSION:"1",IDENTITY_AUTHORITY:{invalidateCache:async body=>{
   assert.deepEqual(body.authorities,[]);
   return {workspaceId:"identity_workspace",applicationId:"CYINVOICE",available:true,invalidated:[]};
@@ -270,11 +274,37 @@ try{
  assert.equal(find(failedId).approvalProblem.step,"向光貿查詢原發票");
  assert.match(find(failedId).approvalProblem.next,/任一主管重新核准/);
  assert.equal(find(voidIds.at(-1)).execution_state,"problem");
- assert.equal(find(readbackId).approvalProblem.label,"核准結果待確認");
- assert.match(find(readbackId).approvalProblem.next,/只讀回/);
+ // A stored unconfirmed approval on a still-pending row was proven unsaved by
+ // the fenced failure write. It must never lock the application forever.
+ assert.equal(find(readbackId).approvalProblem.label,"核准未完成");
+ assert.equal(find(readbackId).approvalProblem.step,"寫入核准紀錄");
+ assert.match(find(readbackId).approvalProblem.next,/任一主管重新核准/);
+ assert.doesNotMatch(JSON.stringify(find(readbackId).approvalProblem),/只讀回|勿再次核准/);
  const readbackGuard={...environmentManager,ALLOWANCE_G0401_SEND_ENABLED:"true"};
- assert.equal((await call(readbackGuard,"approve",{applicationId:readbackId,expectedRevision:1},rawDevB)).body.error.code,
-  "ALLOWANCE_APPROVAL_READBACK_REQUIRED");
+ const readbackDetail=await call(readbackGuard,"detail",{applicationId:readbackId,operation:"issue"},rawDevB);
+ assert.equal(readbackDetail.status,200,JSON.stringify(readbackDetail));
+ assert.equal(readbackDetail.body.canApprove,true,"An unsaved approval can be approved again");
+ assert.equal(readbackDetail.body.canWithdraw,true,"An unsaved approval can still be returned");
+ const retryProvider=fakeOneShotProvider("A20261019001");globalThis.fetch=retryProvider.transport;
+ const retried=await call(readbackGuard,"approve",{applicationId:readbackId,expectedRevision:1},rawDevB);
+ assert.equal(retried.status,200,JSON.stringify(retried));
+ assert.equal(retried.body.executionState,"completed");
+ assert.equal(retryProvider.calls.filter(x=>x.endsWith("/g0401")).length,1,"Retry sends exactly once");
+ assert.equal(environmentSql.prepare("SELECT COUNT(*) AS n FROM allowance_execution_approvals WHERE application_id=?").get(readbackId).n,1);
+ assert.equal((await call(readbackGuard,"approve",{applicationId:readbackId,expectedRevision:1},rawDevB)).status,409,"No second approval after a grant exists");
+ assert.equal(retryProvider.calls.filter(x=>x.endsWith("/g0401")).length,1);
+ const readbackReturn=await call(environmentEmployee,"withdraw",
+  {applicationId:readbackReturnId,operation:"issue",reason:"合成退回",expectedRevision:1},rawDevA);
+ assert.equal(readbackReturn.status,200,"The requester can return an application whose approval was not saved");
+ assert.equal(find(voidReadbackId).approvalProblem.label,"核准未完成");
+ assert.equal(find(voidReadbackId).approvalProblem.step,"寫入核准紀錄");
+ const voidReadbackDetail=await call(environmentManager,"detail",{applicationId:voidReadbackId,operation:"void"},rawDevB);
+ assert.equal(voidReadbackDetail.status,200,JSON.stringify(voidReadbackDetail));
+ assert.equal(voidReadbackDetail.body.canApprove,true);assert.equal(voidReadbackDetail.body.canWithdraw,true);
+ const voidReadbackReturn=await call(environmentManager,"withdraw",
+  {applicationId:voidReadbackId,operation:"void",reason:"合成退回",expectedRevision:1},rawDevB);
+ assert.equal(voidReadbackReturn.status,200,"An unsaved void approval can still be returned");
+ globalThis.fetch=prodProvider.transport;
  const otherReviewer={...readbackGuard,cyIdContext:{...readbackGuard.cyIdContext,
   employeeDisplay:async id=>{assert.equal(id,"review-owner");return "1235 合成主管";}}};
  assert.equal((await call(otherReviewer,"approve",{applicationId:reviewId,expectedRevision:2},rawDevB)).body.error.code,

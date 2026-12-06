@@ -30,8 +30,8 @@
 
 ## CYInvoice 3.2：完整折讓 API／跨機／離線／同步（正在開發）
 
-- [x] V3.2 第一批工程來源沿既有 60 秒同步取得跨機未結案開立／作廢折讓，開窗及手動重新整理共用同步，並分辨核准未完成及只讀回。見 [#659](https://github.com/simonliu1118-byte/CYapps/pull/659)。
-- [ ] Cloud 0.9.16 受控配套與雙 Windows 真人驗收。原 Worker 目前仍為 0.9.15／schema 23。見 [現行計畫](V3_2_IMPLEMENTATION_PLAN.md)。
+- [x] V3.2 第一批工程來源沿既有 60 秒同步取得跨機未結案開立／作廢折讓，開窗及手動重新整理共用同步，並顯示核准未完成的步驟；Build 1 修正核准未保存被永久鎖住。見 [#659](https://github.com/simonliu1118-byte/CYapps/pull/659)。
+- [ ] Cloud 0.9.17 受控部署與雙 Windows 真人驗收。原 Worker 目前為 2026-12-06 部署的 0.9.16／schema 23。見 [現行計畫](V3_2_IMPLEMENTATION_PLAN.md)。
 
 **歷史狀態（2026-11-01）：使用者回報Cloud0.9.11已推送、原申請可正常送出。工程V3.1.45／BUILD0、Cloud Source0.9.12修正折讓歷程重複、類型／狀態摘要、原申請原因及人員缺漏、處理中完整詳情；0.9.12尚未部署。本批未重新連線Cloudflare或重試原案。下方舊看板保留歷史checkpoint，不得據此重跑維護。**
 

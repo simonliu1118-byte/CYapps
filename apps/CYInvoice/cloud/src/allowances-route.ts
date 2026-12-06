@@ -12,7 +12,7 @@ import {loadAmegoCompanySettingsForGateway,amegoCredentialsForEnvironment} from 
 import {reconcileOfficialAllowanceForOriginal} from "./allowance-official-proof";
 import {queryOfficialInvoiceReadOnly,OfficialInvoiceQueryError} from "./amego-invoice-query";
 import {parseAllowanceFinancialJson} from "./allowance-decimal";
-import {approvalReadbackRequired,describePreApproval} from "./allowance-approval-display";
+import {describePreApproval} from "./allowance-approval-display";
 interface Env extends CyIdEnv {DB:D1Database;SCHEMA_VERSION:string;
  ALLOWANCE_API_ENABLED?:string;ALLOWANCE_G0401_SEND_ENABLED?:string;ALLOWANCE_G0501_SEND_ENABLED?:string;COMPANY_SETTINGS_KEY_HEX?:string;}
 type ReviewState={environment:string;status:string;manager_actor_id:string|null;last_error:string};
@@ -153,8 +153,6 @@ export async function handleAllowances(req:Request,env:Env,context?:ExecutionCon
   if(action==="withdraw"){
    if(input.operation!=="issue"&&input.operation!=="void")return reply(400,{error:{code:"INVALID_OPERATION"}});
    if(Number(env.SCHEMA_VERSION)<23)return reply(503,{error:{code:"ALLOWANCE_RETURN_UPDATE_REQUIRED"}});
-   if(reviewState && approvalReadbackRequired(reviewState.last_error))
-    return reply(409,{error:{code:"ALLOWANCE_APPROVAL_READBACK_REQUIRED"}});
    if(!manager(actor)&&(input.operation!=="issue"||actor.workspaceRole!=="USER"))return reply(403,{error:{code:"MANAGER_REQUIRED"}});
    if(typeof input.reason!=="string"||!input.reason.trim()||input.reason.length>20||/[\x00-\x1f\x7f]/.test(input.reason))
     return reply(400,{error:{code:"RETURN_REASON_REQUIRED"}});
@@ -228,12 +226,12 @@ export async function handleAllowances(req:Request,env:Env,context?:ExecutionCon
     environment:f.environment,requestedGross:f.requestedGross,allowanceDay:f.allowanceDay,reason:f.reason},officialActionPerformed:false});
   }
   if(!manager(actor))return reply(403,{error:{code:"MANAGER_REQUIRED"}});
-  if ((action==="approve" || action==="void-approve") && reviewState) {
-   if (reviewState.status==="review" && reviewState.manager_actor_id!==actor.employeeId)
-    return reply(403,{error:{code:"ALLOWANCE_APPROVAL_REVIEWER_REQUIRED"}});
-   if ((reviewState.status==="open" || reviewState.status==="review") && approvalReadbackRequired(reviewState.last_error))
-    return reply(409,{error:{code:"ALLOWANCE_APPROVAL_READBACK_REQUIRED"}});
-  }
+  // A stored unconfirmed-approval code does not block retry: the fenced failure
+  // write proved no grant was saved, and the approval/return SQL itself refuses
+  // any row that already has a grant.
+  if ((action==="approve" || action==="void-approve") && reviewState &&
+      reviewState.status==="review" && reviewState.manager_actor_id!==actor.employeeId)
+   return reply(403,{error:{code:"ALLOWANCE_APPROVAL_REVIEWER_REQUIRED"}});
   if(action==="approve"){
    failureTarget=target;
    failureStatus=reviewState?.status;
