@@ -27,7 +27,10 @@ internal sealed record RestockQuery(DateOnly From, DateOnly To)
 /// </summary>
 internal sealed record RestockDay(DateOnly Date, decimal Sold, decimal Returned, decimal SoldGift = 0m, decimal ReturnedGift = 0m);
 
-/// <summary>One 品號 sold or returned in the range, and its 庫存數量 once looked up.</summary>
+/// <summary>
+/// One 品號 in one 單位 sold or returned in the range (a 品號 shipped in 盒 and 箱 is two items, user
+/// 2026-12-07), and the 品號's 庫存數量 and 庫存單位 once looked up.
+/// </summary>
 internal sealed record RestockItem(string ItemCode, string ItemName, string Unit, IReadOnlyList<RestockDay> Days)
 {
     public decimal Sold => Days.Sum(d => d.Sold);
@@ -37,6 +40,8 @@ internal sealed record RestockItem(string ItemCode, string ItemName, string Unit
     /// <summary>INVI02 庫存數量; null when it was not looked up or could not be read (<see cref="StockNote"/> says why).</summary>
     public string? Stock { get; init; }
     public string StockNote { get; init; } = string.Empty;
+    /// <summary>INVI02 單位 (the 庫存's unit), so CY Web can tell when it differs from <see cref="Unit"/>.</summary>
+    public string? StockUnit { get; init; }
 }
 
 internal sealed record RestockResult(RestockQuery Query, IReadOnlyList<RestockItem> Items, TimeSpan Elapsed)
@@ -55,20 +60,35 @@ internal static class Restock
             ? value.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture)
             : null;
 
-    /// <summary>The orders' lines by 品號 (order of 品號) and by day; 品名／單位 from the first line seen.</summary>
+    /// <summary>
+    /// The orders' lines by 品號 and 單位 (order of 品號, then 單位) and by day; 品名 from the first line seen.
+    /// Quantities in different 單位 are never added together (user 2026-12-07: 3 盒＋2 箱 came out as 5).
+    /// </summary>
     public static List<RestockItem> Summarize(IEnumerable<SalesOrder> orders)
     {
-        var items = new SortedDictionary<string, (string Name, string Unit, SortedDictionary<DateOnly, RestockDay> Days)>(StringComparer.OrdinalIgnoreCase);
+        var items = new SortedDictionary<(string Code, string Unit), (string Name, SortedDictionary<DateOnly, RestockDay> Days)>(KeyOrder.Instance);
         foreach (var order in orders)
             foreach (var line in order.Lines.Where(l => l.ItemCode.Length > 0))
             {
-                if (!items.TryGetValue(line.ItemCode, out var item))
-                    items[line.ItemCode] = item = (line.ItemName, line.Unit, new SortedDictionary<DateOnly, RestockDay>());
+                var key = (line.ItemCode, line.Unit.Trim());
+                if (!items.TryGetValue(key, out var item))
+                    items[key] = item = (line.ItemName, new SortedDictionary<DateOnly, RestockDay>());
                 var day = item.Days.GetValueOrDefault(order.Date) ?? new RestockDay(order.Date, 0m, 0m);
                 item.Days[order.Date] = order.Kind == SalesReport.Returns.Kind
                     ? day with { Returned = day.Returned + line.Quantity + line.GiftQuantity, ReturnedGift = day.ReturnedGift + line.GiftQuantity }
                     : day with { Sold = day.Sold + line.Quantity + line.GiftQuantity, SoldGift = day.SoldGift + line.GiftQuantity };
             }
-        return items.Select(p => new RestockItem(p.Key, p.Value.Name, p.Value.Unit, p.Value.Days.Values.ToList())).ToList();
+        return items.Select(p => new RestockItem(p.Key.Code, p.Value.Name, p.Key.Unit, p.Value.Days.Values.ToList())).ToList();
+    }
+
+    /// <summary>品號 ignoring case (ERP treats them so), then 單位.</summary>
+    private sealed class KeyOrder : IComparer<(string Code, string Unit)>
+    {
+        public static readonly KeyOrder Instance = new();
+        public int Compare((string Code, string Unit) a, (string Code, string Unit) b)
+        {
+            var code = StringComparer.OrdinalIgnoreCase.Compare(a.Code, b.Code);
+            return code != 0 ? code : StringComparer.Ordinal.Compare(a.Unit, b.Unit);
+        }
     }
 }
