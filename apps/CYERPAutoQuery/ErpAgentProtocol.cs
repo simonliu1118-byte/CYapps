@@ -425,7 +425,7 @@ internal static partial class ErpAgentProtocol
     public const int MaxRestockItems = 500;
 
     /// <summary>
-    /// RESTOCK: the 品號 in 品號 order (at most <see cref="MaxRestockItems"/>), each with its days that had a
+    /// RESTOCK: one item per 品號＋單位 in 品號 order (at most <see cref="MaxRestockItems"/>), each with its days that had a
     /// 銷貨 or 銷退, the range's totals and 庫存數量 (null with a note when not read); the dates echoed.
     /// </summary>
     public static string RestockBody(ErpAgentJob job, RestockResult result, string agentVersion)
@@ -440,7 +440,7 @@ internal static partial class ErpAgentProtocol
             }).ToArray()),
             ["sold"] = Text(i.Sold), ["returned"] = Text(i.Returned),
             ["soldGift"] = Text(i.SoldGift), ["returnedGift"] = Text(i.ReturnedGift),
-            ["stock"] = i.Stock, ["stockNote"] = i.StockNote
+            ["stock"] = i.Stock, ["stockNote"] = i.StockNote, ["stockUnit"] = i.StockUnit
         }).ToArray();
         var body = CompleteObject(result.Found ? "FOUND" : "NOT_FOUND", [], [], null, (long)result.Elapsed.TotalMilliseconds, agentVersion);
         body["dateFrom"] = job.DateFrom;

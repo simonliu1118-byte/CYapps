@@ -4,7 +4,7 @@ namespace CYERPAutoQuery;
 
 /// <summary>
 /// 進貨輔助 (CY Web, user 2026-10-20): COPR15 and COPR16 for every customer in the range, summed by
-/// 品號 and day, then the 品號's 庫存數量 from INVI02 by the batch (進階設定 OR-ed codes, 資料瀏覽 轉出全部).
+/// 品號, 單位 and day, then each 品號's 庫存數量 and 單位 from INVI02 once, by the batch (進階設定 OR-ed codes, 資料瀏覽 轉出全部).
 /// </summary>
 internal sealed partial class ItemQueryService
 {
@@ -35,9 +35,12 @@ internal sealed partial class ItemQueryService
         // OR-ed in 進階設定, 資料瀏覽 exported at once. A batch the condition box does not take
         // whole is made smaller; a batch that fails otherwise is marked and the next one tried.
         var stocks = new Dictionary<string, string>(StringComparer.Ordinal);
+        var stockUnits = new Dictionary<string, string>(StringComparer.Ordinal);
         var asked = new HashSet<string>(StringComparer.Ordinal);
         var failed = new HashSet<string>(StringComparer.Ordinal);
-        var pending = items.Take(Restock.MaxStockLookups).Select(i => i.ItemCode).Where(ItemCodeConditions.IsUsable).ToList();
+        // One lookup per 品號, however many 單位 it was sold in.
+        var pending = items.Take(Restock.MaxStockLookups).Select(i => i.ItemCode).Where(ItemCodeConditions.IsUsable)
+            .Distinct(StringComparer.Ordinal).ToList();
         var lookups = pending.Count;
         var size = ItemCodeConditions.MaxBatch;
         var failures = 0;
@@ -54,6 +57,7 @@ internal sealed partial class ItemQueryService
                 {
                     var code = ItemSearchResult.Value(row, "品號").Trim();
                     if (Restock.Quantity(ItemSearchResult.Value(row, "庫存數量")) is { } stock) stocks[code] = stock;
+                    if (ItemSearchResult.Value(row, "單位").Trim() is { Length: > 0 } unit) stockUnits[code] = unit;
                 }
                 asked.UnionWith(batch);
                 failures = 0;
@@ -81,7 +85,7 @@ internal sealed partial class ItemQueryService
         }
         for (var i = 0; i < items.Count; i++)
         {
-            var item = items[i];
+            var item = items[i] with { StockUnit = stockUnits.GetValueOrDefault(items[i].ItemCode) };
             items[i] = stocks.TryGetValue(item.ItemCode, out var stock) ? item with { Stock = stock }
                 : asked.Contains(item.ItemCode) ? item with { StockNote = "ERP 查無此品號或庫存數量讀不到" }
                 : failed.Contains(item.ItemCode) ? item with { StockNote = "庫存查詢失敗" }

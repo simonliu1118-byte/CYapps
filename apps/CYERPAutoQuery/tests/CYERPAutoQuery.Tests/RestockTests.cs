@@ -32,6 +32,16 @@ public class RestockTests
     }
 
     [Fact]
+    public void DifferentUnitsOfOneItemAreSeparateItems()
+    {
+        static SalesOrder Unit(string no, string unit, decimal qty) =>
+            new("銷貨", no, D12, "CU0001", "假客戶", "", "", "", "", "", qty, 0m, 0m, 0m, "", "",
+                [new SalesLine(1, "X00001", "假品名", "", "", qty, unit, 0m, 0m, "", 0m, "", "", "")]);
+        var items = Restock.Summarize([Unit("901A-1", "盒", 3m), Unit("901A-2", "箱", 2m), Unit("901A-3", "盒", 1m)]);
+        Assert.Equal([("X00001", "盒", 4m), ("X00001", "箱", 2m)], items.Select(i => (i.ItemCode, i.Unit, i.Sold)));
+    }
+
+    [Fact]
     public void ResolveNeedsBothDatesWithinAMonth()
     {
         var today = new DateOnly(2026, 10, 20);
@@ -52,7 +62,7 @@ public class RestockTests
         Assert.True(job.IsBusiness);
         var query = job.Restock(new DateOnly(2026, 10, 20));
         var items = Restock.Summarize([Order("銷貨", "901A-1", D12, ("X00001", 2.5m, 0m)), Order("銷退", "902A-1", D13, ("X00002", 1m, 2m))]);
-        items[0] = items[0] with { Stock = "40" };
+        items[0] = items[0] with { Stock = "40", StockUnit = "盒" };
         items[1] = items[1] with { StockNote = "ERP 查無此品號" };
         var body = JsonNode.Parse(ErpAgentProtocol.RestockBody(job, new RestockResult(query, items, TimeSpan.FromSeconds(2)), "v"))!;
         Assert.Equal("FOUND", body["outcome"]!.GetValue<string>());
@@ -64,6 +74,8 @@ public class RestockTests
         var second = body["items"]![1]!;
         Assert.Equal(["3", "2"], new[] { "returned", "returnedGift" }.Select(k => second[k]!.GetValue<string>()));
         Assert.Equal(["3", "2"], new[] { "returned", "returnedGift" }.Select(k => second["days"]![0]![k]!.GetValue<string>()));
+        Assert.Equal("盒", first["stockUnit"]!.GetValue<string>());
+        Assert.Equal("包", first["unit"]!.GetValue<string>());
         Assert.Null(second["stock"]);
         Assert.Equal("ERP 查無此品號", second["stockNote"]!.GetValue<string>());
 
