@@ -912,8 +912,11 @@ internal sealed partial class ShopeeBatchRunner
     {
         // 下載完成 shows before the label itself is drawn (user's LOG, 2026-10-13: 11 lines, then
         // 17 with the label), so the label's page is waited for too.
+        // 「下載文件失敗」 ends the wait at once (user LOG 2026-11-30: 120 s waited on it).
         var (awb, download) = await WaitAsync("出貨文件下載完成", 120, s =>
-            ShopeeBatchScreens.IsAwbPage(s.Boxes) && ShopeeBatchScreens.LabelShown(s.Boxes) ? ShopeeBatchScreens.AwbDownloaded(s.Boxes) : null, shipped: true);
+            ShopeeBatchScreens.AwbDownloadFailed(s.Boxes)
+                ? throw new ShopeeBatchStop($"蝦皮出貨文件下載失敗（訂單 {order.OrderSn}，已安排出貨）；請在蝦皮「我的報表 › 出貨文件」或訂單頁重新列印寄件單。", true)
+                : ShopeeBatchScreens.IsAwbPage(s.Boxes) && ShopeeBatchScreens.LabelShown(s.Boxes) ? ShopeeBatchScreens.AwbDownloaded(s.Boxes) : null, shipped: true);
         using (awb)
         {
             if (download.Failed != 0 || download.Done != 1 || download.Total != 1)

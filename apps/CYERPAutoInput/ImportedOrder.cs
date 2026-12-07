@@ -170,7 +170,23 @@ internal static partial class Bundles
                 item = item with { ItemCode = string.Join("+", sold) };
             }
             var parts = Parts(item.ItemCode);
-            if (parts.Count < 2) { result.Add(item); continue; }
+            if (parts.Count < 2)
+            {
+                // 「一組幾個」 on a single code, for every source (user LOGs 2026-11-29 A00260-1x2,
+                // 2026-12-07 「F0033 *2」 from MO店+: the whole text went into ERP's 品號 and ERP
+                // kept the cursor there): the code without it, the quantity times it, the price
+                // divided by it (to 2 decimals, as for Shopee).
+                var (single, setOf) = ShopeeScreenshot.SplitSet(item.ItemCode);
+                if (setOf > 1)
+                {
+                    var count = decimal.Parse(item.Quantity, NumberStyles.Number, CultureInfo.InvariantCulture);
+                    var price = item.UnitPrice.Length == 0 ? item.UnitPrice
+                        : Number(Math.Round(decimal.Parse(item.UnitPrice, NumberStyles.Number, CultureInfo.InvariantCulture) / setOf, 2, MidpointRounding.AwayFromZero));
+                    item = item with { ItemCode = single, Quantity = Number(count * setOf), UnitPrice = price };
+                }
+                result.Add(item);
+                continue;
+            }
             any = true;
             var bundles = decimal.Parse(item.Quantity, NumberStyles.Number, CultureInfo.InvariantCulture);
             var unit = decimal.Parse(item.UnitPrice.Length > 0 ? item.UnitPrice : "0", NumberStyles.Number, CultureInfo.InvariantCulture);

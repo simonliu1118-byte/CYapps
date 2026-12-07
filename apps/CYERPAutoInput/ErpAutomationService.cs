@@ -118,33 +118,48 @@ internal sealed class ErpAutomationService
         var mains = Win32Automation.FindErpMainWindows();
         if (mains.Count == 0)
             throw new InvalidOperationException("找不到 SMART ERP 主視窗（鼎新電腦Conductor），也沒有開著銷貨單建立作業（COPI08）。\n請先登入 ERP。");
-        var main = mains[0];
+        // Two main windows can be listed (user LOG 2026-12-02: count=2, the first read gave no text
+        // at all three times): the shown, larger one first, then the others.
+        var candidates = mains
+            .OrderByDescending(m => NativeMethods.IsWindowVisible(m) && !NativeMethods.IsIconic(m))
+            .ThenByDescending(m => NativeMethods.GetWindowRect(m, out var r) ? r.Width * r.Height : 0)
+            .ToList();
+        var main = candidates[0];
         _log.Info("window", $"opening COPI08 from main window class={NativeMethods.ClassName(main)} title={_log.Value(NativeMethods.WindowText(main))} count={mains.Count}");
-        if (!NativeMethods.IsWindowEnabled(main))
-            throw new InvalidOperationException("ERP 主視窗目前有對話框開著，無法開啟銷貨單建立作業。");
-        if (!Win32Automation.PrepareForeground(main, _log))
-            throw new InvalidOperationException("無法把 ERP 主視窗帶到前景。");
-        if (!NativeMethods.GetWindowRect(main, out var window))
-            throw new InvalidOperationException("讀不到 ERP 主視窗位置。");
-
-        var ribbon = new Rectangle(window.Left, window.Top, Math.Min(window.Width, 1200), Math.Min(window.Height, 220));
+        Rectangle ribbon = default;
+        Rectangle window = default;
         Rectangle? label = null;
-        // ERP just restored can still be under Chrome when the Ribbon is read (user LOG 2026-11-04:
-        // the read showed the Shopee page): brought to the front again and read again, three times.
-        for (var attempt = 1; attempt <= 3 && label is null; attempt++)
+        foreach (var candidate in candidates)
         {
-            if (attempt > 1)
+            main = candidate;
+            if (!NativeMethods.IsWindowEnabled(main))
             {
-                await Delay(800, cancellationToken);
-                Win32Automation.PrepareForeground(main, _log);
-                await Delay(400, cancellationToken);
+                if (candidates.Count == 1) throw new InvalidOperationException("ERP 主視窗目前有對話框開著，無法開啟銷貨單建立作業。");
+                continue;
             }
-            IReadOnlyList<OcrToken> tokens;
-            using (var image = ScreenCapture.Capture(ribbon))
-                tokens = await _textVision.RecognizeAsync(image, cancellationToken);
-            label = RibbonPrintLocator.FindWord(tokens.Select(t => (t.Text, t.Rect)).ToList(), "作業速查");
-            if (label is null)
-                _log.Warn("window", $"OCR did not find 作業速查 attempt={attempt} tokens={_log.Value(string.Join(" ", tokens.Select(t => t.Text)))}");
+            if (!Win32Automation.PrepareForeground(main, _log)) continue;
+            if (!NativeMethods.GetWindowRect(main, out var rect) || rect.Width <= 0 || rect.Height <= 0) continue;
+            window = new Rectangle(rect.Left, rect.Top, rect.Width, rect.Height);
+            ribbon = new Rectangle(window.Left, window.Top, Math.Min(window.Width, 1200), Math.Min(window.Height, 220));
+            // ERP just restored can still be under Chrome or unpainted when the Ribbon is read
+            // (user LOG 2026-11-04: the read showed the Shopee page): brought to the front again
+            // and read again, waiting longer each time.
+            for (var attempt = 1; attempt <= 3 && label is null; attempt++)
+            {
+                if (attempt > 1)
+                {
+                    await Delay(600 * attempt, cancellationToken);
+                    Win32Automation.PrepareForeground(main, _log);
+                    await Delay(400, cancellationToken);
+                }
+                IReadOnlyList<OcrToken> tokens;
+                using (var image = ScreenCapture.Capture(ribbon))
+                    tokens = await _textVision.RecognizeAsync(image, cancellationToken);
+                label = RibbonPrintLocator.FindWord(tokens.Select(t => (t.Text, t.Rect)).ToList(), "作業速查");
+                if (label is null)
+                    _log.Warn("window", $"OCR did not find 作業速查 attempt={attempt} window={candidates.IndexOf(main) + 1}/{candidates.Count} tokens={_log.Value(string.Join(" ", tokens.Select(t => t.Text)))}");
+            }
+            if (label is not null) break;
         }
         if (label is not { } found)
             throw new InvalidOperationException("ERP 主視窗找不到「作業速查」。請確認 Ribbon 停在「我的ERP」。");
@@ -928,8 +943,15 @@ internal sealed class ErpAutomationService
         if (!Win32Automation.PrepareForeground(confirm, _log))
             throw new InvalidOperationException("無法取得「是否放棄」確認視窗焦點；請人工處理。");
         InputSender.Press(NativeMethods.VK_RETURN);
+        // User LOG 2026-12-06: the box was still up 1.5 s after Enter; it is brought to the
+        // front and Enter pressed once more.
         if (!await WaitWindowClosedAsync(confirm, 1500, cancellationToken))
-            throw new InvalidOperationException("已對「是否放棄」按 Enter，但確認視窗沒有關閉；請人工處理。");
+        {
+            _log.Warn("document", "abandon: 「是否放棄」 still open after Enter; again");
+            if (Win32Automation.PrepareForeground(confirm, _log)) InputSender.Press(NativeMethods.VK_RETURN);
+            if (!await WaitWindowClosedAsync(confirm, 2500, cancellationToken))
+                throw new InvalidOperationException("已對「是否放棄」按兩次 Enter，但確認視窗沒有關閉；請人工處理。");
+        }
 
         var browseBy = Environment.TickCount64 + 3500;
         while (Environment.TickCount64 < browseBy)
@@ -1017,18 +1039,39 @@ internal sealed class ErpAutomationService
             await Delay(300, cancellationToken);
         }
 
-        // ERP's own 新增 shortcut in browse mode; no Ribbon coordinates involved.
+        // ERP's own 新增 shortcut in browse mode; no Ribbon coordinates involved. F5 right after
+        // COPI08 was maximized sometimes did nothing (user LOGs 2026-12-03/06/07: 3.5 s still in
+        // browse mode): COPI08 is brought to the front first, and when ERP is still browsing after
+        // 1.5 s it is brought to the front again and F5 pressed again, three times at most.
+        if (!Win32Automation.PrepareForeground(root, _log))
+            throw new InvalidOperationException("按 F5 新增前無法把 COPI08 帶到前景；未按 F5。");
+        await Delay(250, cancellationToken);
         InputSender.Press(NativeMethods.VK_F5);
         _createdByF5 = true;
         _log.Info("state", "new document requested by F5");
 
-        var deadline = Environment.TickCount64 + 3500;
+        var presses = 1;
+        var pressedAt = Environment.TickCount64;
+        var deadline = Environment.TickCount64 + 6000;
         var checks = 0;
         while (Environment.TickCount64 < deadline)
         {
             cancellationToken.ThrowIfCancellationRequested();
             await Delay(120, cancellationToken);
             checks++;
+            if (presses < 3 && Environment.TickCount64 - pressedAt > 1500 && DetectMode(root) == ErpMode.Browse &&
+                Win32Automation.FindVisibleProcessPeerWindows(root).Count == 0)
+            {
+                var front = NativeMethods.GetForegroundWindow();
+                _log.Warn("state", $"F5 did not open a new document; again press={presses + 1} foreground_is_copi08={front == root} foreground_class={NativeMethods.ClassName(front)}");
+                // F5 goes only to COPI08 (elsewhere it would reload the browser page).
+                if (!Win32Automation.PrepareForeground(root, _log)) { pressedAt = Environment.TickCount64; continue; }
+                await Delay(250, cancellationToken);
+                InputSender.Press(NativeMethods.VK_F5);
+                presses++;
+                pressedAt = Environment.TickCount64;
+                continue;
+            }
             var peers = Win32Automation.FindVisibleProcessPeerWindows(root);
             if (peers.Count > 0)
             {
@@ -1039,12 +1082,12 @@ internal sealed class ErpAutomationService
             if (mode != ErpMode.Input) continue;
 
             var owner = ReadOwnerFields(root);
-            _log.Info("state", $"ERP entered input mode after_checks={checks} elapsed_ms={checks * 120} owner_fields={owner}");
+            _log.Info("state", $"ERP entered input mode after_checks={checks} elapsed_ms={checks * 120} presses={presses} owner_fields={owner}");
             if (owner != ErpOwnerFields.BothEmpty)
                 throw new InvalidOperationException("按 F5 後 ERP 進入輸入狀態，但部門代號／業務人員不是空白，無法確認是新單據；已停止，請人工確認。");
             return true;
         }
-        throw new InvalidOperationException("已按 F5 新增，但等待 3.5 秒後仍無法確認 ERP 進入可輸入狀態。");
+        throw new InvalidOperationException("已按 F5 新增 3 次，但 ERP 仍沒有進入可輸入狀態；請確認 COPI08 是否被其他視窗擋住或 ERP 沒有回應。");
     }
 
     private async Task FillHeaderAsync(nint root, FormSnapshot snapshot, AutomationRunResult result, CancellationToken cancellationToken)

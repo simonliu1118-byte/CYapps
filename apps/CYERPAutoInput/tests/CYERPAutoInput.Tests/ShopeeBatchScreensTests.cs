@@ -469,4 +469,16 @@ public sealed class ShopeeBatchScreensTests
         Assert.Equal(0, ShopeeBatchScreens.PendingCount([B("訂單狀態", 245, 366), B("全部", 343, 366), B("待處理 (0)", 419, 366), B("已處理 (45)", 544, 366)]));
         Assert.Equal(0, ShopeeBatchScreens.PendingCount([B("待處理", 418, 246), B("(0)", 464, 246, 33)]));
     }
+
+    [Fact]
+    public void EmptyListNewWording()
+    {
+        Assert.True(ShopeeBatchScreens.NoOrders([B("沒有找到2024/11/28後的訂單·若需要查詢較舊的訂", 600, 700, 400)]));
+        Assert.True(ShopeeBatchScreens.NoOrders([B("找不到訂單", 600, 700)]));
+        Assert.False(ShopeeBatchScreens.NoOrders([B("待處理", 418, 246), B("已處理(31)", 500, 246)]));
+    }
+
+    [Fact]
+    public void AwbDownloadFailedIsSeen() =>
+        Assert.True(ShopeeBatchScreens.AwbDownloadFailed([B("預覽列印", 10, 10), B("下載文件失敗", 300, 200), B("關閉", 600, 400)]));
 }
