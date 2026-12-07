@@ -6,7 +6,7 @@ using CYInvoice.Core.Storage;
 
 namespace CYInvoice.WinForms;
 
-internal sealed class MainForm : Form
+internal sealed partial class MainForm : Form
 {
     private static readonly Size DefaultClientSize = new(1264, 760);
     private const int WmNcHitTest = 0x0084;
@@ -22,11 +22,12 @@ internal sealed class MainForm : Form
     private const int BannerSideWidth = 450;
     private readonly LocalRepository repository;
     private readonly InvoiceService service;
+    private readonly AutoInputPipeServer autoInputPipe;
     private readonly InvoiceSyncCoordinator syncCoordinator;
     private readonly HttpClient cloudHealthHttpClient = new();
     private readonly CancellationTokenSource syncLifetime = new();
     private readonly System.Windows.Forms.Timer syncTimer = new() { Interval = SyncIntervalMilliseconds };
-    private readonly System.Windows.Forms.Timer connectionTimer = new() { Interval = 15_000 };
+    private readonly System.Windows.Forms.Timer connectionTimer = new() { Interval = 60_000 };
     private bool checkingConnections;
     private ConnectionBlockForm? connectionBlocker;
     private readonly InvoiceEntryControl invoicePage;
@@ -41,6 +42,7 @@ internal sealed class MainForm : Form
     private readonly Label runtimeModeLabel = new();
     private readonly Label runtimeSeparatorLabel = new() { Text = "/" };
     private readonly Label apiLabel = new();
+    private readonly BusySpinner startupSpinner = new(22) { Visible = false, AccessibleName = "啟動處理中" };
     private readonly ToolTip apiToolTip = new();
     private readonly ToolTip runtimeModeToolTip = new();
     private readonly ToolTip environmentToolTip = new();
@@ -54,8 +56,6 @@ internal sealed class MainForm : Form
     // A historical Built-in Cloud setting is preserved but cannot revive its retired account UI.
     private readonly Button accountManagementButton = UiControls.StandardButton("帳號管理");
     private readonly Button settingsButton = UiControls.StandardButton("設定");
-    private readonly ContextMenuStrip workQueueMenu = new();
-    private readonly Button workQueueButton = UiControls.StandardButton("跨機待辦");
     private readonly Label copyrightLabel = new()
     {
         Text = "Copyright © 2026 C.C. Liu, Chihyuan Co. All Rights Reserved.",
@@ -66,6 +66,8 @@ internal sealed class MainForm : Form
         Margin = new Padding(0, 0, 6, 0),
     };
     private bool shuttingDown;
+    // Only set by the startup smoke to observe the real Settings login dialog.
+    private Action<EmployeeAdminLoginForm>? settingsSmokeLoginShown;
 
     public MainForm(bool startupSmokeTest = false)
     {
@@ -88,6 +90,11 @@ internal sealed class MainForm : Form
 
         repository = LocalRepository.Open(AppContext.BaseDirectory, new DpapiSecretProtector());
         service = new InvoiceService(repository);
+        autoInputPipe = new AutoInputPipeServer(new AutoInputProcessor(repository, service), () =>
+        {
+            if (!IsDisposed && IsHandleCreated)
+                BeginInvoke((Action)(() => { if (!IsDisposed) recordsPage?.Reload(); }));
+        });
         var syncService = new InvoiceSyncService(repository);
         var automaticSyncService = new InvoiceAutomaticSyncService(repository, syncService);
         syncCoordinator = new InvoiceSyncCoordinator(syncService, automaticService: automaticSyncService);
@@ -95,43 +102,63 @@ internal sealed class MainForm : Form
         invoicePage = new InvoiceEntryControl(repository, service, recordsPage.Reload);
         syncTimer.Tick += async (_, _) => await RunScheduledSyncAsync();
         connectionTimer.Tick += async (_, _) => await RefreshConnectionsAsync();
-        FormClosing += (_, _) => StopBackgroundSync();
-        BuildShell();
-        SetAmegoConnectionState("啟動中", Color.FromArgb(128, 128, 128), "首次設定完成後將檢查光貿 API 連線。");
-        UpdateEnvironment();
-        var startupSettings = repository.Settings.LoadOrCreate();
-        if (!startupSmokeTest && startupSettings.CloudMode != CloudModes.LocalOnly && startupSettings.CloudDeviceId.Length != 0)
+        FormClosing += (_, eventArgs) =>
         {
-            invoicePage.Visible = false;
-            recordsPage.Visible = false;
-        }
+            if (autoInputPipe.IsProcessing &&
+                !LocalResetCoordinator.IsRevokedDeviceResetPending(AppContext.BaseDirectory))
+            {
+                eventArgs.Cancel = true;
+                MessageBox.Show(this, "外部批次發票正在處理中，為避免遺失開立結果，完成前不能關閉。",
+                    "AutoInput 正在處理", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            StopBackgroundSync();
+            autoInputPipe.Dispose();
+        };
+        BuildShell();
+        SetAmegoConnectionState("啟動檢查中", Color.FromArgb(128, 128, 128), "正在確認連線與裝置狀態，完成後自動開放操作。");
+        UpdateEnvironment();
+        // Render the native pages immediately, but use the existing connection
+        // gate until the first check completes. Slow I/O must not leave a blank page.
+        ApplyConnectionControls(new(false, false, true));
         if (!startupSmokeTest) Shown += async (_, _) =>
         {
-            // Existing bound devices are checked before an empty Employee cache
-            // can send startup into initial setup. Fresh installs retain the wizard.
-            var initial = repository.Settings.LoadOrCreate();
-            var checkedBoundDevice = initial.CloudMode != CloudModes.LocalOnly && initial.CloudDeviceId.Length != 0;
-            if (checkedBoundDevice)
+            // One indicator covers the whole startup sequence (connection, setup, runtime
+            // mode, device report and startup sync). Shown runs before the first WM_PAINT,
+            // so paint once before work starts or the window stays unpainted meanwhile.
+            startupSpinner.Start();
+            Refresh();
+            try
             {
-                // The startup blocker also needs the existing recovery timer.
+                // Existing bound devices are checked before an empty Employee cache
+                // can send startup into initial setup. Fresh installs retain the wizard.
+                var initial = repository.Settings.LoadOrCreate();
+                var checkedBoundDevice = initial.CloudMode != CloudModes.LocalOnly && initial.CloudDeviceId.Length != 0;
+                if (checkedBoundDevice)
+                {
+                    // The startup blocker also needs the existing recovery timer.
+                    connectionTimer.Start();
+                    await RefreshConnectionsAsync();
+                    if (shuttingDown) return;
+                }
+                if (!EnsureInitialSetup()) return;
+                autoInputPipe.Start();
+                StartUpdateChecks();
+                UpdateEnvironment();
+                invoicePage.RefreshEnvironment();
                 connectionTimer.Start();
-                invoicePage.Visible = false;
-                recordsPage.Visible = false;
-                await RefreshConnectionsAsync();
+                if (!checkedBoundDevice) await RefreshConnectionsAsync();
                 if (shuttingDown) return;
-                invoicePage.Visible = true;
-                recordsPage.Visible = true;
+                await Task.WhenAll(RefreshRuntimeModeAsync(), RefreshApiAsync(), ReportDeviceStartupAsync());
+                if (shuttingDown) return;
+                await RunStartupSyncAsync();
+                if (!shuttingDown) syncTimer.Start();
             }
-            if (!EnsureInitialSetup()) return;
-            UpdateEnvironment();
-            invoicePage.RefreshEnvironment();
-            connectionTimer.Start();
-            if (!checkedBoundDevice) await RefreshConnectionsAsync();
-            if (shuttingDown) return;
-            await Task.WhenAll(RefreshRuntimeModeAsync(), RefreshApiAsync(), ReportDeviceStartupAsync());
-            if (shuttingDown) return;
-            await RunStartupSyncAsync();
-            if (!shuttingDown) syncTimer.Start();
+            finally
+            {
+                startupSpinner.Stop();
+                if (!startupSpinner.IsDisposed) startupSpinner.Visible = false;
+            }
         };
     }
 
@@ -196,6 +223,10 @@ internal sealed class MainForm : Form
         runtimeStatusLayout.Controls.Add(runtimeModeLabel, 1, 0);
         runtimeStatusLayout.Controls.Add(runtimeSeparatorLabel, 2, 0);
         runtimeStatusLayout.Controls.Add(apiLabel, 3, 0);
+        startupSpinner.Anchor = AnchorStyles.Right;
+        startupSpinner.Margin = new Padding(0, 0, 8, 0);
+        startupSpinner.BackColor = banner.BackColor;
+        runtimeStatusLayout.Controls.Add(startupSpinner, 0, 0);
 
         bannerLayout.Controls.Add(environmentTags, 0, 0);
         bannerLayout.Controls.Add(environmentCompanyLabel, 1, 0);
@@ -225,14 +256,10 @@ internal sealed class MainForm : Form
         ConfigureHeaderButton(forgotPasswordButton, OpenPasswordRecovery);
         ConfigureHeaderButton(accountManagementButton, OpenAccountManagement);
         ConfigureHeaderButton(settingsButton, OpenSettings);
-        ConfigureHeaderButton(workQueueButton, OpenWorkQueue);
-        workQueueMenu.Items.Add("跨機待辦（非折讓）", null, (_, _) => OpenNonAllowanceQueue());
-        workQueueMenu.Items.Add("跨機折讓申請與主管覆核", null, (_, _) => OpenAllowanceQueue());
         tabHost.Controls.Add(tabs);
         tabHost.Controls.Add(forgotPasswordButton);
         tabHost.Controls.Add(accountManagementButton);
         tabHost.Controls.Add(settingsButton);
-        tabHost.Controls.Add(workQueueButton);
         tabHost.Resize += (_, _) => PositionHeaderButtons();
         tabHost.Layout += (_, _) => PositionHeaderButtons();
         root.Controls.Add(banner, 0, 0);
@@ -289,10 +316,6 @@ internal sealed class MainForm : Form
             top,
             forgotPasswordButton.Width,
             forgotPasswordButton.Height);
-        workQueueButton.SetBounds(
-            Math.Max(0, forgotPasswordButton.Left - workQueueButton.Width - HeaderButtonGap),
-            top, workQueueButton.Width, workQueueButton.Height);
-        workQueueButton.BringToFront();
         forgotPasswordButton.BringToFront();
         accountManagementButton.BringToFront();
         settingsButton.BringToFront();
@@ -313,58 +336,17 @@ internal sealed class MainForm : Form
 
     private void OpenSettings()
     {
-        if (!TryAuthenticateAdministrator("密碼驗證", out _)) return;
-        using var form = new SettingsForm(repository);
+        using var login = new EmployeeAdminLoginForm(repository, requiredRole: AppRole.SuperAdmin);
+        if (settingsSmokeLoginShown is { } onShown)
+            login.Shown += (_, _) => onShown(login);
+        if (login.ShowDialog(this) != DialogResult.OK) return;
+        using var form = new SettingsForm(repository, login);
         if (form.ShowDialog(this) != DialogResult.OK) return;
         UpdateEnvironment();
         invoicePage.RefreshEnvironment();
         recordsPage.Reload();
         _ = RefreshRuntimeModeAsync();
         _ = RefreshApiAsync();
-    }
-
-    private void OpenWorkQueue()
-    {
-        // A visibility check is never an authorization decision. All queries
-        // and transitions require fresh CYID manager verification in Cloud.
-        var current = repository.Settings.LoadOrCreate();
-        if (current.CloudMode == CloudModes.LocalOnly || current.CloudIdentityProvider != "CYID" ||
-            !current.CloudEmployeeAuthorityReady || current.CloudWorkspaceId.Length == 0 ||
-            current.CloudDeviceId.Length == 0 || string.IsNullOrWhiteSpace(current.CloudBaseUrl))
-        {
-            MessageBox.Show(this, "跨機待辦僅供已加入 CYID Cloud 的授權裝置使用。",
-                "跨機待辦", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-        workQueueMenu.Show(workQueueButton, new Point(0,workQueueButton.Height));
-    }
-
-    private void OpenNonAllowanceQueue()
-    {
-        try
-        {
-            using var form=new CloudWorkItemsForm(repository);
-            form.ShowDialog(this);
-        }
-        catch(Exception)
-        {
-            MessageBox.Show(this,"無法開啟跨機待辦，請確認 CYID 裝置與連線設定。",
-                "跨機待辦",MessageBoxButtons.OK,MessageBoxIcon.Warning);
-        }
-    }
-
-    private void OpenAllowanceQueue()
-    {
-        try
-        {
-            using var form=new CloudAllowanceManagerForm(repository);
-            form.ShowDialog(this);
-        }
-        catch(Exception)
-        {
-            MessageBox.Show(this,"無法開啟跨機折讓申請，請確認 CYID Cloud 裝置與連線設定。",
-                "跨機折讓",MessageBoxButtons.OK,MessageBoxIcon.Warning);
-        }
     }
 
     private void OpenAccountManagement()
@@ -379,17 +361,16 @@ internal sealed class MainForm : Form
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
-        using var login = new EmployeeAdminLoginForm(repository, "密碼驗證", administratorRequired: false);
+        using var login = new EmployeeAdminLoginForm(repository, requiredRole: null);
         if (login.ShowDialog(this) != DialogResult.OK || login.AuthenticatedEmployee is null) return;
         if (EmployeeRoles.CanManageAccounts(login.AuthenticatedEmployee.Role))
         {
-            using var adminForm = new AccountManagementForm(repository, login.AuthenticatedEmployee);
+            using var adminForm = new AccountManagementForm(repository.Employees, login.AuthenticatedEmployee);
             adminForm.ShowDialog(this);
         }
         else
         {
-            using var selfForm = new SelfAccountManagementForm(repository, login.AuthenticatedEmployee,
-                login.AuthenticatedPassword, cloudHealthHttpClient);
+            using var selfForm = new SelfAccountManagementForm(repository.Employees, login.AuthenticatedEmployee);
             selfForm.ShowDialog(this);
         }
     }
@@ -410,20 +391,6 @@ internal sealed class MainForm : Form
                 "不支援的舊雲端模式", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
-        if (repository.UsesCloudEmployeeAuthority())
-        {
-            try
-            {
-                using var cloudRecovery = new CloudPasswordRecoveryForm(repository, cloudHealthHttpClient);
-                if (cloudRecovery.ShowDialog(this) == DialogResult.OK) _ = RefreshRuntimeModeAsync();
-            }
-            catch (Exception problem)
-            {
-                MessageBox.Show(this, problem.Message, "無法復原密碼",
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
-            return;
-        }
         if (!repository.Employees.HasEmployees())
         {
             MessageBox.Show(this, "尚未建立員工帳戶，請先完成首次設定。", "無法復原密碼",
@@ -432,21 +399,6 @@ internal sealed class MainForm : Form
         }
         using var form = new SuperAdminRecoveryForm(repository.Employees);
         form.ShowDialog(this);
-    }
-
-    private bool TryAuthenticateAdministrator(string title, out EmployeeAccount? account)
-    {
-        account = null;
-        if (!repository.HasAuthorityEmployees())
-        {
-            MessageBox.Show(this, "尚未建立可用的員工帳戶，請先完成首次設定或雲端帳號同步。", title,
-                MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return false;
-        }
-        using var login = new EmployeeAdminLoginForm(repository, title);
-        if (login.ShowDialog(this) != DialogResult.OK || login.AuthenticatedEmployee is null) return false;
-        account = login.AuthenticatedEmployee;
-        return true;
     }
 
     private bool EnsureInitialSetup()
@@ -485,8 +437,23 @@ internal sealed class MainForm : Form
         return false;
     }
 
-    internal void VerifySmokeLayout()
+    internal void VerifySmokeLayout(Action<string>? stage = null)
     {
+        stage?.Invoke("main smoke: begin checks");
+        // Exercise the real constructor's pending state while the native UI
+        // pumps messages, before any successful connection state is supplied.
+        foreach (var pair in new[] { (Tab: invoiceTab, Page: (Control)invoicePage), (Tab: recordsTab, Page: (Control)recordsPage) })
+        {
+            tabs.SelectedTab = pair.Tab;
+            Application.DoEvents();
+            if (!pair.Page.Visible || pair.Page.Width <= 0 || pair.Page.Height <= 0 || pair.Page.Enabled || settingsButton.Enabled
+                || accountManagementButton.Enabled || forgotPasswordButton.Enabled)
+                throw new InvalidOperationException("啟動檢查完成前，原生頁面必須已呈現且受保護操作仍停用。");
+        }
+        stage?.Invoke("main smoke: initial tabs");
+        tabs.SelectedTab = invoiceTab;
+        ApplyConnectionControls(new(true, true, true));
+
         // V3 retains historical Built-in settings without exposing any old
         // Cloud Employee account mutation entrypoint.
         if (!AllowsLocalAccountManagement(new Settings { CloudMode = CloudModes.LocalOnly })
@@ -531,6 +498,7 @@ internal sealed class MainForm : Form
             runtimeStatusLayout.GetColumn(runtimeModeLabel) != 1 ||
             runtimeStatusLayout.GetColumn(runtimeSeparatorLabel) != 2 ||
             runtimeStatusLayout.GetColumn(apiLabel) != 3 ||
+            runtimeStatusLayout.GetColumn(startupSpinner) != 0 || startupSpinner.Visible || startupSpinner.IsSpinning ||
             runtimeStatusLayout.GetRow(runtimeModeLabel) != 0 ||
             runtimeStatusLayout.GetRow(runtimeSeparatorLabel) != 0 ||
             runtimeStatusLayout.GetRow(apiLabel) != 0 ||
@@ -539,16 +507,14 @@ internal sealed class MainForm : Form
             Math.Abs(runtimeModeLabel.Font.SizeInPoints - 10F) > 0.1F ||
             Math.Abs(apiLabel.Font.SizeInPoints - 10F) > 0.1F ||
             runtimeModeLabel.BorderStyle != BorderStyle.None || apiLabel.BorderStyle != BorderStyle.None ||
-            runtimeModeLabel.Text != "單機模式" || runtimeSeparatorLabel.Text != "/" || apiLabel.Text != "啟動中")
+            runtimeModeLabel.Text != "單機模式" || runtimeSeparatorLabel.Text != "/" || apiLabel.Text != "啟動檢查中")
             throw new InvalidOperationException("標題列環境標籤、執行模式、連線狀態或公司名稱未依指定方式排列");
+        stage?.Invoke("main smoke: main header");
         PositionHeaderButtons();
         var tabHeader = tabs.GetTabRect(0);
         if (settingsButton.Right != tabHost.ClientSize.Width - HeaderButtonGap ||
             accountManagementButton.Right + HeaderButtonGap != settingsButton.Left ||
             forgotPasswordButton.Right + HeaderButtonGap != accountManagementButton.Left ||
-            workQueueButton.Right + HeaderButtonGap != forgotPasswordButton.Left ||
-            workQueueButton.Visible ||
-            !UiControls.HasLogicalSize(workQueueButton, UiControls.StandardButtonWidth, UiControls.StandardButtonHeight) ||
             Math.Abs((settingsButton.Top + settingsButton.Height / 2) - (tabHeader.Top + tabHeader.Height / 2)) > 2 ||
             !UiControls.HasLogicalSize(settingsButton, UiControls.StandardButtonWidth, UiControls.StandardButtonHeight) ||
             !UiControls.HasLogicalSize(accountManagementButton, UiControls.StandardButtonWidth, UiControls.StandardButtonHeight) ||
@@ -557,17 +523,20 @@ internal sealed class MainForm : Form
         tabs.SelectedTab = invoiceTab;
         tabs.PerformLayout();
         Application.DoEvents();
+        stage?.Invoke("main smoke: invoice page");
         invoicePage.VerifySmokeLayout();
         if (ExcelComRows.AutomationLcid != 1033)
             throw new InvalidOperationException("Excel COM 未使用相容的 en-US LCID 1033");
         tabs.SelectedTab = recordsTab;
         tabs.PerformLayout();
         Application.DoEvents();
+        stage?.Invoke("main smoke: records page");
         recordsPage.VerifySmokeLayout();
         recordsPage.VerifySmokeFailedRecords();
         tabs.SelectedTab = invoiceTab;
         Application.DoEvents();
 
+        stage?.Invoke("main smoke: initial setup");
         using var firstSetup = new InitialSetupForm(repository);
         firstSetup.Show(this);
         firstSetup.PerformLayout();
@@ -575,18 +544,18 @@ internal sealed class MainForm : Form
         firstSetup.VerifySmokeLayout();
         firstSetup.Close();
 
-        CloudWorkItemsForm.VerifySmokeLayout(this);
-        CloudAllowanceManagerForm.VerifySmokeLayout();
-
+        stage?.Invoke("main smoke: employee login");
         using var employeeLogin = new EmployeeAdminLoginForm(repository.Employees);
         employeeLogin.Show(this);
         employeeLogin.PerformLayout();
         Application.DoEvents();
         employeeLogin.VerifySmokeLayout();
         employeeLogin.Close();
-        EmployeeAdminLoginForm.VerifyCredentialsCollectionSmoke(this);
+        stage?.Invoke("main smoke: employee auth verification");
+        EmployeeAdminLoginForm.VerifyAuthenticationSmoke(this);
 
-        using var settings = new SettingsForm(repository);
+        stage?.Invoke("main smoke: settings");
+        using var settings = new SettingsForm(repository, startupSmokeTest: true);
         settings.Show(this);
         settings.PerformLayout();
         Application.DoEvents();
@@ -595,6 +564,7 @@ internal sealed class MainForm : Form
 
         var now = DateTimeOffset.UtcNow;
         var smokeAdmin = new EmployeeAccount("0000", "測試超管", string.Empty, EmployeeRoles.SuperAdmin, true, now, now);
+        stage?.Invoke("main smoke: account management");
         using var management = new AccountManagementForm(repository.Employees, smokeAdmin);
         management.Show(this);
         management.PerformLayout();
@@ -609,6 +579,7 @@ internal sealed class MainForm : Form
         employeeEdit.VerifySmokeLayout();
         employeeEdit.Close();
 
+        stage?.Invoke("main smoke: password and recovery forms");
         using var passwordReset = new EmployeePasswordResetForm("0001", "測試員工");
         passwordReset.Show(this);
         passwordReset.PerformLayout();
@@ -644,10 +615,12 @@ internal sealed class MainForm : Form
         recovery.VerifySmokeLayout();
         recovery.Close();
 
+        stage?.Invoke("main smoke: import confirmation");
         ImportConfirmationForm.VerifySmokeLayout(repository, service);
+        stage?.Invoke("main smoke: record detail");
         RecordDetailForm.VerifySmokeLayout(repository, service);
-        if (connectionTimer.Interval != 15_000 || connectionTimer.Enabled)
-            throw new InvalidOperationException("連線恢復檢查必須由主視窗的 15 秒 Timer 管理，smoke 不啟動網路檢查");
+        if (connectionTimer.Interval != 60_000 || connectionTimer.Enabled)
+            throw new InvalidOperationException("連線恢復檢查必須由主視窗的 60 秒 Timer 管理，smoke 不啟動網路檢查");
         foreach (var ame in new[] { false, true })
         foreach (var cloud in new[] { false, true })
         {
@@ -660,8 +633,30 @@ internal sealed class MainForm : Form
         ApplyConnectionControls(new(true, false, true, CloudRejected: true));
         if (invoicePage.Enabled || recordsPage.Enabled || accountManagementButton.Enabled || settingsButton.Enabled)
             throw new InvalidOperationException("已知授權拒絕不能開放功能");
+        stage?.Invoke("main smoke: connection block");
         ConnectionBlockForm.VerifySmoke(this);
         ApplyConnectionControls(new(true, false, false));
+        stage?.Invoke("main smoke: settings authentication");
+        VerifySettingsAuthenticationSmoke();
+        stage?.Invoke("main smoke: completed");
+    }
+
+    private void VerifySettingsAuthenticationSmoke()
+    {
+        var prompted = false;
+        var exposedSettings = false;
+        // Observe the actual dialog's Shown event instead of polling OpenForms
+        // with a timer while the button handler is inside ShowDialog.
+        settingsSmokeLoginShown = login =>
+        {
+            prompted = true;
+            exposedSettings |= Application.OpenForms.OfType<SettingsForm>().Any();
+            login.BeginInvoke((Action)(() => login.DialogResult = DialogResult.Cancel));
+        };
+        try { settingsButton.PerformClick(); }
+        finally { settingsSmokeLoginShown = null; }
+        if (!prompted || exposedSettings || Application.OpenForms.OfType<SettingsForm>().Any())
+            throw new InvalidOperationException("開啟設定必須先驗證超管；取消驗證不得開啟設定或同步公司卡。");
     }
 
     private void UpdateEnvironment()
@@ -697,8 +692,6 @@ internal sealed class MainForm : Form
         ownsAccountManagement = AllowsLocalAccountManagement(settings);
         accountManagementButton.Visible = ownsAccountManagement;
         PositionHeaderButtons();
-        workQueueButton.Visible = settings.CloudMode != CloudModes.LocalOnly &&
-            settings.CloudIdentityProvider == "CYID";
         if (settings.CloudMode == CloudModes.LocalOnly)
         {
             SetRuntimeModeState(
@@ -755,8 +748,6 @@ internal sealed class MainForm : Form
         ownsAccountManagement = AllowsLocalAccountManagement(requested);
         accountManagementButton.Visible = ownsAccountManagement;
         PositionHeaderButtons();
-        workQueueButton.Visible = requested.CloudMode != CloudModes.LocalOnly &&
-            requested.CloudIdentityProvider == "CYID";
         var requestedMode = requested.CloudMode;
         var requestedUrl = requested.CloudBaseUrl.Trim();
 
@@ -799,11 +790,13 @@ internal sealed class MainForm : Form
                 requestedMode == CloudModes.CloudTransition ? Color.FromArgb(166, 92, 0) : SystemColors.ControlText,
                 detail + $"{CloudCompatibility.SuccessSummary(health)}\n{onboardingText}");
         }
-        catch (OperationCanceledException) when (syncLifetime.IsCancellationRequested)
+        catch (OperationCanceledException diagnosticError1) when (syncLifetime.IsCancellationRequested)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError1,"MainForm");
         }
         catch (Exception error)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"MainForm");
             if (!CurrentCloudSettingsMatch(requestedMode, requestedUrl)) return;
             SetCloudUnavailableState(requested, ExceptionDetails(error));
         }
@@ -822,9 +815,12 @@ internal sealed class MainForm : Form
                 new Uri(settings.CloudBaseUrl, UriKind.Absolute), token);
             await client.ReportUsageAsync(settings.CloudDeviceId, ApplicationVersion.ReadDisplay(), syncLifetime.Token);
         }
-        catch (OperationCanceledException) when (syncLifetime.IsCancellationRequested) { }
-        catch (Exception)
+        catch (OperationCanceledException diagnosticError2) when (syncLifetime.IsCancellationRequested)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError2,"MainForm"); }
+        catch (Exception diagnosticError3)
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError3,"MainForm");
             // Usage metadata is best-effort. Its failure must not replace service availability checks,
             // overwrite the last confirmed server timestamp, or change authority/cache state.
         }
@@ -876,12 +872,14 @@ internal sealed class MainForm : Form
         {
             await repository.Connections.RequireAmegoAsync(syncLifetime.Token);
         }
-        catch (OperationCanceledException) when (syncLifetime.IsCancellationRequested)
+        catch (OperationCanceledException diagnosticError4) when (syncLifetime.IsCancellationRequested)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError4,"MainForm");
             return;
         }
         catch (Exception error)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"MainForm");
             if (!CurrentEnvironmentMatches(requestedEnvironment, requestedInvoice)) return;
             var details = ExceptionDetails(error);
             SetAmegoConnectionState(
@@ -925,11 +923,13 @@ internal sealed class MainForm : Form
                 ? "公司統編查詢完成，但光貿未回傳公司名稱。請確認正式環境統編與 App Key。"
                 : string.Empty);
         }
-        catch (OperationCanceledException) when (syncLifetime.IsCancellationRequested)
+        catch (OperationCanceledException diagnosticError5) when (syncLifetime.IsCancellationRequested)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError5,"MainForm");
         }
         catch (Exception error)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"MainForm");
             if (!CurrentEnvironmentMatches(requestedEnvironment, requestedInvoice)) return;
             environmentCompanyLabel.Text = EnvironmentCompanyText(
                 requestedEnvironment,
@@ -964,6 +964,7 @@ internal sealed class MainForm : Form
         }
         catch (Exception error)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"MainForm");
             return "正式環境 App Key 無法解密。\n" + ExceptionDetails(error);
         }
         return string.Empty;
@@ -992,9 +993,12 @@ internal sealed class MainForm : Form
     {
         if (checkingConnections || shuttingDown) return;
         checkingConnections = true;
+        var wasConnected = repository.Connections.Current?.CloudAvailable == true;
         ServiceConnectionState state;
         try { state = await repository.Connections.CheckAsync(syncLifetime.Token); }
-        catch (OperationCanceledException) when (syncLifetime.IsCancellationRequested) { return; }
+        catch (OperationCanceledException diagnosticError6) when (syncLifetime.IsCancellationRequested)
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError6,"MainForm"); return; }
         finally { checkingConnections = false; }
         if (shuttingDown || IsDisposed) return;
         if (LocalResetCoordinator.IsRevokedDeviceResetPending(AppContext.BaseDirectory))
@@ -1004,9 +1008,14 @@ internal sealed class MainForm : Form
             LocalResetApplication.ScheduleRevokedDeviceRestart();
             return;
         }
+        if (state.CloudAvailable && !wasConnected)
+        {
+            try { await repository.RefreshCompanyCardAsync(syncLifetime.Token); UpdateEnvironment(); invoicePage.RefreshEnvironment(); }
+            catch (Exception diagnosticError7)
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError7,"MainForm"); SetRuntimeModeState("公司卡同步待確認", Color.FromArgb(166,107,16), "保留本機設定，正式操作前會再確認公司卡。"); }
+        }
         var identitySettings = repository.Settings.LoadOrCreate();
-        workQueueButton.Visible = identitySettings.CloudMode != CloudModes.LocalOnly &&
-            identitySettings.CloudIdentityProvider == "CYID";
         ownsAccountManagement = AllowsLocalAccountManagement(identitySettings);
         accountManagementButton.Visible = ownsAccountManagement;
         PositionHeaderButtons();
@@ -1055,11 +1064,13 @@ internal sealed class MainForm : Form
             if (run.Result is { Problems.Count: > 0 })
                 apiLabel.AccessibleDescription = $"啟動同步有 {run.Result.Problems.Count} 項未完整更新";
         }
-        catch (OperationCanceledException) when (syncLifetime.IsCancellationRequested)
+        catch (OperationCanceledException diagnosticError8) when (syncLifetime.IsCancellationRequested)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError8,"MainForm");
         }
         catch (Exception error)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"MainForm");
             if (!shuttingDown) apiLabel.AccessibleDescription = "啟動同步失敗：" + error.Message;
         }
     }
@@ -1075,11 +1086,13 @@ internal sealed class MainForm : Form
             if (run.Result is { Problems.Count: > 0 })
                 apiLabel.AccessibleDescription = $"背景同步有 {run.Result.Problems.Count} 項未完整更新";
         }
-        catch (OperationCanceledException) when (syncLifetime.IsCancellationRequested)
+        catch (OperationCanceledException diagnosticError9) when (syncLifetime.IsCancellationRequested)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError9,"MainForm");
         }
         catch (Exception error)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"MainForm");
             if (!shuttingDown) apiLabel.AccessibleDescription = "背景同步失敗：" + error.Message;
         }
     }
@@ -1128,6 +1141,8 @@ internal sealed class MainForm : Form
         if (disposing)
         {
             StopBackgroundSync();
+            autoInputPipe.Dispose();
+            StopUpdateChecks();
             syncTimer.Dispose();
             connectionTimer.Dispose();
             cloudHealthHttpClient.Dispose();

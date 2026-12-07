@@ -81,6 +81,17 @@ internal sealed partial class MainForm
 
         var results = query.Orders.GroupBy(o => o.OrderId).ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal);
         var toIssue = targets.Where(id => results.TryGetValue(id, out var r) && r.Status == "skipped").ToList();
+        // A 酷澎 order with the whole amount on every row is issued only by a CYInvoice that takes
+        // it once (V3.1.48, user 2026-11-10); an older one would issue it at twice or more.
+        var held = new HashSet<string>(StringComparer.Ordinal);
+        if (!CyInvoiceLink.TakesCoupangTotalOnce(query.Version))
+            foreach (var id in toIssue.Where(id => source[id].Hold.Length > 0).ToList())
+            {
+                outcome.Notes.Add($"訂單 {id}：{source[id].Hold}（CYInvoice 版本 {query.Version} 還沒有這項修正）。");
+                _log.Warn("cyinvoice", $"order held from CYInvoice version={query.Version}");
+                toIssue.Remove(id);
+                held.Add(id);
+            }
         var existing = targets.Count(id => results.TryGetValue(id, out var r) && r.Status == "existing");
         if (toIssue.Count > 0)
         {
@@ -129,7 +140,7 @@ internal sealed partial class MainForm
         }
 
         var filled = 0;
-        foreach (var order in imported.Where(o => targets.Contains(o.OrderSn)))
+        foreach (var order in imported.Where(o => targets.Contains(o.OrderSn) && !held.Contains(o.OrderSn)))
         {
             if (!results.TryGetValue(order.OrderSn, out var r))
             {
@@ -377,7 +388,7 @@ internal sealed partial class MainForm
             _paperPanel = new PaperPanel();
             _paperPanel.PrintRequested += async () => await PrintFromPanelAsync();
         }
-        var bounds = _paperPanel.Show($"紙本發票 {count} 張待列印\n{kinds}");
+        var bounds = _paperPanel.Show($"紙本發票 {count} 張待列印，請放入 A4 白紙\n{kinds}");
         if (bounds.IsEmpty) return;
         PhysicalMouseLock.Allowed = bounds;
         InputSender.ParkAt = new Point(bounds.Left + bounds.Width / 2, bounds.Bottom - 20);
@@ -385,7 +396,7 @@ internal sealed partial class MainForm
         {
             _paperPanelShown = true;
             _log.Info("cyinvoice", $"paper invoices wait in the panel count={count}");
-            Alarm(needsPerson: true);
+            Alarm(needsPerson: true, keepRun: true);
         }
     }
 
@@ -446,7 +457,10 @@ internal sealed partial class MainForm
             var r = j.Invoice;
             try
             {
-                var pages = await MoSlipPdf.RenderPagesAsync(j.Pdf!, string.Empty, 300);
+                // Drawn off the UI thread: a print from the 紙本發票待列印 box runs while ERP is being
+                // typed into, which waits on this thread (user LOG 2026-11-13: a 頁籤 timed out meanwhile).
+                var pdf = j.Pdf!;
+                var pages = await Task.Run(() => MoSlipPdf.RenderPagesAsync(pdf, string.Empty, 300));
                 // A consumer's paper invoice (酷澎) goes on both sides, long edge (CYInvoice 2026-10-15).
                 var duplex = j.Outcome.Source == CyInvoiceLink.Coupang && r.BuyerBan.Length == 0;
                 _log.Info("cyinvoice", $"paper invoice pdf pages={pages.Count} duplex={duplex}");
@@ -473,8 +487,118 @@ internal sealed partial class MainForm
     private async Task ImportMoAsync()
     {
         const string title = "MO店+ 訂單匯入";
-        if (_automationCts is not null || _shopeeBatchRunning) return;
+        if (Busy) return;
         if (!ErpWindowReady()) return;
+        if (!MoImportReady(title)) return;
+
+        var password = LocalSecret.Unprotect(_settings.MoPasswordProtected);
+        using var files = new MoImportForm(path => ReadMoExport(path, password));
+        if (files.ShowDialog(this) != DialogResult.OK || files.BatchPath is null) return;
+        await ImportMoOrdersAsync(title, files.Orders, files.Errors, files.Notes, files.BatchPath, files.FileName, null);
+    }
+
+    /// <summary>
+    /// F8 on an MO店+ order's page (user, 2026-11-04: when a 全自動 stops, the slips are already
+    /// printed; that order is entered from its page, like 蝦皮's F8): the order is looked up in the
+    /// exports the 全自動 kept (only a batch with orders not entered keeps them, 7 days, newest
+    /// first), then CYInvoice and the preview as 匯入訂單匯出檔, for that order alone.
+    /// </summary>
+    private async Task ImportMoOrderFromPageAsync(string orderSn)
+    {
+        const string title = "MO店+ 訂單頁讀取輸入";
+        if (Busy) return;
+        if (!ErpWindowReady()) return;
+        if (!MoImportReady(title)) return;
+        var password = LocalSecret.Unprotect(_settings.MoPasswordProtected);
+        var folders = Directory.Exists(MoPrintedDocuments.TempRoot)
+            ? Directory.GetDirectories(MoPrintedDocuments.TempRoot, "mo-*").OrderByDescending(f => f, StringComparer.Ordinal).ToList()
+            : [];
+        foreach (var folder in folders)
+        {
+            var exports = Directory.GetFiles(folder).Where(f => f.EndsWith(".xls", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (exports.Count == 0) continue;
+            var files = new MoImportForm(path => ReadMoExport(path, password));
+            files.Preload(exports);
+            if (!files.Accept() || !files.Orders.Any(o => o.OrderSn == orderSn))
+            {
+                files.Dispose();
+                continue;
+            }
+            using (files)
+            {
+                _log.Info("mo", $"F8 order {orderSn} found in {Path.GetFileName(folder)}");
+                await ImportMoOrdersAsync(title, files.Orders, files.Errors, files.Notes, files.BatchPath!, files.FileName, orderSn);
+            }
+            return;
+        }
+        _log.Info("mo", $"F8 order {orderSn} not in any kept export folders={folders.Count}; exporting 配送中");
+        await ImportMoOrderFromShippedExportAsync(title, orderSn, password);
+    }
+
+    /// <summary>
+    /// No export kept for the order (user, 2026-11-04): MO店+ 我的訂單 › 配送中 › 匯出報表 in a
+    /// Chrome window of the program's own; that export has the order with its products, invoice
+    /// amounts and 物流單號, and is both files of the import for it.
+    /// </summary>
+    private async Task ImportMoOrderFromShippedExportAsync(string title, string orderSn, string password)
+    {
+        var folder = Path.Combine(MoPrintedDocuments.TempRoot, "mo-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture) + "-f8");
+        _shopeeBatchRunning = true;
+        Session.Pin(AutomationSession.BatchTitle);
+        Session.Begin(AutomationSession.BatchTitle);
+        var runner = new ShopeeBatchRunner(_automation.Ocr, _log,
+            new ShopeeBatchPrint(_settings.ShopeeLabelPrinter, _settings.ShopeeLabelScale, _settings.SevenLabelScale, _settings.FamilyLabelScale, _settings.FamilyLabelPages),
+            Session.EscapeToken);
+        string? file = null;
+        string? stopped = null;
+        try { file = await runner.ExportMoShippedAsync(folder, SetStatus); }
+        catch (ShopeeBatchStop stop) { stopped = stop.Message; }
+        catch (OperationCanceledException) { stopped = "已按 Esc 停止。"; }
+        finally
+        {
+            Session.Unpin();
+            Session.End(stopped is null ? AutomationOutcome.Done : AutomationOutcome.Stopped);
+            _shopeeBatchRunning = false;
+            SetStatus(string.Empty);
+        }
+        if (file is null)
+        {
+            _log.Warn("mo", $"F8 配送中 export failed: {stopped}");
+            MessageBox.Show(this, $"找不到訂單 {orderSn} 的全自動匯出檔，改匯出配送中訂單也沒有成功：{stopped}", title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        List<string[]> rows;
+        try { rows = ReadMoExport(file, password); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or System.Xml.XmlException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, $"配送中匯出檔讀不到：{ex.Message}\n檔案在：{file}", title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        var parsed = MoOrderImport.Parse(rows);
+        var tracking = MoOrderImport.ReadTracking(rows) ?? [];
+        if (!parsed.Orders.Any(o => o.OrderSn == orderSn))
+        {
+            _log.Info("mo", $"F8 order {orderSn} not in the 配送中 export orders={parsed.Orders.Count} errors={parsed.Errors.Count}");
+            MessageBox.Show(this, $"配送中匯出檔裡沒有訂單 {orderSn}" + (parsed.Errors.Count > 0 ? $"（{string.Join("；", parsed.Errors.Take(3))}）" : string.Empty) +
+                $"。\n請改用「MO店+ › 匯入訂單匯出檔」。檔案在：{file}", title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        _log.Info("mo", $"F8 order {orderSn} found in the 配送中 export");
+        var (orders, notes) = MoOrderImport.FillTracking(parsed.Orders, tracking);
+        await ImportMoOrdersAsync(title, orders, parsed.Errors, notes, file, Path.GetFileName(file), orderSn);
+    }
+
+    private static List<string[]> ReadMoExport(string path, string password)
+    {
+        using var stream = File.OpenRead(path);
+        return Path.GetExtension(path).Equals(".xlsx", StringComparison.OrdinalIgnoreCase)
+            ? XlsxReader.ReadFirstSheet(stream)
+            : XlsReader.ReadFirstSheet(stream, password);
+    }
+
+    /// <summary>The settings 匯入訂單匯出檔 needs; false (after saying what is missing) when not set.</summary>
+    private bool MoImportReady(string title)
+    {
         var missing = new[]
         {
             _settings.MoOrderType.Length == 0 ? "MO店+ 銷貨單別" : null,
@@ -485,38 +609,37 @@ internal sealed partial class MainForm
         if (missing.Count > 0)
         {
             MessageBox.Show(this, $"請先在「設定」填入{string.Join("、", missing)}。", title, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
+            return false;
         }
         if (_settings.CyInvoicePath.Length == 0 || !File.Exists(_settings.CyInvoicePath))
         {
             using var dialog = new OpenFileDialog { Title = "選擇 CYInvoice.exe", Filter = "CYInvoice 程式 (CYInvoice.exe)|CYInvoice.exe|所有程式 (*.exe)|*.exe", CheckFileExists = true };
-            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            if (dialog.ShowDialog(this) != DialogResult.OK) return false;
             _settings.CyInvoicePath = dialog.FileName;
             _settingsStore.Save(_settings);
         }
+        return true;
+    }
 
-        var password = LocalSecret.Unprotect(_settings.MoPasswordProtected);
-        List<string[]> Read(string path)
-        {
-            using var stream = File.OpenRead(path);
-            return Path.GetExtension(path).Equals(".xlsx", StringComparison.OrdinalIgnoreCase)
-                ? XlsxReader.ReadFirstSheet(stream)
-                : XlsReader.ReadFirstSheet(stream, password);
-        }
-        using var files = new MoImportForm(Read);
-        if (files.ShowDialog(this) != DialogResult.OK || files.BatchPath is null) return;
+    /// <param name="only">One order of the exports (F8 on its page); null for all.</param>
+    private async Task ImportMoOrdersAsync(string title, IReadOnlyList<MoOrder> exported, IReadOnlyList<string> errors, IReadOnlyList<string> exportNotes,
+        string batchPath, string fileName, string? only)
+    {
         var mapping = new MoMapping(_settings.MoOrderType, _settings.MoCustomerCode, _settings.MoNotePrefix,
             _settings.DiscountItemCode, _settings.ShippingItemCode, _settings.FreightTypes, _settings.PromotionItemCode);
-        var orders = files.Orders.Select(o => MoOrderImport.ToImported(o, mapping)).ToList();
-        _log.Info("mo", $"exports orders={files.Orders.Count} errors={files.Errors.Count} tracking_filled={files.Orders.Count(o => o.TrackingNumber.Length > 0)} notes={files.Notes.Count}");
+        var mo = exported.Where(o => only is null || o.OrderSn == only).ToList();
+        var orders = mo.Select(o => MoOrderImport.ToImported(o, mapping)).ToList();
+        _log.Info("mo", $"exports orders={mo.Count} errors={errors.Count} tracking_filled={mo.Count(o => o.TrackingNumber.Length > 0)} notes={exportNotes.Count}");
 
-        var invoice = await InvoiceMoAsync(title, files.BatchPath, files.Orders, orders, fullAuto: false);
+        var invoice = await InvoiceMoAsync(title, batchPath, mo, orders, fullAuto: false);
         // In the background: the paper prompt comes once 光貿 has the PDFs, over the preview.
         QueuePaperInvoices(invoice);
         SetStatus(string.Empty);
         // ERP whatever CYInvoice's environment (user, 2026-10-15: they switch it); the
         // environment is shown when asking before issuing and in the preview's notes.
-        await PreviewAndRunAsync(MoOrderImport.Source, files.FileName, orders, files.Errors, [.. invoice.Notes, .. files.Notes]);
+        // One order: only what is said about it.
+        bool Mine(string text) => only is null || text.Contains(only, StringComparison.Ordinal);
+        await PreviewAndRunAsync(MoOrderImport.Source, fileName, orders, errors.Where(Mine).ToList(), [.. invoice.Notes, .. exportNotes.Where(Mine)]);
     }
 
     /// <summary>
@@ -529,7 +652,7 @@ internal sealed partial class MainForm
     private async Task RunCoupangBatchAsync()
     {
         const string title = "酷澎全自動";
-        if (_automationCts is not null || _shopeeBatchRunning) return;
+        if (Busy) return;
         if (!ErpWindowReady()) return;
         var missing = new[]
         {
@@ -595,14 +718,16 @@ internal sealed partial class MainForm
         var runNotes = new List<string>(result.Notes);
         if (result.Accepted.Count > 0 || result.Arranged.Count > 0)
             runNotes.Insert(0, $"Wing：確認訂單 {result.Accepted.Count} 筆、安排配送並列印寄件單 {result.Arranged.Count} 筆。");
-        await CoupangToErpAsync(title, file, runNotes);
+        // Only the orders this run arranged (user, 2026-11-09: 配送指示 also lists earlier orders the
+        // carrier has not picked up yet, and one of them was entered again).
+        await CoupangToErpAsync(title, file, runNotes, result.Arranged.ToHashSet(StringComparer.Ordinal));
     }
 
     /// <summary>酷澎 › 列印寄件單 (user, 2026-10-20): the Wing 寄件詳情 the user opened, printed.</summary>
     private async Task PrintCoupangSlipAsync()
     {
         const string title = "酷澎列印寄件單";
-        if (_automationCts is not null || _shopeeBatchRunning) return;
+        if (Busy) return;
         if (_settings.ShopeeLabelPrinter.Length == 0)
         {
             MessageBox.Show(this, "請先在「設定 › 印表機」勾選熱感標籤印表機。", title, MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -635,7 +760,11 @@ internal sealed partial class MainForm
     }
 
     /// <summary>A downloaded 酷澎 DeliveryList → CYInvoice (酷澎 entry, paper in the background) → ERP or the preview.</summary>
-    private async Task CoupangToErpAsync(string title, string file, List<string> runNotes)
+    /// <param name="thisRun">
+    /// 全自動: the orders 配送準備 listed and this run arranged; the DeliveryList's others are an
+    /// earlier run's, left alone. Null (匯入訂單匯出檔): every order of the file.
+    /// </param>
+    private async Task CoupangToErpAsync(string title, string file, List<string> runNotes, IReadOnlySet<string>? thisRun = null)
     {
         CoupangImportResult parsed;
         try
@@ -651,6 +780,19 @@ internal sealed partial class MainForm
             return;
         }
         _log.Info("coupang-batch", $"export parsed orders={parsed.Orders.Count} errors={parsed.Errors.Count}");
+        if (thisRun is not null)
+        {
+            var earlier = parsed.Orders.Where(o => !thisRun.Contains(o.OrderSn)).Select(o => o.OrderSn).ToList();
+            var missing = thisRun.Where(sn => !parsed.Orders.Any(o => o.OrderSn == sn) && !parsed.Errors.Any(e => e.Contains(sn, StringComparison.Ordinal))).ToList();
+            _log.Info("coupang-batch", $"this run arranged={thisRun.Count} in_export={thisRun.Count - missing.Count} earlier_left={earlier.Count}");
+            if (earlier.Count > 0)
+                runNotes.Add($"配送指示上另有 {earlier.Count} 筆不是這次安排配送的（較早的訂單，物流還沒取件），這次不處理：{string.Join("、", earlier)}");
+            if (missing.Count > 0)
+                runNotes.Add($"這次安排配送的 {missing.Count} 筆在下載的 Excel 裡找不到，請人工確認：{string.Join("、", missing)}");
+            parsed = new CoupangImportResult(
+                parsed.Orders.Where(o => thisRun.Contains(o.OrderSn)).ToList(),
+                parsed.Errors.Where(e => thisRun.Any(sn => e.Contains(sn, StringComparison.Ordinal))).ToList());
+        }
         if (parsed.Orders.Count == 0 && parsed.Errors.Count == 0)
         {
             Session.End(AutomationOutcome.Done);

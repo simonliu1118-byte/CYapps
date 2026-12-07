@@ -1,3 +1,7 @@
+import { runBackupVerification, readVerificationHealth, VERIFICATION_CRON } from './backup-verification.js';
+import { backupPackageDigest } from './backup-package.js';
+export { backupPackageDigest } from './backup-package.js';
+export { handleVerificationApi as handleBackupVerificationApi } from './backup-verification.js';
 import { recoveryPage } from './backup-recovery-page.js';
 import { buildRecoveryContext, assertRecoveryContext, recoveryDigest } from './backup-recovery-context.js';
 import { recoveryWorkspace, restoreIntoRecoveryD1, recoveryEvent, RECOVERY_CONFIRMATION } from './backup-recovery.js';
@@ -45,9 +49,9 @@ export async function handleBackupApi(request, env, session, options = {}) {
       return html?recoveryPage(result):json({ok:true,...result});
     } catch(error) { return request.headers.get('accept')?.includes('text/html')?recoveryPage({error:safeMessage(error),code:safeCode(error)},409):json({ok:false,error:safeMessage(error),code:safeCode(error)},409); }
   }
-  if (url.pathname === '/api/backup/health' && request.method === 'GET') return json({ ok: true, health: await readBackupHealth(env.DB) });
+  if (url.pathname === '/api/backup/health' && request.method === 'GET') return json({ ok: true, health: await readBackupHealth(env) });
   if (url.pathname === '/api/backup/status' && request.method === 'GET') {
-    return parallelBackupStatus(env);
+    return parallelBackupStatus(env, options);
   }
   if (request.method === 'POST' && ['/api/backup/verify-restore', '/api/backup/phase-d/activate'].includes(url.pathname)) {
     try {
@@ -79,15 +83,23 @@ export async function handleBackupApi(request, env, session, options = {}) {
 }
 
 export async function runScheduledBackup(env, options = {}) {
-  const cron = options.cron || PRIMARY_CRON;
+  let cron = options.cron || PRIMARY_CRON;
+  if (cron === VERIFICATION_CRON) {
+    const now = options.now instanceof Date ? options.now : new Date();
+    const time = new Date(now.getTime()+8*3600000).toISOString().slice(11,16);
+    // One platform Cron consumes one Free-plan schedule slot. Keep the actual
+    // backup/export windows at 03:30 and 08:00, not every five minutes.
+    if (time === '03:30') cron = PRIMARY_CRON;
+    else if (time === '08:00') cron = RETRY_CRON;
+    else return resolveTieredBackupTopology(env) === PARALLEL_DUAL_PROVIDER
+      ? checkBackupHealth(env, options) : { skipped:true, reason:'legacy_verification_not_enabled' };
+  }
   if (![PRIMARY_CRON, RETRY_CRON].includes(cron)) return { skipped: true, reason: 'unknown_schedule' };
   if (resolveTieredBackupTopology(env) === LEGACY_GCS) return cron === PRIMARY_CRON
     ? runLegacyScheduledBackup(env) : { skipped: true, reason: 'legacy_retry_not_enabled' };
   if (!env?.DB) return { skipped: true, reason: 'not_configured' };
   const now = options.now instanceof Date ? options.now : new Date();
   const day = taipeiBackupDay(now), slot = cron === RETRY_CRON ? 'retry' : 'primary';
-  const hex = await recoveryDigest(`scheduled-backup:${day}:${slot}`);
-  const incident = `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20,32)}`;
   let databaseError;
   try {
     const hold = await env.DB.prepare("SELECT value FROM meta WHERE key='recovery_hold'").first();
@@ -118,7 +130,8 @@ export async function runScheduledBackup(env, options = {}) {
     const code = quota ? 'D1_DAILY_LIMIT_EXCEEDED' : !databaseReady ? 'BACKUP_DATABASE_UNAVAILABLE' : safeCode(error);
     console.error('cyaccounting_tiered_backup_failed', /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : 'BACKUP_FAILED');
     backup = { ok: false, error: code, backupId: error?.backupResult?.backupId || '' };
-    // Stop all further D1 work on a quota error; notification uses CYID instead.
+    // Stop all further D1 work on a quota error; the independent coordinator
+    // records unavailable sources without querying the exhausted database.
     if (quota) databaseReady = false;
   }
   Object.assign(attempt, { status: backup.skipped ? 'skipped' : backup.ok ? 'success' : 'failed',
@@ -131,25 +144,22 @@ export async function runScheduledBackup(env, options = {}) {
     if (!saved) throw new Error('attempt changed');
   } catch {
     console.error('cyaccounting_backup_attempt_log_failed');
-    const delivery = await notifyBackupIncident(env, incident);
-    backup = { ...backup, attemptLogError: 'BACKUP_ATTEMPT_LOG_FAILED', emailSent: delivery.sent };
+    backup = { ...backup, attemptLogError: 'BACKUP_ATTEMPT_LOG_FAILED' };
   }
   // Fixed-key cleanup only: never scan the bucket or remove backup packages.
   try {
     const expired = taipeiBackupDay(new Date(now.getTime() - 31 * 86400000));
     await env.BACKUP_R2.delete(['primary', 'retry'].map(name => `${ATTEMPT_PREFIX}${expired}/${name}.json`));
   } catch { console.warn('cyaccounting_backup_attempt_cleanup_failed'); }
-  if (backup.skipped) return backup;
-  if (!databaseReady) {
-    const delivery = await notifyBackupIncident(env, incident);
-    return { ...backup, emailSent: delivery.sent };
-  }
-  // A failed new backup must not suppress verification / incident notification.
-  try { return { ...backup, health: await checkBackupHealth(env, { ...options, backupFailed: backup.ok === false }) }; }
-  catch (error) {
-    console.error('cyaccounting_backup_health_failed', safeCode(error));
-    const delivery = await notifyBackupIncident(env, crypto.randomUUID());
-    return { ...backup, health: { status: 'failed', code: 'BACKUP_HEALTH_CHECK_FAILED', emailSent: delivery.sent } };
+  if (backup.skipped && (slot !== 'retry' || backup.reason !== 'already_backed_up')) return backup;
+  // Heavy verification never runs in the export/upload invocation. Prepare the
+  // immutable source job; independent five-minute wake-ups own fallback work.
+  try {
+    return { ...backup, health: await runBackupVerification(env, { ...options, prepare:true,
+      databaseUnavailable:!databaseReady }) };
+  } catch {
+    console.error('cyaccounting_backup_verification_prepare_failed');
+    return { ...backup, health:{ status:'warning', code:'VERIFICATION_PREPARE_FAILED' } };
   }
 }
 
@@ -172,20 +182,34 @@ async function successfulBackupToday(db, now) {
     ORDER BY bs.created_at DESC LIMIT 1`).bind(start.toISOString(), end.toISOString(), Number(gcsExpected)).first());
 }
 
-export async function readScheduledBackupAttempts(env, now = new Date()) {
-  const attempts = [];
+export async function readScheduledBackupAttempts(env, now = new Date(), options = {}) {
+  const keys = [];
   // The existing history shows eight rows. Read at most eight days / 16 keys,
   // independently of the number of historical objects in the bucket.
   for (let age = 0; age < 8; age++) {
     const day = taipeiBackupDay(new Date(now.getTime() - age * 86400000));
     for (const slot of ['retry', 'primary']) {
-      const object = await env.BACKUP_R2.get(`${ATTEMPT_PREFIX}${day}/${slot}.json`);
-      if (!object) continue;
-      const record = JSON.parse(await object.text());
-      if (record.day === day && record.slot === slot && ['pending', 'failed', 'success', 'skipped'].includes(record.status)) attempts.push(record);
+      keys.push({ day, slot, key: `${ATTEMPT_PREFIX}${day}/${slot}.json` });
     }
   }
-  return attempts;
+  const attempts = Array(keys.length);
+  let next = 0, stopped = false, timer;
+  const read = async () => {
+    while (!stopped && next < keys.length) {
+      const index = next++, { day, slot, key } = keys[index];
+      const object = await env.BACKUP_R2.get(key);
+      if (!object || stopped) continue;
+      const record = JSON.parse(await object.text());
+      if (record.day === day && record.slot === slot && ['pending', 'failed', 'success', 'skipped'].includes(record.status)) attempts[index] = record;
+    }
+  };
+  try {
+    await Promise.race([
+      Promise.all(Array.from({ length: 4 }, read)),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('BACKUP_ATTEMPT_LOG_TIMEOUT')), options.attemptLogTimeoutMs ?? 5000); })
+    ]);
+    return attempts.filter(Boolean);
+  } finally { stopped = true; clearTimeout(timer); }
 }
 
 export async function runTieredBackup(env, triggerKind = 'scheduled', options = {}) {
@@ -337,7 +361,7 @@ async function writeLegacyGcsRun(db, backupSet, triggerKind, now, copy) {
   ).run();
 }
 
-export async function parallelBackupStatus(env) {
+export async function parallelBackupStatus(env, options = {}) {
   const configured = gcsConfigReady(env) && r2ConfigReady(env);
   const policy = await readBackupPolicy(env.DB);
   const result = await env.DB.prepare(`
@@ -349,16 +373,18 @@ export async function parallelBackupStatus(env) {
     LIMIT 8
   `).all();
 
+  const backupIds = (result.results || []).map(row => row.backup_id);
+  const copiesResult = backupIds.length ? await env.DB.prepare(`
+    SELECT backup_id, provider, status, started_at, completed_at, verified_at,
+           storage_prefix, version_token, last_error
+    FROM backup_copies
+    WHERE backup_id IN (${backupIds.map(() => '?').join(',')})
+    ORDER BY backup_id DESC, provider
+  `).bind(...backupIds).all() : { results: [] };
+
   const logicalBackups = [];
   for (const row of result.results || []) {
-    const copiesResult = await env.DB.prepare(`
-      SELECT provider, status, started_at, completed_at, verified_at,
-             storage_prefix, version_token, last_error
-      FROM backup_copies
-      WHERE backup_id = ?
-      ORDER BY provider
-    `).bind(row.backup_id).all();
-    const copies = (copiesResult.results || []).map(normalizeCopyRow);
+    const copies = (copiesResult.results || []).filter(copy => copy.backup_id === row.backup_id).map(normalizeCopyRow);
     logicalBackups.push({
       backupId: String(row.backup_id),
       createdAt: String(row.created_at),
@@ -382,7 +408,7 @@ export async function parallelBackupStatus(env) {
   const restoreChecks = await recentRestoreChecks(env.DB);
   const latestSuccess = logicalBackups.find(item => item.status === 'success') || null;
   let scheduledAttempts = [], attemptLogAvailable = true;
-  try { scheduledAttempts = await readScheduledBackupAttempts(env); }
+  try { scheduledAttempts = await readScheduledBackupAttempts(env, new Date(), options); }
   catch { attemptLogAvailable = false; }
   const workspace = await recoveryWorkspace(env.RECOVERY_DB);
   return json({
@@ -487,77 +513,13 @@ async function verifyStoredBackupCopy(env, source, providerName, actor, attemptI
 }
 
 
-// One scheduled health owner: same immutable-byte + fresh SQLite verifier as
-// controlled restore, with independent newest R2/GCS sources under Phase D.
+// Backup-service remains the public orchestration surface; its verification
+// coordinator is shared by the schedule, machine endpoint and health UI.
 export async function checkBackupHealth(env, options = {}) {
-  const now = options.now instanceof Date ? options.now : new Date();
-  const timestamp = now.toISOString(), lease = crypto.randomUUID();
-  const hold = await env.DB.prepare("SELECT value FROM meta WHERE key='recovery_hold'").first();
-  if (hold?.value === '1') return { skipped: true, reason: 'recovery_workspace' };
-  const claimed = await env.DB.prepare(`UPDATE backup_health_state SET lease_token = ?, lease_until = ?
-    WHERE id = 1 AND lease_until <= ? RETURNING id`)
-    .bind(lease, new Date(now.getTime() + 600_000).toISOString(), timestamp).first();
-  if (!claimed) return { skipped: true, reason: 'check_in_progress' };
-  try {
-    const previous = await env.DB.prepare('SELECT * FROM backup_health_state WHERE id=1').first();
-    const attemptId = crypto.randomUUID(), details = options.backupFailed
-      ? [{ provider: '', status: 'failed', code: 'BACKUP_JOB_FAILED' }] : [];
-    for (const provider of [R2_PROVIDER, GCS_PROVIDER]) {
-      const source = await env.DB.prepare(`SELECT bs.*, bc.status AS copy_status FROM backup_sets bs
-        LEFT JOIN backup_copies bc ON bc.backup_id = bs.backup_id AND bc.provider = ?
-        WHERE (? = 'cloudflare_r2' OR bs.gcs_expected = 1)
-        ORDER BY bs.created_at DESC LIMIT 1`).bind(provider, provider).first();
-      let code = '', check = null;
-      if (!source) code = 'BACKUP_SOURCE_MISSING';
-      else if (source.copy_status !== 'success') code = 'BACKUP_COPY_FAILED';
-      else if (now.getTime() - Date.parse(source.created_at) > (provider === R2_PROVIDER ? 36 : 120) * 3_600_000
-        || Date.parse(source.created_at) > now.getTime() + 300_000) code = 'BACKUP_COPY_STALE';
-      else {
-        check = await verifyStoredBackupCopy(env, source, provider, { type: 'scheduled_backup_health' }, attemptId, options);
-        if (check.status !== 'success') code = check.result.code || 'RESTORE_VERIFY_FAILED';
-      }
-      details.push({ provider, status: code ? 'failed' : 'success', code,
-        backupId: source?.backup_id || null, checkId: check?.id || null });
-    }
-    const failed = details.some(detail => detail.status === 'failed');
-    const incident = failed ? previous.incident_id || crypto.randomUUID() : null;
-    const emailSentAt = failed && previous.incident_id === incident ? previous.email_sent_at : null;
-    await env.DB.prepare(`UPDATE backup_health_state SET status=?, checked_at=?, details_json=?,
-      incident_id=?, email_sent_at=?, email_error_code='' WHERE id=1 AND lease_token=?`)
-      .bind(failed ? 'failed' : 'healthy', timestamp, JSON.stringify(details), incident, emailSentAt, lease).run();
-    if (failed && !emailSentAt) {
-      const delivery = await notifyBackupIncident(env, incident);
-      const sentAt = delivery.sent ? timestamp : null, code = delivery.code;
-      await env.DB.prepare(`UPDATE backup_health_state SET email_sent_at=?, email_error_code=?
-        WHERE id=1 AND lease_token=? AND incident_id=?`).bind(sentAt, code, lease, incident).run();
-    }
-    return await readBackupHealth(env.DB, now);
-  } finally {
-    await env.DB.prepare("UPDATE backup_health_state SET lease_token='',lease_until='' WHERE id=1 AND lease_token=?").bind(lease).run();
-  }
+  return runBackupVerification(env, options);
 }
-
-async function notifyBackupIncident(env, incident) {
-  try {
-    if (typeof env.BACKUP_NOTIFICATIONS?.notifySuperAdmin !== 'function') throw new Error('missing binding');
-    const result = await env.BACKUP_NOTIFICATIONS.notifySuperAdmin({
-      workspaceId: String(env.CYID_WORKSPACE_ID || ''), applicationId: String(env.CYID_APPLICATION_ID || ''),
-      type: 'backup_health_failed', eventId: incident
-    });
-    return ['delivered','already_delivered'].includes(result?.status)
-      ? { sent: true, code: '' } : { sent: false, code: 'NOTIFICATION_DEFERRED' };
-  } catch { return { sent: false, code: 'NOTIFICATION_DELIVERY_FAILED' }; }
-}
-
-export async function readBackupHealth(db, now = new Date()) {
-  const row = await db.prepare('SELECT status,checked_at,details_json,incident_id,email_sent_at,email_error_code FROM backup_health_state WHERE id=1').first();
-  const stale = row?.checked_at && now.getTime() - Date.parse(row.checked_at) > 36 * 3_600_000;
-  return { status: stale ? 'failed' : row?.status || 'unknown', checkedAt: row?.checked_at || null,
-    incidentId: row?.incident_id || (stale ? 'check-overdue' : null),
-    issues: stale ? [{ provider: '', status: 'failed', code: 'BACKUP_HEALTH_OVERDUE' }]
-      : JSON.parse(row?.details_json || '[]').filter(detail => detail.status === 'failed')
-        .map(({provider, code}) => ({ provider, code })),
-    emailSent: Boolean(row?.email_sent_at), emailPending: Boolean(row?.incident_id && !row?.email_sent_at) };
+export async function readBackupHealth(env, now = new Date()) {
+  return readVerificationHealth(env, now);
 }
 
 async function recentRestoreChecks(db) {
@@ -646,14 +608,6 @@ function normalizeCopyRow(row) {
     versionToken: String(row.version_token || ''),
     lastError: String(row.last_error || '')
   };
-}
-
-export async function backupPackageDigest(backupSet) {
-  const combined = new Uint8Array(backupSet.manifestBytes.byteLength + backupSet.dataBytes.byteLength);
-  combined.set(backupSet.manifestBytes, 0);
-  combined.set(backupSet.dataBytes, backupSet.manifestBytes.byteLength);
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', combined));
-  return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
 function safeMessage(error) {

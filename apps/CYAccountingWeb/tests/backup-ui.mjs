@@ -203,7 +203,7 @@ console.log('Backup launcher/dialog boundary, cancellation, typed confirmation a
 // Healthy boots stay silent; failed health opens one accessible warning, without
 // exposing operational identifiers or making any restore request.
 let warningCreated=0,shown=0,closed=0;
-const textNodes=new Map([['#backupHealthWarningText',{}],['.backup-health-delivery',{}]]);
+const textNodes=new Map([['#backupHealthWarningTitle',{}],['#backupHealthWarningText',{}],['.backup-health-delivery',{}]]);
 const warning={open:false,setAttribute(){},querySelector(selector){return selector==='button'?{addEventListener(name,fn){this.close=fn;}}:textNodes.get(selector);},showModal(){shown++;this.open=true;},close(){closed++;this.open=false;}};
 context.document.createElement=()=>{warningCreated++;return warning;};
 context.document.body={append(node){nodes.set('#backupHealthWarning',node);}};
@@ -214,4 +214,44 @@ await context.showBackupHealthWarning();assert.equal(warningCreated,1);assert.eq
 assert.match(textNodes.get('#backupHealthWarningText').textContent,/GCS.*自動檢查未通過/);
 assert.match(textNodes.get('.backup-health-delivery').textContent,/下次排程重試/);
 await context.showBackupHealthWarning();assert.equal(warningCreated,1);assert.equal(shown,1);
+context.api=async()=>{throw new Error('AUTH_REQUIRED');};
+await context.showBackupHealthWarning();assert.equal(shown,1,'session expiry does not become a backup incident');
+context.api=async()=>{throw new Error('TEST_NETWORK');};
+await context.showBackupHealthWarning();
+assert.match(textNodes.get('#backupHealthWarningTitle').textContent,/狀態無法讀取/);
+assert.match(textNodes.get('#backupHealthWarningText').textContent,/不代表備份失敗/);
+context.api=async()=>({health:{status:'failed',checkedAt:'2026-01-01T19:30:00Z',issues:[{code:'BACKUP_HEALTH_OVERDUE'}]}});
+await context.showBackupHealthWarning();
+assert.match(textNodes.get('#backupHealthWarningText').textContent,/36 小時/);
+assert.match(textNodes.get('#backupHealthWarningText').textContent,/最近檢查/);
+context.api=async()=>({health:{status:'failed',issues:[{provider:'google_cloud_storage',code:'BACKUP_HEALTH_INTERRUPTED'}]}});
+await context.showBackupHealthWarning();
+assert.match(textNodes.get('#backupHealthWarningText').textContent,/GCS可還原性檢查中斷/);
 console.log('Healthy boot silence and single accessible Super Admin incident warning passed.');
+context.api=async()=>({health:{status:'warning',verified:true,issues:[{code:'EXTERNAL_CHECK_INCOMPLETE'}]}});
+await context.showBackupHealthWarning();
+assert.match(textNodes.get('#backupHealthWarningText').textContent,/分時備援已完整驗證/);
+assert.equal(textNodes.get('.backup-health-delivery').textContent,'');
+
+// A confirmed paired backup may outlast normal interactive reads. Completion
+// refreshes the status once, without retrying the backup POST after a delay.
+const backupRequests = [], backupMessages = [];
+context.window.cyConfirm = async () => true;
+context.setDialogMessage = (_node, message) => backupMessages.push(message);
+nodes.set('#backupMessage', {});
+nodes.set('#backupRunNow', { disabled: false });
+context.api = async (path, request, timeout = 12000) => {
+  backupRequests.push({ path, method: request?.method || 'GET' });
+  if (path === '/api/backup/run') {
+    if (timeout <= 20000) throw new Error('TEST_VALID_BACKUP_STILL_RUNNING');
+    return { backup: { backupId: 'TEST_COMPLETED' } };
+  }
+  return { configured: true, logicalBackups: [] };
+};
+context.renderBackupStatus = () => {};
+await context.runBackupNow();
+assert.deepEqual(backupRequests, [
+  { path: '/api/backup/run', method: 'POST' }, { path: '/api/backup/status', method: 'GET' }
+]);
+assert.ok(backupMessages.some(message => message.includes('備份完成：TEST_COMPLETED')));
+assert.ok(!backupMessages.some(message => message.includes('TEST_VALID_BACKUP_STILL_RUNNING')));

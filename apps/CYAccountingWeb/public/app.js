@@ -32,6 +32,7 @@ let cyEntryDraftRevision = 0;
 const cyPendingSettingsMutations = new Set();
 let cySettingsTempId = -1;
 let cyOpeningManualEdit = false;
+let cyOpeningDesktopPresentation = false;
 let cyOpeningOriginalValues = new Map();
 
 if (document.readyState === 'loading') {
@@ -52,6 +53,7 @@ async function startCyaccApp() {
     accountName: document.querySelector('#accountName'),
     categoryName: document.querySelector('#categoryName'),
     summary: document.querySelector('#summary'),
+    pendingConfirmation: document.querySelector('#entryPendingConfirmation'),
     amount: document.querySelector('#amount'),
     saveButton: document.querySelector('#saveButton'),
     saveMessage: document.querySelector('#saveMessage'),
@@ -89,6 +91,7 @@ async function startCyaccApp() {
     els.txDate.value = today;
     els.monthFilter.value = today.slice(0, 7);
     els.openingMonth.value = today.slice(0, 7);
+    window.cyaccSetTransactionMarker = setTransactionMarker;
     bindEvents();
     setEntryKind(state.kind);
 
@@ -137,6 +140,10 @@ function bindEvents() {
   els.amount.addEventListener('input', numericInput);
   els.txDate.addEventListener('change', updateEntryLockState);
   els.form.addEventListener('submit', saveTransaction);
+  els.pendingConfirmation?.addEventListener('change', () => {
+    els.summary.value = pendingSummaryText(els.summary.value,els.pendingConfirmation.checked);
+    els.summary.maxLength = els.pendingConfirmation.checked ? 48 : 40;
+  });
   const markEntryDraftChanged = () => { cyEntryDraftRevision += 1; };
   els.form.addEventListener('input', markEntryDraftChanged, true);
   els.form.addEventListener('change', markEntryDraftChanged, true);
@@ -150,6 +157,8 @@ function bindEvents() {
   els.monthFilter.addEventListener('change', loadTransactions);
 
   els.transactionRows.addEventListener('click', async event => {
+    const marker = event.target.closest('[data-marker-id]');
+    if (marker) return window.cyaccOpenTransactionMarker?.(marker);
     const edit = event.target.closest('[data-edit-id]');
     if (edit) return openEditTransaction(Number(edit.dataset.editId));
     const del = event.target.closest('[data-delete-id]');
@@ -163,6 +172,10 @@ function bindEvents() {
   document.addEventListener('click', event => {
     const close = event.target.closest('[data-close-dialog]');
     if (!close) return;
+    if (close.id === 'openingCloseButton' && cyOpeningDesktopPresentation && cyOpeningManualEdit) {
+      cancelOpeningManualEdit();
+      return;
+    }
     document.querySelector(`#${CSS.escape(close.dataset.closeDialog)}`)?.close();
   });
 
@@ -187,6 +200,9 @@ function bindEvents() {
     addCategory(Number(input.dataset.newCategoryGroup), input);
   });
 
+  els.openingDialog?.addEventListener('close', () => {
+    if (cyOpeningDesktopPresentation && cyOpeningManualEdit) cancelOpeningManualEdit();
+  });
   els.openingMonth.addEventListener('change', loadOpeningBalances);
   els.saveOpeningButton.addEventListener('click', saveOpeningBalances);
   els.saveLockButton.addEventListener('click', () => saveLock(els.lockedThrough.value));
@@ -279,7 +295,7 @@ async function saveTransaction(event) {
   const entry = {
     txDate: els.txDate.value, accountName: els.accountName.value,
     categoryName: els.categoryName.value, kind: state.kind,
-    summary: els.summary.value, amount: els.amount.value
+    summary: els.summary.value, amount: els.amount.value,pendingConfirmation:Boolean(els.pendingConfirmation?.checked)
   };
   let body;
   try {
@@ -295,15 +311,18 @@ async function saveTransaction(event) {
   const id = --cyTransactionCreateId;
   const month = body.txDate.slice(0, 7);
   const row = { id, tx_date: body.txDate, account_name: body.accountName, category_name: body.categoryName,
-    kind: body.kind, summary: body.summary, amount: body.amount, created_at: new Date().toISOString() };
+    kind: body.kind, summary: body.summary, amount: body.amount,pending_confirmation:Number(body.pendingConfirmation), created_at: new Date().toISOString() };
   let finish;
   const settled = new Promise(resolve => { finish = resolve; });
   cyPendingTransactionCreates.set(id, { row, settled });
   cyTransactionMutationRevision += 1;
   els.summary.value = '';
+  if (els.pendingConfirmation) els.pendingConfirmation.checked = false;
+  els.summary.maxLength=40;
   els.amount.value = '';
   const draftRevision = ++cyEntryDraftRevision;
   let saved = false;
+  let savedTransactionId = null;
   try {
     showMessage('儲存中…');
     window.dispatchEvent(new CustomEvent('cyacc:entry-submitted', { detail: { id, entry } }));
@@ -319,10 +338,11 @@ async function saveTransaction(event) {
     const result = await api('/api/transactions', { method: 'POST', headers: jsonHeaders(), body: JSON.stringify(body) });
     const confirmed = result.transaction;
     if (!Number.isSafeInteger(confirmed?.id) || confirmed.id <= 0) throw new Error('尚未確認存檔結果，請重新整理確認後再操作。');
-    // Never replace another request's row or navigate after an asynchronous write.
+    // Keep each response attached to its own row; month navigation stays with the user.
     state.transactions = state.transactions.filter(item => Number(item.id) !== id && Number(item.id) !== confirmed.id);
     if (state.transactionMonth === month) state.transactions.push(confirmed);
     saved = true;
+    savedTransactionId = confirmed.id;
     if (id === cyTransactionCreateId) showMessage('存檔成功');
     window.dispatchEvent(new CustomEvent('cyacc:entry-result', { detail: { id, entry, ok: true, message: '存檔成功' } }));
   } catch (error) {
@@ -332,6 +352,8 @@ async function saveTransaction(event) {
       && els.txDate.value === entry.txDate && els.accountName.value === entry.accountName
       && els.categoryName.value === entry.categoryName) {
       els.summary.value = entry.summary;
+      if (els.pendingConfirmation) els.pendingConfirmation.checked=entry.pendingConfirmation;
+      els.summary.maxLength=entry.pendingConfirmation?48:40;
       els.amount.value = entry.amount;
       cyEntryDraftRevision += 1;
     }
@@ -351,6 +373,9 @@ async function saveTransaction(event) {
       catch { showMessage('存檔成功，餘額載入失敗，請重新整理。', true); }
     }
     window.dispatchEvent(new CustomEvent('cyacc:transactions-loaded', { detail: { month: els.monthFilter.value } }));
+    if (id === cyTransactionCreateId && month === els.monthFilter.value) {
+      window.cyaccRevealSavedTransaction?.(savedTransactionId, month);
+    }
   }
 }
 
@@ -417,12 +442,21 @@ function summaryWeightedUnits(value) {
   return Array.from(String(value || '')).reduce((units, char) => units + summaryCharacterUnits(char), 0);
 }
 
+function pendingSummaryBody(value) {
+  return String(value || '').replace(/^(?:\(待確認\))+\s*/u,'').trim();
+}
+function pendingSummaryText(value,pending) {
+  return (pending?'(待確認)':'')+pendingSummaryBody(value);
+}
+
 function manualTransactionValues(values, original = null) {
+  const pendingConfirmation = values.pendingConfirmation ?? Boolean(original?.pending_confirmation);
   const body = {
     txDate: String(values.txDate || ''),
     accountName: String(values.accountName || ''),
     categoryName: String(values.categoryName || ''),
-    summary: String(values.summary || '').trim(),
+    summary: pendingConfirmation?pendingSummaryText(values.summary,true):String(values.summary || '').trim(),
+    pendingConfirmation,
     amount: Number(values.amount)
   };
   if (isLocked(body.txDate.slice(0, 7)) || (original && isLocked(String(original.tx_date || '').slice(0, 7)))) {
@@ -431,7 +465,7 @@ function manualTransactionValues(values, original = null) {
   if (!Number.isInteger(body.amount) || body.amount < 1 || body.amount > 9_999_999) {
     throw new Error('金額必須為 1～9,999,999。');
   }
-  if (summaryWeightedUnits(body.summary) > 40) {
+  if (summaryWeightedUnits(pendingConfirmation?pendingSummaryBody(body.summary):body.summary) > 40) {
     throw new Error('摘要不可超過 20 個中文字或 40 個英數字元。');
   }
   return body;
@@ -457,14 +491,15 @@ async function persistTransactionUpdate(id, values, onOptimistic) {
   if (!original) throw new Error('找不到交易。');
   if (cyPendingTransactionUpdates.has(id)) throw new Error('此筆交易仍在儲存中。');
   const body = manualTransactionValues(values, original);
-  const updated = { ...original, tx_date: body.txDate, account_name: body.accountName, category_name: body.categoryName, summary: body.summary, amount: body.amount };
+  const updated = { ...original, tx_date: body.txDate, account_name: body.accountName, category_name: body.categoryName, summary: body.summary, amount: body.amount,pending_confirmation:Number(body.pendingConfirmation) };
   cyPendingTransactionUpdates.set(id, { original, updated });
   cyTransactionMutationRevision += 1;
   state.transactions = mergePendingTransactionUpdates(state.transactions, els.monthFilter.value);
   try {
     onOptimistic?.();
     renderOptimisticTransactionState();
-    await api(`/api/transactions/${id}`, { method: 'PUT', headers: jsonHeaders(), body: JSON.stringify(body) });
+    const result=await api(`/api/transactions/${id}`, { method: 'PUT', headers: jsonHeaders(), body: JSON.stringify(body) });
+    if (result?.transaction) Object.assign(updated,result.transaction);
     if (String(original.tx_date).slice(0, 7) !== body.txDate.slice(0, 7)) {
       try { await window.cyaccRefreshLedgerView(els.monthFilter.value); }
       catch { showMessage('修改已儲存，餘額載入失敗，請重新整理。', true); }
@@ -476,6 +511,77 @@ async function persistTransactionUpdate(id, values, onOptimistic) {
     if (String(original.tx_date).slice(0, 7) === els.monthFilter.value) state.transactions.push(original);
     renderOptimisticTransactionState();
     throw error;
+  } finally {
+    cyPendingTransactionUpdates.delete(id);
+    cyTransactionMutationRevision += 1;
+  }
+}
+
+async function persistPendingConfirmation(original,values) {
+  const id=Number(original?.id);
+  if (!Number.isSafeInteger(id)||id<=0||!original.pending_confirmation) throw new Error('此筆資料不是待確認項目。');
+  if (cyPendingTransactionUpdates.has(id)) throw new Error('此筆資料仍在儲存中。');
+  const summary=pendingSummaryBody(values.summary);
+  if (!values.categoryName||!summary) throw new Error('請選擇科目並填寫摘要。');
+  if (summaryWeightedUnits(summary)>40) throw new Error('摘要不可超過 20 個中文字或 40 個英數字元。');
+  cyPendingTransactionUpdates.set(id,{original,updated:original});
+  cyTransactionMutationRevision++;
+  try {
+    const result=await api(`/api/transactions/${id}/confirm`,{method:'POST',headers:jsonHeaders(),
+      body:JSON.stringify({categoryName:values.categoryName,summary,expectedUpdatedAt:original.updated_at})});
+    const transaction=result.transaction;
+    if (!transaction || transaction.pending_confirmation) throw new Error('尚未確認儲存結果，請重新整理。');
+    cyPendingTransactionUpdates.get(id).updated=transaction;
+    if (state.transactionMonth===transaction.tx_date.slice(0,7)) {
+      state.transactions=state.transactions.filter(row=>Number(row.id)!==id);
+      state.transactions.push(transaction);
+    }
+    window.dispatchEvent(new CustomEvent('cyacc:transaction-confirmed',{detail:{transaction}}));
+    renderOptimisticTransactionState();
+    if (state.transactionMonth===transaction.tx_date.slice(0,7)) window.dispatchEvent(new CustomEvent('cyacc:transactions-loaded',{detail:{month:els.monthFilter.value}}));
+    showMessage('確認完成');
+    return transaction;
+  } finally {
+    cyPendingTransactionUpdates.delete(id);
+    cyTransactionMutationRevision++;
+  }
+}
+
+// Reuse the canonical optimistic transaction mutation owner; marker values
+// never modify summary, amounts, or existing entry form fields.
+async function setTransactionMarker(id, color, requestedTarget = 'summary') {
+  if (!Number.isSafeInteger(id) || id <= 0
+    || !(color === null || ['orange', 'yellow', 'green'].includes(color))) return;
+  const markerTarget = color === null ? 'summary' : requestedTarget;
+  if (!['summary', 'category'].includes(markerTarget)) return;
+  if (document.body.dataset.cyaccReadOnly === 'true') return;
+  const original = state.transactions.find(row => Number(row.id) === id);
+  if (!original) {
+    showMessage('找不到這筆交易。', true);
+    return;
+  }
+  // Marker placement is presentation metadata and remains editable after month lock.
+  if (cyPendingTransactionUpdates.has(id)) {
+    showMessage('此筆交易正在更新，請稍後再試。', true);
+    return;
+  }
+  if ((original.marker_color || null) === color
+    && (original.marker_target || 'summary') === markerTarget) return;
+  const updated = { ...original, marker_color: color, marker_target: markerTarget };
+  cyPendingTransactionUpdates.set(id, { original, updated });
+  cyTransactionMutationRevision += 1;
+  state.transactions = mergePendingTransactionUpdates(state.transactions, els.monthFilter.value);
+  renderOptimisticTransactionState();
+  try {
+    await api(`/api/transactions/${id}/marker`, {
+      method: 'PATCH', headers: jsonHeaders(),
+      body: JSON.stringify({ markerColor: color, markerTarget })
+    });
+  } catch (error) {
+    state.transactions = state.transactions.filter(row => Number(row.id) !== id);
+    if (String(original.tx_date).slice(0, 7) === els.monthFilter.value) state.transactions.push(original);
+    renderOptimisticTransactionState();
+    showMessage(error.message || '標記儲存失敗。', true);
   } finally {
     cyPendingTransactionUpdates.delete(id);
     cyTransactionMutationRevision += 1;
@@ -776,23 +882,103 @@ async function mutateSettings(path, options, successMessage) {
   }
 }
 
-function openingAccountRowHtml(item) {
+function openingAccountRowHtml(item, audit = []) {
   const manual = item.source === 'override';
   const badge = manual ? '<span class="opening-source manual">調整</span>' : '';
-  return `<label class="opening-row" data-opening-source="${manual ? 'manual' : 'automatic'}">
+  const amount = cyOpeningDesktopPresentation && !cyOpeningManualEdit
+    ? `<span class="opening-amount">${Number(item.amount || 0).toLocaleString('zh-TW')}</span>`
+    : `<input type="number" step="1" value="${Number(item.amount) || 0}"
+      aria-label="${escapeHtml(item.name)}期初餘額"
+      data-opening-account="${escapeHtml(item.name)}"
+      data-opening-automatic="${Number(item.automaticAmount) || 0}"${cyOpeningManualEdit ? '' : ' disabled'}>`;
+  const row = `<label class="opening-row" data-opening-source="${manual ? 'manual' : 'automatic'}">
     <span class="opening-account-copy">
       <span class="opening-account-title">${badge}<strong>${escapeHtml(item.name)}</strong></span>
     </span>
-    <input type="number" step="1" value="${Number(item.amount) || 0}"
-      data-opening-account="${escapeHtml(item.name)}"
-      data-opening-automatic="${Number(item.automaticAmount) || 0}" disabled>
+    ${amount}
   </label>`;
+  return cyOpeningDesktopPresentation
+    ? `<section class="opening-account-entry">${row}${renderOpeningAccountAudit(item, audit)}</section>` : row;
+}
+
+function openingAccountAuditEntryHtml(entry) {
+  const date = entry.createdAt ? new Date(entry.createdAt).toLocaleString('zh-TW', {
+    timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false
+  }) : '';
+  const actor = [entry.actorEmployeeNo, entry.actorName].filter(Boolean).join(' ');
+  const action = entry.action === 'clear' ? '恢復自動 · ' : entry.action === 'migration' ? '舊資料移轉 · ' : '';
+  const amount = `${entry.previousAmount === null ? '—' : money(entry.previousAmount)} → ${entry.newAmount === null ? '—' : money(entry.newAmount)}`;
+  return `<div class="opening-account-audit-meta"><time>${escapeHtml(date)}</time>${actor ? ` · ${escapeHtml(actor)}` : ''}
+    <span class="opening-account-audit-change">${escapeHtml(action + amount)}</span></div>
+    ${entry.reason ? `<p class="opening-account-audit-reason">${escapeHtml(entry.reason)}</p>` : ''}`;
+}
+
+function renderOpeningAccountAudit(item, audit) {
+  const rows = audit.filter(entry => entry.accountName === item.name);
+  const latest = rows[0] || (item.source === 'override' ? {
+    action: 'set', previousAmount: null, newAmount: item.amount, reason: item.overrideReason,
+    createdAt: item.overrideUpdatedAt, actorEmployeeNo: item.overrideUpdatedByEmployeeNo,
+    actorName: item.overrideUpdatedByName
+  } : null);
+  if (!latest) return '';
+  // The initial shared response contains at most 30 monthly records. Only an
+  // explicit expansion needs the existing account-specific audit endpoint.
+  const truncated = audit.length >= 30;
+  const history = rows.length > 1 || truncated
+    ? `<details class="opening-account-history"${truncated ? ` data-opening-history-account="${escapeHtml(item.name)}"` : ''}>
+      <summary>查看全部紀錄</summary><div class="opening-account-history-list">${rows.slice(1).map(openingAccountAuditEntryHtml).join('')}</div></details>` : '';
+  return `<div class="opening-account-audit"><div class="opening-account-audit-latest">${openingAccountAuditEntryHtml(latest)}</div>${history}</div>`;
+}
+
+function renderOpeningBalanceRows() {
+  const data = state.openingData;
+  const rows = data.accounts.map(item => openingAccountRowHtml(item, data.audit || [])).join('');
+  els.openingRows.innerHTML = `<div class="opening-account-column">${rows}
+    <section id="openingManualPanel" class="opening-manual-panel"${cyOpeningManualEdit ? '' : ' hidden'}>
+      <label class="opening-reason-field">
+        <span>手動調整理由 <strong>必填</strong></span>
+        <textarea id="openingAdjustmentReason" maxlength="200" rows="2" placeholder="例如：銀行對帳差異調整"></textarea>
+      </label>
+      ${cyOpeningDesktopPresentation ? '' : `<div class="opening-manual-actions">
+        <button id="cancelOpeningManualButton" class="secondary" type="button">取消手動調整</button>
+      </div>`}
+    </section></div>${cyOpeningDesktopPresentation ? '' : renderOpeningAudit(data.audit || [])}`;
+  document.querySelector('#cancelOpeningManualButton')?.addEventListener('click', cancelOpeningManualEdit);
+  els.openingDialog?.querySelector('#openingCloseButton')?.replaceChildren(cyOpeningDesktopPresentation && cyOpeningManualEdit ? '取消' : '關閉');
+  els.openingRows.querySelectorAll('[data-opening-history-account]').forEach(details => {
+    details.addEventListener('toggle', async () => {
+      if (!details.open || details.dataset.loaded || details.dataset.loading) return;
+      details.dataset.loading = '1';
+      const list = details.querySelector('.opening-account-history-list');
+      list.textContent = '讀取中…';
+      try {
+        const result = await api(`/api/opening-balance-audit?month=${encodeURIComponent(data.month || els.openingMonth.value)}&account=${encodeURIComponent(details.dataset.openingHistoryAccount)}`);
+        if (!details.isConnected) return;
+        const entries = result.entries || [];
+        const latest = details.parentElement.querySelector('.opening-account-audit-latest');
+        if (entries[0]) latest.innerHTML = openingAccountAuditEntryHtml(entries[0]);
+        list.innerHTML = entries.slice(1).map(openingAccountAuditEntryHtml).join('') || '<p>沒有其他調整紀錄。</p>';
+        if (entries.length === 100) list.insertAdjacentHTML('beforeend', '<p>顯示最近 100 筆紀錄。</p>');
+        details.dataset.loaded = '1';
+      } catch (error) { list.textContent = error.message || '紀錄讀取失敗，請重新展開再試。'; }
+      finally { delete details.dataset.loading; }
+    });
+  });
 }
 
 async function loadOpeningBalances() {
   const month = els.openingMonth.value;
   if (!month) return;
   cyOpeningManualEdit = false;
+  cyOpeningDesktopPresentation = Boolean(window.cyIsDesktopInteractionWorkspace?.());
+  if (els.openingDialog) {
+    els.openingDialog.dataset.openingPresentation = cyOpeningDesktopPresentation ? 'desktop' : 'touch';
+    const title = els.openingDialog.querySelector('.modal-header h2');
+    if (title && cyOpeningDesktopPresentation) title.textContent = `${month.replace('-', '/')} 期初餘額`;
+    const close = els.openingDialog.querySelector('#openingCloseButton');
+    if (close) close.textContent = '關閉';
+  }
   cyOpeningOriginalValues = new Map();
   setDialogMessage(els.openingMessage, '');
   els.openingRows.innerHTML = '<div class="empty">載入中…</div>';
@@ -808,23 +994,7 @@ async function loadOpeningBalances() {
     }
 
     cyOpeningOriginalValues = new Map(data.accounts.map(item => [String(item.name), Number(item.amount) || 0]));
-    const rows = data.accounts.map(openingAccountRowHtml).join('');
-
-    const audit = renderOpeningAudit(data.audit || []);
-    els.openingRows.innerHTML = `<div class="opening-account-column">${rows}
-      <section id="openingManualPanel" class="opening-manual-panel" hidden>
-        <label class="opening-reason-field">
-          <span>手動調整理由 <strong>必填</strong></span>
-          <textarea id="openingAdjustmentReason" maxlength="200" rows="2" placeholder="例如：銀行對帳差異調整"></textarea>
-        </label>
-        <div class="opening-manual-actions">
-          <button id="cancelOpeningManualButton" class="secondary" type="button">取消手動調整</button>
-        </div>
-      </section>
-      </div>
-      ${audit}`;
-
-    document.querySelector('#cancelOpeningManualButton')?.addEventListener('click', cancelOpeningManualEdit);
+    renderOpeningBalanceRows();
     els.saveOpeningButton.disabled = Boolean(data.locked);
     els.saveOpeningButton.textContent = data.locked ? '已鎖帳' : '手動調整';
     if (data.locked) {
@@ -841,11 +1011,12 @@ async function saveOpeningBalances() {
 
   if (!cyOpeningManualEdit) {
     cyOpeningManualEdit = true;
-    els.openingRows.querySelectorAll('[data-opening-account]').forEach(input => { input.disabled = false; });
+    if (cyOpeningDesktopPresentation) renderOpeningBalanceRows();
+    else els.openingRows.querySelectorAll('[data-opening-account]').forEach(input => { input.disabled = false; });
     const panel = document.querySelector('#openingManualPanel');
     if (panel) panel.hidden = false;
     els.saveOpeningButton.textContent = '儲存調整';
-    setDialogMessage(els.openingMessage, '手動調整會留下理由、操作者與時間；未修改的帳戶不會寫入。');
+    setDialogMessage(els.openingMessage, cyOpeningDesktopPresentation ? '' : '手動調整會留下理由、操作者與時間；未修改的帳戶不會寫入。');
     document.querySelector('#openingAdjustmentReason')?.focus();
     return;
   }
@@ -892,6 +1063,7 @@ async function saveOpeningBalances() {
 
 function cancelOpeningManualEdit() {
   cyOpeningManualEdit = false;
+  if (cyOpeningDesktopPresentation && state.openingData?.accounts?.length) renderOpeningBalanceRows();
   for (const input of els.openingRows.querySelectorAll('[data-opening-account]')) {
     const name = String(input.dataset.openingAccount || '');
     input.value = String(Number(cyOpeningOriginalValues.get(name) || 0));
@@ -905,9 +1077,8 @@ function cancelOpeningManualEdit() {
 
 function renderOpeningAudit(entries) {
   const rows = Array.isArray(entries) ? entries : [];
-  const expanded = window.cyIsDesktopInteractionWorkspace?.() ? ' open' : '';
   if (!rows.length) {
-    return `<details class="opening-audit"${expanded}><summary>調整紀錄</summary><div class="opening-audit-empty">目前沒有手動調整紀錄。</div></details>`;
+    return `<details class="opening-audit"><summary>調整紀錄</summary><div class="opening-audit-empty">目前沒有手動調整紀錄。</div></details>`;
   }
   const items = rows.slice(0, 12).map(entry => {
     const action = entry.action === 'clear' ? '恢復自動' : entry.action === 'migration' ? '舊資料移轉' : '手動設定';
@@ -918,7 +1089,7 @@ function renderOpeningAudit(entries) {
       <small>${escapeHtml(entry.reason || '')}${actor ? ` · ${escapeHtml(actor)}` : ''}${entry.createdAt ? ` · ${escapeHtml(entry.createdAt.replace('T', ' ').replace('Z', ' UTC'))}` : ''}</small>
     </div>`;
   }).join('');
-  return `<details class="opening-audit"${expanded}><summary>調整紀錄（${rows.length}）</summary><div class="opening-audit-list">${items}</div></details>`;
+  return `<details class="opening-audit"><summary>調整紀錄（${rows.length}）</summary><div class="opening-audit-list">${items}</div></details>`;
 }
 
 async function saveLock(lockedThrough) {
@@ -949,7 +1120,43 @@ function numericInput(event) {
 
 window.cyaccApi = api;
 
-async function api(path, options = {}, timeoutMs = 12_000) {
+// Only share concurrent reads in this browser document. Settled responses are
+// never cached, and any attempted write invalidates reads that started before it.
+const cyAccountingReadFlights = new Map();
+let cyAccountingReadRevision = 0;
+
+function invalidateAccountingReads() {
+  cyAccountingReadRevision += 1;
+  cyAccountingReadFlights.clear();
+}
+
+async function api(path, options = {}, timeoutMs = 12_000, readAttempt = 0) {
+  const method = String(options.method || 'GET').toUpperCase();
+  const shareRead = method === 'GET' && Object.keys(options).length === 0
+    && /^\/api\/(?:opening-balances|summaries\/frequent)\?/.test(path);
+  if (shareRead) {
+    const epoch = window.cyaccBookEpoch || '';
+    const key = `${epoch}:${timeoutMs}:${path}`;
+    if (cyAccountingReadFlights.has(key)) return cyAccountingReadFlights.get(key);
+    const revision = cyAccountingReadRevision;
+    const pending = requestApi(path, options, timeoutMs).then(data => {
+      if (revision === cyAccountingReadRevision && epoch === (window.cyaccBookEpoch || '')) return data;
+      if (readAttempt >= 1) throw new Error('資料已更新，請重新整理後再試。');
+      return api(path, options, timeoutMs, readAttempt + 1);
+    }).finally(() => {
+      if (cyAccountingReadFlights.get(key) === pending) cyAccountingReadFlights.delete(key);
+    });
+    cyAccountingReadFlights.set(key, pending);
+    return pending;
+  }
+  try {
+    return await requestApi(path, options, timeoutMs);
+  } finally {
+    if (!['GET', 'HEAD'].includes(method)) invalidateAccountingReads();
+  }
+}
+
+async function requestApi(path, options, timeoutMs) {
   const controller = new AbortController();
   let timeoutId;
   const request = Promise.resolve().then(async () => {

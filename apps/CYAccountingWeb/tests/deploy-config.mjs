@@ -26,8 +26,16 @@ try {
     CF_CYWEB_PORTAL_URL: 'https://portal.example.test/',
     CF_R2_BACKUP_BUCKET: 'cyaccounting-backup-ci',
     CF_BACKUP_TOPOLOGY: 'legacy_gcs',
+    CF_BACKUP_VERIFY_REPOSITORY_ID: '1',
     CF_CYACCOUNTINGWEB_CUSTOM_DOMAIN: 'acc.example.com'
   };
+  const releaseWorkflow = fs.readFileSync(path.resolve(PROJECT_ROOT, '../../.github/workflows/cyaccountingweb-release.yml'), 'utf8');
+  const releaseCiSection = releaseWorkflow.split('      - name: Prepare SQLite runtime and CI-only bundle config')[1]
+    ?.split('      - name: Package tracked public source')[0] || '';
+  for (const key of Object.keys(env)) {
+    assert.match(releaseCiSection, new RegExp('^\\s+' + key + ':', 'm'),
+      'Stable Release dry-run must provide canonical CI-only config key: ' + key);
+  }
   renderWrangler({ env, templatePath: TEMPLATE, outputPath: output });
   const renderedText = fs.readFileSync(output, 'utf8');
   const rendered = JSON.parse(renderedText);
@@ -47,8 +55,8 @@ try {
   assert.equal(rendered.vars.CYID_APPLICATION_ID, env.CF_CYID_APPLICATION_ID);
   assert.equal(rendered.vars.CYID_WORKSPACE_ID, env.CF_CYID_WORKSPACE_ID);
   assert.equal(rendered.vars.CYWEB_PORTAL_URL, env.CF_CYWEB_PORTAL_URL);
-  assert.deepEqual(rendered.assets.run_worker_first, ['/api/*', '/recovery', '/', '/index.html', '/login', '/login.html']);
-  assert.deepEqual(rendered.triggers.crons, ['30 19 * * *', '0 0 * * *']);
+  assert.deepEqual(rendered.assets.run_worker_first, ['/api/*', '/recovery', '/', '/index.html', '/login', '/login.html', '/auth/*']);
+  assert.deepEqual(rendered.triggers.crons, ['*/5 * * * *']);
   assert.equal(/__CF_[A-Z0-9_]+__/.test(renderedText), false);
 
   assert.throws(() => renderWrangler({ env: { ...env, CF_D1_DATABASE_ID: '' }, templatePath: TEMPLATE, outputPath: output }), /Missing required deployment variable/);

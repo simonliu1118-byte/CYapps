@@ -1,8 +1,59 @@
 # CYAccountingWeb 工作交接
 
-更新：2026/10/17（台灣時間）。描述正式狀態與驗收，永久規則依正式三層來源。
+更新：2026/12/07（台灣時間）。現行正式基準與交接摘要在本節；下列舊版段落全屬**歷史工作紀錄**，不代表目前部署狀態。永久規則依根 `REPOSITORY_RULES.md`、`REPO_POLICY.md` 及專案 `PROJECT_RULES.md`，本文件不另立規則。
 
-## 部署模式變更與下一次發布
+## 最新工作：V1.2.1 Build 1 待確認桌機介面返修
+
+摘要的「確認」使用獨立小按鈕，保留在待確認文字旁；科目及摘要標籤與欄位對齊記帳區 16px。沿用既有確認動作與權限；無 API 或資料庫變更。
+
+## V1.2.1 待確認桌機介面
+
+確認視窗補齊標題、表單與按鈕區內距；搜尋狀態橫跨摘要欄；列內確認改用文字按鈕。沿用原有 `ledger-tools.js`、CSS 與交易送出路徑，手機／平板操作入口不變，schema 維持 16。正式發布狀態以對應 Deploy Run 為準。
+
+## V1.2.0 改由 CY Web 登入（2026/11/23）
+
+使用者決定 CYACC 登入改走 CY Web 並移除舊登入頁（無備援）。新增 `src/sso.js`（state／返回路徑 cookie、callback、已登出頁）與 `identity-adapter.js` 的 `redeemSsoHandoff`；移除 `/login`、`POST /login`、`/api/auth/login`、密碼重設 API、`/api/auth/account-portal`、`public/login.*` 與其測試／部署檢查。Session cookie 屬性不變。測試：`tests/sso-login.mjs`、更新後的 `tests/cyid-integration.mjs`。**部署前置：先在 CY Web「系統登記 → 設定」登記 `https://<記帳系統公開網域>/auth/sso/callback`，再部署。**尚待：登記後以真實 CY Web 做端到端與各裝置（含平板 Safari）登入驗收。
+
+## V1.1.1 備份外部檢查與分時備援
+
+使用者 2026/11/05 明確授權 PR #596 合併部署。整合最新 V1.1.0 main，保留待確認功能及 schema 16；只有兩個驗證管道都異常才通知超管。正式發布版本改為 V1.1.1 Build 0，避免回退版本。詳細測試、用量與發布證據：[handoff](docs/handoff/BACKUP-EXTERNAL-FALLBACK-20261105.md)。PR #596 已合併，正式部署 42041834602 與首次外部試還原 42042206636 均成功；最新兩份 proof 完整回讀通過，健康 healthy。完整發布及用量證據見上述 handoff；分時備援正式 CPU 驗收仍待實際觸發。
+
+## 最新工作：V1.1.0 待確認流程／D1 schema 16
+
+待確認勾選、中央不限日期搜尋、摘要旁確認按鈕已實作。鎖帳例外僅允許確認待確認項目的科目／摘要，使用原子 batch 與 append-only 稽核；確認後恢復一般鎖帳規則。部分索引與 keyset 分頁不下載整本帳簿。詳細操作、owner、成本、備份相容及驗證見 [V1.1.0.txt](V1.1.0.txt)。PR #597 的搜尋數量移位一併整合。發布證據以同 SHA Production Deploy 與當次 PR 為準；尚待使用者真機驗收。
+
+以下為既有 V1.0.0 發行交接，依當時版本解讀。
+
+## V1.0.0 發行基準／D1 schema 15
+
+| 項目 | 現行證據或邊界 |
+| --- | --- |
+| 當前原始碼版本身分 | **V1.0.0 Build 0**，`VERSION=1.0.0`、`BUILD=0`；使用者明確授權 Major 升版。功能承接 [PR #584](https://github.com/simonliu1118-byte/CYapps/pull/584) 的 V0.25.18 Build 2 |
+| 已完成的上一代正式 source SHA | `5b3442db6cd716cf002c8c1e278d526f978dd07b`（V0.25.18 Build 2）；新 V1.0.0 必須使用合併後完整新 SHA |
+| 已驗證的前一代正式部署 | [GitHub Actions Run 41079799154](https://github.com/simonliu1118-byte/CYapps/actions/runs/41079799154)，V0.25.18 Build 2，`validate`／`deploy` 成功。V1.0.0 請以 [Production workflow](https://github.com/simonliu1118-byte/CYapps/actions/workflows/cyaccountingweb-deploy.yml) 查**同一新 SHA** 的 `deploy` 完成結果，不能沿用此舊 Run |
+| 資料庫結構 | schema **15**：0012 查詢索引、0013 期初快照、0014 螢光色、0015 標記位置；**V1.0.0 無新增 migration** |
+| Identity | CYACC consumer 1.0.6；CYID canonical contract 1.0.6、minimum 1.0.0；實際 provider runtime 不僅靠原始碼推定 |
+| Release 身分與來源 | V1.0.0 對應 `cyaccountingweb-v1.0.0`、`V1.0.0.txt` 與 [Stable Release workflow](https://github.com/simonliu1118-byte/CYapps/actions/workflows/cyaccountingweb-release.yml)；須先有同 SHA 的 Production deploy success，再執行 Release workflow。V1.0.0 成功建立後，依使用者授權移除舊 V0.22.15 Release 與其附件，但保留歷史 Git tag。此清理只適用此特定版本，不是通用自動清理政策 |
+| 共通規則 | AITeam 與 CYapps `REPOSITORY_RULES.md` 完全一致，`COMMON_RULES_VERSION=2.11.0` |
+| 人工驗收 | 使用者確認 V0.25.18 Build 2 的月份切換體感改善與遮罩呈現可維持現狀。此為人工回饋，**不是**量測耗時或所有裝置的完整回歸驗收 |
+| 備份／帳務運行健康 | 公開 GitHub CI、deploy 不等於每日排程及備份副本已驗收；最近排程、Cloudflare 資源及資料正確性需在受保護維運環境另行回讀 |
+
+### V1.0.0 發行範圍與驗證
+
+本次 Major 發行承接既有 V0.25.18 Build 2 UI、交易邏輯、schema 15 與備份格式 2；**不重設資料庫、不遷移帳務、不改版號之外的業務 API**。正式 Run／Release Tag 由 GitHub Actions 在 source 合併後產生，避免在同一 commit 文件內引用尚不存在的發行證據。實際發行狀態以 GitHub 對應 Run／Release 為權威，不得僅以本段主張上線。
+
+### 近期版本與主要交付
+
+- **V0.25.15**：備份視窗重新整理進度提示已進入後續正式版本；原先「待部署」的說明已過時，但網路失敗／實際備份健康仍需分別驗收。
+- **V0.25.17／[PR #581](https://github.com/simonliu1118-byte/CYapps/pull/581)**：桌機期初視窗精簡、輸入與新增交易後定位；[production run 41051857611](https://github.com/simonliu1118-byte/CYapps/actions/runs/41051857611) validate/deploy 成功。Windows Chrome 注音輸入與極端內容仍須真機驗收。
+- **V0.25.18／[PR #582](https://github.com/simonliu1118-byte/CYapps/pull/582)**：交易操作欄新增螢光橘／粉／黃／綠及取消，僅於文字上顯示網底，不改原始帳務欄位；D1 migration 0014，備份與舊 schema 相容。 [production run 41070786666](https://github.com/simonliu1118-byte/CYapps/actions/runs/41070786666) 成功。
+- **V0.25.18 Build 1／[PR #583](https://github.com/simonliu1118-byte/CYapps/pull/583)**：標記位置可選**科目或摘要**；已鎖帳月份可新增／改色／換位置／取消標記（presentation metadata 專用 API），但一般編輯與刪除仍被鎖帳保護，USER 仍唯讀。D1 migration 0015，舊 schema 6–14 備份預設摘要；[production run 41076639700](https://github.com/simonliu1118-byte/CYapps/actions/runs/41076639700) 成功。
+- **V0.25.18 Build 2／[PR #584](https://github.com/simonliu1118-byte/CYapps/pull/584)**：將桌機月份遮罩移至中間帳本不捲動的可視區，spinner 維持視野中央；精簡每筆標記渲染，未改動 D1／API／期初餘額或原查詢次序。[production run 41079799154](https://github.com/simonliu1118-byte/CYapps/actions/runs/41079799154) 成功。
+- **外觀**：CYACCweb 暫時固定淺色；深色模式與三態切換依 [TODO](TODO.md) 擱置，不能因與 CYWEB 同風格而擅自恢復。
+- **後續工作**：待驗收項目見 [TODO.md](TODO.md)，Backup 格式與相容性看 [BACKUP_ARCHITECTURE_HANDOFF.md](BACKUP_ARCHITECTURE_HANDOFF.md)，平板看 [docs/TABLET_UI_DESIGN.md](docs/TABLET_UI_DESIGN.md)。只有本節可當目前部署摘要。
+
+
+## 歷史：部署模式變更（保留當時記錄，現況以頂端為準）
 
 使用者於 2026/10/16 改採與 CY Web 相同的合併／發布分離：**本批合併後 main 不再自動部署**。PR 保留自動驗證；Work 在收到當次發布指示後，將 `deploy/cyaccountingweb-production` 前進到已審核的當前 main，或從 main dispatch `cyaccountingweb-deploy.yml`，才會上線。完整指令、GitHub UI 備援與成功判定統一看 [README 正式部署操作](README.md#正式部署操作)，避免後續只合併 PR 卻誤以為已部署。
 
@@ -12,7 +63,7 @@ AITeam `docs/infrastructure/CLOUDFLARE_CONSOLIDATION_PLAN.md` 於 2026/10/12 記
 
 這次只調整部署流程與文件，產品仍為 V0.25.5。既有下列 main 自動部署 run 均是**舊模式的歷史驗收證據**；本次 PR 本身不部署網站，首次新模式的實際發布仍待當次發布指示與成功 run 回讀。
 
-## 正式基準及驗證
+## 歷史：V0.25.5 基準及驗證
 
 | 項目 | 已確認狀態 |
 | --- | --- |

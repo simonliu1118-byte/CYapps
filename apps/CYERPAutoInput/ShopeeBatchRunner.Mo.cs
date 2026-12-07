@@ -89,6 +89,25 @@ internal sealed partial class ShopeeBatchRunner
         return result;
     }
 
+    /// <summary>
+    /// F8 on an MO店+ order with no export kept (user, 2026-11-04): only 我的訂單 › 配送中 ›
+    /// 匯出報表 into <paramref name="folder"/>, in a Chrome window of its own. The .xls saved.
+    /// </summary>
+    public async Task<string> ExportMoShippedAsync(string folder, Action<string> status)
+    {
+        _pageTabs = true;
+        Directory.CreateDirectory(folder);
+        status("MO店+ 訂單頁讀取輸入：開啟 Chrome…");
+        await OpenWindowAsync(MoUrl);
+        var (first, _) = await WaitAsync("MO店+ 店+管理系統", 40, s => MoBatchScreens.SignedIn(s.Boxes) || s.Boxes.Any(b => b.Text.Contains("登入", StringComparison.Ordinal)) ? s : null);
+        var signedIn = MoBatchScreens.SignedIn(first.Boxes);
+        first.Dispose();
+        if (!signedIn) throw new ShopeeBatchStop("MO店+ 後台還沒登入：請在這個 Chrome 視窗登入後再按一次 F8。");
+        status("MO店+ 訂單頁讀取輸入：匯出配送中訂單…");
+        await OpenMyOrdersAsync("配送中");
+        return await ExportAsync(folder, "配送中訂單");
+    }
+
     /// <summary>訂單 › 訂單管理 › E001訂單管理 › 我的訂單, the tab, 處理提醒 全部, 配送方式 全部.</summary>
     private async Task OpenMyOrdersAsync(string tab)
     {
@@ -122,8 +141,21 @@ internal sealed partial class ShopeeBatchRunner
             {
                 // The header (店+管理系統, 登出) shows before the menu does (user LOG 2026-10-20: 18
                 // lines read 2 seconds after opening, 「訂單」 not there yet): the menu is waited for.
-                var (shown, menuTop) = await WaitAsync("MO店+ 後台上方的「訂單」選單", 30,
-                    s => s.Boxes.Where(b => b.Text.Trim() == "訂單").OrderBy(b => b.Top).FirstOrDefault());
+                // User LOG 2026-12-04: the first page of the day gave Chrome no page text and the
+                // menu was not seen in 30 s; the page is reloaded once and waited for again.
+                static OcrBox? Menu(Screen s) => s.Boxes.Where(b => b.Text.Trim() == "訂單").OrderBy(b => b.Top).FirstOrDefault();
+                var (early, earlyTop) = await WaitOrNullAsync(25, Menu);
+                Screen shown;
+                OcrBox menuTop;
+                if (early is not null && earlyTop is not null) (shown, menuTop) = (early, earlyTop);
+                else
+                {
+                    early?.Dispose();
+                    _log.Warn("mo-batch", "「訂單」 menu not seen in 25 s; F5");
+                    Keys("F5", NativeMethods.VK_F5);
+                    await Task.Delay(1500, _token);
+                    (shown, menuTop) = await WaitAsync("MO店+ 後台上方的「訂單」選單", 30, Menu);
+                }
                 using (shown) Click(shown, menuTop, "訂單");
                 await Task.Delay(1200, _token);
                 continue;

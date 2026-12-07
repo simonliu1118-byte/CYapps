@@ -55,7 +55,7 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: "10.0.x"
+          dotnet-version: "10.0.402"
 
       - name: Set up Python for public artifact safety scan
         uses: actions/setup-python@v7
@@ -124,6 +124,11 @@ jobs:
             if ($process.ExitCode -ne 0) {
               $startupLog = Join-Path $smokeRoot "CYInvoice/Logs/startup-error.log"
               if (Test-Path -LiteralPath $startupLog -PathType Leaf) { Get-Content -LiteralPath $startupLog | Write-Error }
+              $stageLog = Join-Path $smokeRoot "CYInvoice/log/startup-smoke-stage.log"
+              if (Test-Path -LiteralPath $stageLog -PathType Leaf) {
+                Write-Host "Packaged startup stages:"
+                Get-Content -LiteralPath $stageLog
+              }
               throw "Packaged CYInvoice startup smoke test failed with exit code $($process.ExitCode)"
             }
           }

@@ -34,9 +34,36 @@ internal sealed class ImportConfirmationForm : Form
     private readonly InvoiceService service;
     private readonly Action recordsChanged;
     private readonly Func<CancellationToken, Task<IReadOnlyList<Entry>>> loadOrders;
+    private readonly Func<Task>? prepareImport;
     private readonly CancellationTokenSource lifetime = new();
     private readonly List<Entry> entries = [];
     private readonly DataGridView grid = UiControls.Grid();
+    private readonly Panel gridHost = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
+    private readonly Panel importOverlay = new()
+    {
+        Size = new Size(388, 112),
+        BackColor = Color.White,
+        BorderStyle = BorderStyle.FixedSingle,
+        Visible = false,
+    };
+    private readonly BusySpinner importSpinner = new();
+    private readonly Label importTitle = new()
+    {
+        Text = "匯入處理中",
+        Font = new Font("Microsoft JhengHei UI", 13F, FontStyle.Bold),
+        ForeColor = Color.FromArgb(31, 41, 55),
+        TextAlign = ContentAlignment.MiddleLeft,
+        Dock = DockStyle.Fill,
+    };
+    private readonly Label importDetail = new()
+    {
+        Text = "正在讀取與整理 Excel，請稍候…",
+        Font = new Font("Microsoft JhengHei UI", 9.5F),
+        ForeColor = Color.FromArgb(102, 112, 133),
+        TextAlign = ContentAlignment.MiddleLeft,
+        Dock = DockStyle.Fill,
+        AutoEllipsis = true,
+    };
     private readonly TextBox buyerBan = UiControls.TextBox(8);
     private readonly BuyerNameField buyerNameField = new(200);
     private TextBox buyerName => buyerNameField;
@@ -73,15 +100,16 @@ internal sealed class ImportConfirmationForm : Form
         LocalRepository repository,
         InvoiceService service,
         Action recordsChanged,
-        Func<CancellationToken, Task<IReadOnlyList<Entry>>> loadOrders)
+        Func<CancellationToken, Task<IReadOnlyList<Entry>>> loadOrders,
+        Func<Task>? prepareImport = null)
     {
         this.source = source;
         this.repository = repository;
         this.service = service;
         this.recordsChanged = recordsChanged;
         this.loadOrders = loadOrders;
+        this.prepareImport = prepareImport;
         digiwinMode = source == InvoiceSources.Digiwin;
-        Text = $"CYInvoice｜{source} 開立發票匯入確認｜{EnvironmentName()}";
         Font = new Font("Microsoft JhengHei UI", 10F);
         StartPosition = FormStartPosition.CenterParent;
         MinimumSize = new Size(1080, digiwinMode ? 640 : 610);
@@ -89,6 +117,7 @@ internal sealed class ImportConfirmationForm : Form
         FormBorderStyle = FormBorderStyle.Sizable;
         MaximizeBox = true;
         BuildLayout();
+        ApplyEnvironment();
         ConfigureEvents();
         Shown += async (_, _) => await LoadAsync();
     }
@@ -118,7 +147,8 @@ internal sealed class ImportConfirmationForm : Form
         LocalRepository repository,
         InvoiceService service,
         Action recordsChanged,
-        string filePath) =>
+        string filePath,
+        Func<Task> prepareImport) =>
         new(InvoiceSources.Coupang, repository, service, recordsChanged, async cancellationToken =>
         {
             var orders = await PlatformImportReader.ReadCoupangExportAsync(filePath, cancellationToken);
@@ -132,13 +162,14 @@ internal sealed class ImportConfirmationForm : Form
                 ApplyBuyerName = value => order.BuyerName = value,
                 IssueAsync = (lookup, token) => service.IssueCoupangWithLookupAsync(order, lookup, token),
             }).ToArray();
-        });
+        }, prepareImport);
 
     public static ImportConfirmationForm ForDigiwin(
         LocalRepository repository,
         InvoiceService service,
         Action recordsChanged,
-        string filePath) =>
+        string filePath,
+        Func<Task> prepareImport) =>
         new(InvoiceSources.Digiwin, repository, service, recordsChanged, async cancellationToken =>
         {
             var order = await PlatformImportReader.ReadDigiwinExportAsync(filePath, cancellationToken);
@@ -162,7 +193,14 @@ internal sealed class ImportConfirmationForm : Form
                     IssueAsync = (lookup, token) => service.IssueDigiwinWithLookupAsync(order, lookup, token),
                 },
             ];
-        });
+        }, prepareImport);
+
+    private void ApplyEnvironment()
+    {
+        Text = $"CYInvoice｜{source} 開立發票匯入確認｜{EnvironmentName()}";
+        issue.Text = IssueButtonCaption();
+        UiControls.ApplyIssueButtonTheme(issue, IsProductionEnvironment());
+    }
 
     private void BuildLayout()
     {
@@ -185,9 +223,7 @@ internal sealed class ImportConfirmationForm : Form
         heading.Controls.Add(UiControls.Label("請先逐張核對；取消、未勾選或資料有問題的訂單都不會送出。"), 1, 0);
 
         ConfigureGrid();
-        issue.Text = IssueButtonCaption();
-        UiControls.ApplyIssueButtonTheme(issue,
-            repository.Settings.LoadOrCreate().Environment == Environments.Production);
+        ConfigureImportOverlay();
         var editor = digiwinMode ? BuildDigiwinEditor() : BuildStandardEditor();
 
         ConfigureSummary();
@@ -202,7 +238,7 @@ internal sealed class ImportConfirmationForm : Form
         actions.Resize += (_, _) => PositionActions();
 
         root.Controls.Add(heading, 0, 0);
-        root.Controls.Add(grid, 0, 1);
+        root.Controls.Add(gridHost, 0, 1);
         root.Controls.Add(editor, 0, 2);
         root.Controls.Add(summary, 0, 3);
         root.Controls.Add(progressArea, 0, 4);
@@ -210,6 +246,39 @@ internal sealed class ImportConfirmationForm : Form
         Controls.Add(root);
         originalBuyerReference.Resize += (_, _) => UpdateOriginalReferenceTooltip();
         PositionActions();
+    }
+
+    private void ConfigureImportOverlay()
+    {
+        gridHost.Controls.Add(grid);
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(16, 12, 16, 12),
+            Margin = Padding.Empty,
+            ColumnCount = 2,
+            RowCount = 2,
+        };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 64));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 43));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        importSpinner.Anchor = AnchorStyles.None;
+        layout.Controls.Add(importSpinner, 0, 0);
+        layout.SetRowSpan(importSpinner, 2);
+        layout.Controls.Add(importTitle, 1, 0);
+        layout.Controls.Add(importDetail, 1, 1);
+        importOverlay.Controls.Add(layout);
+        gridHost.Controls.Add(importOverlay);
+        gridHost.Resize += (_, _) => CenterImportOverlay();
+        CenterImportOverlay();
+    }
+
+    private void CenterImportOverlay()
+    {
+        importOverlay.Location = new Point(
+            Math.Max(0, (gridHost.ClientSize.Width - importOverlay.Width) / 2),
+            Math.Max(0, (gridHost.ClientSize.Height - importOverlay.Height) / 2));
     }
 
     private Control BuildStandardEditor()
@@ -438,9 +507,20 @@ internal sealed class ImportConfirmationForm : Form
 
     private async Task LoadAsync()
     {
-        SetBusy(true, $"正在唯讀解析 {source} 原始 Excel…");
+        var readMessage = $"正在唯讀解析 {source} 原始 Excel…";
+        SetBusy(true, prepareImport is null ? readMessage : "正在確認公司設定與連線…");
+        // Shown runs before the first WM_PAINT; paint the waiting state now so it is
+        // visible during the whole load, including any synchronous start of the work.
+        Refresh();
         try
         {
+            if (prepareImport is not null)
+            {
+                await prepareImport();
+                if (closing) return;
+                ApplyEnvironment();
+                SetBusy(true, readMessage);
+            }
             entries.AddRange(await loadOrders(lifetime.Token));
             if (closing) return;
             if (entries.Count == 0) throw new InvalidDataException("Excel 沒有可匯入的訂單");
@@ -456,11 +536,13 @@ internal sealed class ImportConfirmationForm : Form
                 buyerName.Focus();
             }
         }
-        catch (OperationCanceledException) when (closing)
+        catch (OperationCanceledException diagnosticError1) when (closing)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError1,"ImportConfirmationForm");
         }
         catch (Exception error)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"ImportConfirmationForm");
             var actual = ExcelComRows.Unwrap(error);
             WriteImportError(actual);
             SetBusy(false, "匯入失敗：" + ShortError(actual));
@@ -472,13 +554,14 @@ internal sealed class ImportConfirmationForm : Form
     {
         try
         {
-            var directory = Path.Combine(AppContext.BaseDirectory, "Logs");
+            var directory = CYInvoice.Core.Storage.IssueDiagnosticLog.LogDirectory(Path.Combine(AppContext.BaseDirectory, "Data"));
             Directory.CreateDirectory(directory);
             var record = $"[{DateTimeOffset.Now:O}] {source} 匯入失敗{Environment.NewLine}{error}{Environment.NewLine}{Environment.NewLine}";
             File.AppendAllText(Path.Combine(directory, "import-error.log"), record);
         }
-        catch (Exception)
+        catch (Exception diagnosticError2)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError2,"ImportConfirmationForm");
         }
     }
 
@@ -490,6 +573,7 @@ internal sealed class ImportConfirmationForm : Form
             lifetime.Token.ThrowIfCancellationRequested();
             var entry = entries[index];
             progressText.Text = $"正在查詢公司統編與準備逐張確認資料…（{index + 1}/{entries.Count}）";
+            importDetail.Text = progressText.Text;
             if (!entry.Company)
             {
                 if (digiwinMode)
@@ -518,7 +602,8 @@ internal sealed class ImportConfirmationForm : Form
                     result = (await service.LookupBuyerNameAsync(ban, timeout.Token), null);
                 }
                 catch (Exception error)
-                {
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"ImportConfirmationForm");
                     result = (new NameLookup(), error);
                 }
                 cache.Add(ban, result);
@@ -588,6 +673,7 @@ internal sealed class ImportConfirmationForm : Form
         }
         catch (Exception caught)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(caught,"ImportConfirmationForm");
             lookup = new NameLookup();
             error = caught;
         }
@@ -657,6 +743,7 @@ internal sealed class ImportConfirmationForm : Form
         }
         catch (Exception caught)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(caught,"ImportConfirmationForm");
             lookup = new NameLookup();
             error = caught;
         }
@@ -747,22 +834,25 @@ internal sealed class ImportConfirmationForm : Form
                 success += result.Opened ? 1 : 0;
                 failed += result.Opened ? 0 : 1;
             }
-            catch (UnknownInvoiceResultException)
-            {
+            catch (UnknownInvoiceResultException diagnosticError3)
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError3,"ImportConfirmationForm");
                 entry.Selected = false;
                 entry.Finished = true;
                 entry.Status = "開立結果待確認，禁止重送";
                 failed++;
             }
-            catch (LocalPersistenceException)
-            {
+            catch (LocalPersistenceException diagnosticError4)
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError4,"ImportConfirmationForm");
                 entry.Selected = false;
                 entry.Finished = true;
                 entry.Status = "已開立；本機保存失敗";
                 failed++;
             }
             catch (Exception error)
-            {
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"ImportConfirmationForm");
                 entry.Selected = false;
                 entry.Status = StatusForIssueError(error);
                 failed++;
@@ -828,7 +918,9 @@ internal sealed class ImportConfirmationForm : Form
     {
         if (!entry.Company) return new InvoiceTotals(entry.TotalAmount, 0, entry.TotalAmount);
         try { return InvoiceCalculator.CalculateTotals(entry.Items, companyBuyer: true, pricesExcludeTax: false); }
-        catch { return new InvoiceTotals(0, 0, entry.TotalAmount); }
+        catch (Exception diagnosticError5)
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError5,"ImportConfirmationForm"); return new InvoiceTotals(0, 0, entry.TotalAmount); }
     }
 
     private void SelectionChanged(int rowIndex, int columnIndex)
@@ -934,6 +1026,19 @@ internal sealed class ImportConfirmationForm : Form
         cancel.Enabled = !busy || !issuing;
         progress.Visible = busy;
         progressText.Text = message;
+        var importing = busy && !issuing;
+        importDetail.Text = message;
+        importOverlay.Visible = importing;
+        if (importing)
+        {
+            CenterImportOverlay();
+            importOverlay.BringToFront();
+            importSpinner.Start();
+        }
+        else
+        {
+            importSpinner.Stop();
+        }
         if (!busy) progress.Style = ProgressBarStyle.Blocks;
         else { progress.Style = ProgressBarStyle.Marquee; progress.MarqueeAnimationSpeed = 40; }
         UpdateEditorAvailability();
@@ -976,6 +1081,21 @@ internal sealed class ImportConfirmationForm : Form
 
     private static string IssueButtonCaption(bool production) => production ? "確認開立" : "確認測試開立";
 
+    private static void VerifyImportIndicator(ImportConfirmationForm form)
+    {
+        if (form.importOverlay.Parent != form.gridHost ||
+            form.importTitle.Text != "匯入處理中")
+            throw new InvalidOperationException("匯入等待畫面未放置於清單中央");
+        form.SetBusy(true, "正在唯讀解析 Excel…");
+        if (!form.importSpinner.IsSpinning || form.importDetail.Text != "正在唯讀解析 Excel…" ||
+            form.issue.Enabled)
+            throw new InvalidOperationException("匯入等待動畫、文字或防止提前開立的狀態不正確");
+        form.importSpinner.Advance();
+        form.SetBusy(false, string.Empty);
+        if (form.importSpinner.IsSpinning)
+            throw new InvalidOperationException("匯入結束後未停止轉圈圈動畫");
+    }
+
     internal static void VerifySmokeLayout(LocalRepository repository, InvoiceService service)
     {
         using var form = new ImportConfirmationForm(
@@ -988,6 +1108,14 @@ internal sealed class ImportConfirmationForm : Form
         form.PerformLayout();
         form.RefreshSummary();
         form.PositionActions();
+        VerifyImportIndicator(form);
+        using (var coupangForm = new ImportConfirmationForm(
+            InvoiceSources.Coupang, repository, service, () => { },
+            _ => Task.FromResult<IReadOnlyList<Entry>>([])))
+        {
+            coupangForm.CreateControl();
+            VerifyImportIndicator(coupangForm);
+        }
 
         if (IssueButtonCaption(false) != "確認測試開立" || IssueButtonCaption(true) != "確認開立" ||
             form.issue.Text.Contains('張'))
@@ -1011,6 +1139,7 @@ internal sealed class ImportConfirmationForm : Form
             _ => Task.FromResult<IReadOnlyList<Entry>>([]));
         digiwinForm.CreateControl();
         digiwinForm.PerformLayout();
+        VerifyImportIndicator(digiwinForm);
         if (digiwinForm.buyerBan.BorderStyle != digiwinForm.buyerNameField.BorderStyle ||
             Math.Abs(digiwinForm.buyerBan.Height - digiwinForm.buyerNameField.Height) > 1 ||
             digiwinForm.buyerBan.Margin != digiwinForm.buyerNameField.Margin)

@@ -130,14 +130,16 @@ test('remote audit orchestration is read-only, private and refuses stale config 
   }
 });
 
-test('workflow has no original-provider secret, migration or authority write and defaults to preflight', () => {
-  const workflow = fs.readFileSync(path.join(root, '../..', '.github/workflows/cycloudidentity-deploy.yml'), 'utf8');
-  const deployment = workflow.split('  deploy-development:')[1];
-  assert.match(workflow, /default: preflight/);
-  assert.match(workflow, /group: cycloudidentity-development\n  cancel-in-progress: false/);
-  assert.match(deployment, /CYID_D1_DATABASE_ID: \$\{\{ vars\.CYID_D1_DATABASE_ID \}\}/);
-  assert.doesNotMatch(deployment, /secret put|migrations apply|CYID_OTP_PEPPER|CYID_BOOTSTRAP_SECRET|CYID_BREVO_API_KEY|CYID_RESEND_API_KEY/);
-  const guards = deployment.match(/if: \(github\.event_name == 'push' && github\.ref == 'refs\/heads\/deploy\/cycloudidentity-development'\) \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.mode == 'upgrade'\)/g);
-  assert.equal(guards.length, 2);
-  assert.match(deployment, /if: always\(\)/);
+test('development CYID workflow is gone; PR validation keeps migrations and bundle checks', () => {
+  const workflows = path.join(root, '../..', '.github/workflows');
+  assert.equal(fs.existsSync(path.join(workflows, 'cycloudidentity-deploy.yml')), false);
+  assert.equal(fs.existsSync(path.join(workflows, 'cycloudidentity-production.yml')), false);
+  const check = fs.readFileSync(path.join(workflows, 'cycloudidentity-check.yml'), 'utf8');
+  assert.match(check, /\n  pull_request:/);
+  assert.match(check, /wrangler d1 migrations apply DB --local/);
+  assert.match(check, /wrangler deploy --dry-run/);
+  assert.doesNotMatch(check, /secrets\.|--remote|wrangler deploy(?! --dry-run)/);
+  const production = fs.readFileSync(path.join(workflows, 'cycloudidentity-production-deploy.yml'), 'utf8');
+  assert.doesNotMatch(production, /secrets\.CYID_WORKER_NAME|DEV_CYID_WORKER_NAME|productionWorkerName/);
+  assert.match(production, /resolveProductionWorkerName/);
 });

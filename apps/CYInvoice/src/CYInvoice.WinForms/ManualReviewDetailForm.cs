@@ -1,3 +1,5 @@
+using CYInvoice.Core;
+
 namespace CYInvoice.WinForms;
 
 internal enum ManualReviewDetailAction
@@ -11,15 +13,9 @@ internal enum ManualReviewDetailAction
 
 internal sealed class ManualReviewDetailForm : Form
 {
-    private readonly TableLayoutPanel details = new()
-    {
-        Dock = DockStyle.Top,
-        AutoSize = true,
-        ColumnCount = 2,
-        RowCount = 0,
-        Margin = Padding.Empty,
-    };
-
+    private ScrollableControl content = null!;
+    private readonly bool allowanceDetails;
+    private TableLayoutPanel layout = null!;
     public ManualReviewDetailForm(
         string title,
         IEnumerable<KeyValuePair<string, string>> rows,
@@ -27,34 +23,32 @@ internal sealed class ManualReviewDetailForm : Form
         bool allowCancelReturn = false,
         bool allowAdministrativeClose = false,
         bool primaryDanger = false,
-        string secondaryActionText = "")
+        string secondaryActionText = "",
+        IReadOnlyList<InvoiceItem>? originalItems = null,
+        IReadOnlyList<BusinessDetailTable>? tables = null,
+        bool allowanceDetails = false)
     {
         Text = title;
         StartPosition = FormStartPosition.CenterParent;
-        ClientSize = new Size(570, 430);
-        MinimumSize = new Size(500, 360);
+        this.allowanceDetails=allowanceDetails;
+        ClientSize = allowanceDetails ? new Size(840,700) : new Size(700,640);
+        MinimumSize = allowanceDetails ? new Size(720,500) : new Size(500,360);
         ShowInTaskbar = false;
         ShowIcon = false;
         Font = new Font("Microsoft JhengHei UI", 10F);
 
-        details.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
-        details.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        foreach (var row in rows) AddRow(row.Key, row.Value);
-
-        var scroller = new Panel
-        {
-            Dock = DockStyle.Fill,
-            AutoScroll = true,
-            BorderStyle = BorderStyle.FixedSingle,
-            BackColor = Color.White,
-            Padding = new Padding(10),
-            Margin = Padding.Empty,
-        };
-        scroller.Controls.Add(details);
+        var fields = rows.ToArray();
+        var allTables = (tables ?? []).ToList();
+        if (originalItems is not null) {
+            fields = fields.Where(row => row.Key != "原發票商品").ToArray();
+            allTables.Insert(0, BusinessDetailControl.Products("原發票商品", originalItems));
+        }
+        content = CreateContent(fields,allTables);
 
         var close = UiControls.StandardButton("關閉");
         close.Width = 96;
         close.DialogResult = DialogResult.Cancel;
+        if(allowanceDetails)Shown+=(_,_)=>close.Focus();
         var actions = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
@@ -83,10 +77,17 @@ internal sealed class ManualReviewDetailForm : Form
         {
             var useDangerStyle = primaryDanger ||
                                  string.Equals(primaryActionText, "已人工處理", StringComparison.Ordinal);
-            var primary = useDangerStyle
+            var primary = allowanceDetails && !useDangerStyle ? UiControls.PrimaryIssueButton() : useDangerStyle
                 ? UiControls.DangerButton(primaryActionText)
                 : UiControls.StandardButton(primaryActionText);
             primary.Width = primaryActionText.Length >= 7 ? 132 : 112;
+            if(allowanceDetails) {
+                primary.Text=primaryActionText;
+                primary.Font=Font;
+                primary.Height=UiControls.StandardButtonHeight;
+                primary.Margin=new Padding(6,2,6,2);
+                if(primary is PrimaryActionButton themed)themed.SetEnvironment(true);
+            }
             primary.TabIndex = 0;
             primary.Click += (_, _) => Complete(ManualReviewDetailAction.Primary);
             actions.Controls.Add(primary);
@@ -99,7 +100,7 @@ internal sealed class ManualReviewDetailForm : Form
             actions.Controls.Add(secondary);
         }
         actions.Controls.Add(close);
-        actions.SizeChanged += (_, _) => CenterActions(actions);
+        actions.SizeChanged += (_, _) => CenterActions(actions,allowanceDetails);
 
         var root = new TableLayoutPanel
         {
@@ -110,7 +111,8 @@ internal sealed class ManualReviewDetailForm : Form
         };
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
-        root.Controls.Add(scroller, 0, 0);
+        layout = root;
+        root.Controls.Add(content, 0, 0);
         root.Controls.Add(actions, 0, 1);
         Controls.Add(root);
         AcceptButton = null;
@@ -119,6 +121,18 @@ internal sealed class ManualReviewDetailForm : Form
 
     public ManualReviewDetailAction SelectedAction { get; private set; }
 
+    public void UpdateContent(IReadOnlyList<KeyValuePair<string,string>> fields,IReadOnlyList<BusinessDetailTable> tables)
+    {
+        var position=content.AutoScrollPosition;
+        layout.SuspendLayout();
+        layout.Controls.Remove(content);
+        content.Dispose();
+        content=CreateContent(fields,tables);
+        layout.Controls.Add(content,0,0);
+        layout.ResumeLayout(true);
+        content.AutoScrollPosition=new Point(-position.X,-position.Y);
+    }
+
     private void Complete(ManualReviewDetailAction action)
     {
         SelectedAction = action;
@@ -126,31 +140,12 @@ internal sealed class ManualReviewDetailForm : Form
         Close();
     }
 
-    private void AddRow(string label, string value)
-    {
-        var row = details.RowCount++;
-        details.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        details.Controls.Add(new Label
-        {
-            Text = label,
-            AutoSize = true,
-            Margin = new Padding(0, 2, 8, 2),
-            Font = new Font(Font, FontStyle.Bold),
-            ForeColor = Color.FromArgb(70, 70, 70),
-        }, 0, row);
-        details.Controls.Add(new Label
-        {
-            Text = string.IsNullOrWhiteSpace(value) ? "－" : value.Trim(),
-            AutoSize = true,
-            MaximumSize = new Size(400, 0),
-            Margin = new Padding(0, 2, 0, 2),
-            ForeColor = SystemColors.ControlText,
-        }, 1, row);
-    }
+    private ScrollableControl CreateContent(IReadOnlyList<KeyValuePair<string,string>> fields,IReadOnlyList<BusinessDetailTable> tables) =>
+        allowanceDetails ? new AllowanceDetailControl(fields,tables) : new BusinessDetailControl(fields,tables);
 
-    private static void CenterActions(FlowLayoutPanel panel)
+    private static void CenterActions(FlowLayoutPanel panel,bool alignRight)
     {
         var contentWidth = panel.Controls.Cast<Control>().Sum(control => control.Width + control.Margin.Horizontal);
-        panel.Padding = new Padding(Math.Max(0, (panel.ClientSize.Width - contentWidth) / 2), 4, 0, 0);
+        panel.Padding = new Padding(Math.Max(0, (panel.ClientSize.Width - contentWidth) / (alignRight?1:2)), 4, 0, 0);
     }
 }

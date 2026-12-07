@@ -1,5 +1,53 @@
 # CYApps Governance Changelog
 
+## 2.3.68 — 2026/11/29
+
+- CYPriceDesk 增加由 GitHub Connector 更新發布分支的入口。部署由使用者授權，以非強制快轉更新 `deploy/cypricedesk-production`。執行前驗證來源為當前 `main`，完成後驗證公開版本資訊。不變更 App 版本。CYID Consumer Impact: NONE。
+
+## 2.3.67 — 2026/11/27
+
+- CYPriceDesk `PROJECT_RULES.md` 新增 Grok Bot 機器寫入例外（使用者 2026-11-27，設計見 `apps/CYPriceDesk/docs/GROK_BOT_DESIGN.md`）：Grok 以專屬機器憑證只能寫 Grok 任務與待確認資料，正式資料仍須由使用者同意後以 CYID principal 寫入；機器寫入照樣寫 audit，操作者記為固定機器身分。機器憑證與 webhook 金鑰只存在 Worker secret。不變更 App 版本。CYID Consumer Impact: NONE。
+
+## 2.3.66 — 2026/11/23
+
+- CYPriceDesk、CYAccountingWeb 的 `PROJECT_RULES.md` 改為「登入一律經 CY Web 入口（SSO），App 不再有自己的登入頁、改密碼、首次登入與忘記密碼」（使用者 2026-11-23：不保留備用，直接切換並移除舊登入）。部署前須先在 CY Web 登記各 App 的登入回跳網址。CYID Consumer Impact: NONE。
+
+## 2.3.65 — 2026/11/18
+
+- CY Web 鏡像的 CYID 契約文件（`CONSUMER_SYNC_MANIFEST.json` 所列）變更後，須同輪在 chihyuan-web 同步鏡像；`cyweb-consumer-check.yml` 在這些檔案變更時提醒（起因：#632 補寫 CYID `ARCHITECTURE.md` 後，CY Web 所有 PR 的 Governance Check 因鏡像不一致而失敗）。CYID Consumer Impact: NONE。
+
+## 2.3.64 — 2026/11/18
+
+- 部署維運規則（使用者 2026-11-18：「之後不想再碰到這類問題」）。`REPO_POLICY.md` 新增：不得以命名慣例推導資源；刪除 Cloudflare 資源時同輪清掉所有引用；跨 App／跨 repo 的測試觸發路徑；共用 provider 設定的命名；部署流程變更須實際部署並比對 log。
+- 新增 `cyweb-consumer-check.yml`：CY Web 部署時引用的 CYID 正式核對程式變更時，以 PR 版本跑 CY Web 的依賴測試（起因：#630 移除開發版部署時，依賴它的 CYInvoice 測試未被觸發，#631 修正）。CYID Consumer Impact: NONE。
+
+## 2.3.63 — 2026/11/18
+
+- CYID 命名整理第一步（使用者 2026-11-18）：CYID 正式版名稱推導（CYAccountingWeb `resolve-cyid-production-runtime.mjs`、CYCloudIdentity `render-production-config.mjs`）可直接接受正式名稱（`-prod`／`-production` 原樣使用），開發版名稱仍相容；之後解析出的 Worker 仍須驗證為正式版。
+- 開發版 CYID（Worker 與 D1）已於 2026-10-29 清除：`cycloudidentity-deploy.yml` 只保留 PR 驗證，移除部署與預檢；正式版部署不再讀 `CYID_D1_DATABASE_ID`（原用於與已刪除的開發 D1 做隔離比對）。CYID Consumer Impact: NONE。
+
+## 2.3.62 — 2026/11/17
+
+- 公開 repo 的 Actions log 會在 `::add-mask::` 之前明文印出 job 層 `env`，GitHub variables 傳入的部署識別碼因此外洩。`REPO_POLICY.md` 新增規則：deploy workflow 不得經由 GitHub variables 傳遞部署識別碼，須部署時從 Cloudflare 解析並先遮蔽，或改用 secrets。
+- 新增共用解析器 `.github/scripts/resolve-deploy-runtime.mjs`（含測試與 `deploy-resolver-check.yml`），CYPriceDesk、CYAccountingWeb 部署改用；CYID 的 `CYID_D1_DATABASE_ID` 由 variable 改為 secret（CYID Consumer Impact: NONE，consumer 契約、API 與版本不變）。不變更任何 App 版本（使用者 2026-11-17）。
+
+## 2.3.61 — 2026/11/17
+
+- CYPriceDesk 專案規則配合 V1.4.0 改版：移除手動價格紀錄與 CSV 後，共用實作改為 `public/compare.js`（比價、注意度、手動比價計入、走勢圖資料）與 `public/catalog-core.js`（規格解析）；業務授權文字改為追蹤商品、售價、手動比價與判斷，授權範圍不變（使用者 2026-11-16、11-17）。
+- 專案定位由「原型」改為已上線、內部使用。僅更新 CYPriceDesk 專案規則，不變更其他 App。
+
+## 2.3.60 — 2026/11/16
+
+- CYPriceDesk 改為 Cloudflare Workers＋Static Assets＋D1，採用 CYID consumer standard（non-core consumer）。
+- 業務授權：價格紀錄全站一份；有 Application Access 者皆可查價與編輯，所有寫入留 append-only audit（使用者 2026-11-16）。
+- 部署採合併與發布分離，deployment-specific 值由 Deployment Environment 注入。僅更新 CYPriceDesk 專案規則，不變更其他 App。
+
+## 2.3.59 — 2026/11/05
+
+- CYEnvelope 改以 C#／WPF（.NET 10）為唯一維護主線，停止開發 Go／Win32 V0.1.x；以 V0.3.0 + BUILD 為後續版本基準，合併原始碼不等於正式 Release。
+- 明確定義 Windows x64 portable package、3 天 CI Artifact 與視覺／實機試印驗證要求；字體由每個信封格式分別保存，預覽與列印使用同一設定，內建字體依固定來源與 SHA-256 驗證，不將字體 binary 納入 Git。
+- 僅更新 CYEnvelope 專案規則，不變更其他 App 的永久規則。
+
 ## 2.3.58 — 2026/10/29
 
 - CYERPAutoQuery 依 WO-1.3.0 使用者核准，於只讀原則中限定開放庫存盤點寫回：

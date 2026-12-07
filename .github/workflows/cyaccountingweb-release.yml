@@ -77,8 +77,10 @@ jobs:
           CF_IDENTITY_SERVICE: cyidentity-ci-placeholder
           CF_CYID_APPLICATION_ID: CYACC_CI
           CF_CYID_WORKSPACE_ID: workspace-ci-placeholder
+          CF_CYWEB_PORTAL_URL: https://portal.example.test/
           CF_R2_BACKUP_BUCKET: cyaccounting-backup-ci
           CF_BACKUP_TOPOLOGY: legacy_gcs
+          CF_BACKUP_VERIFY_REPOSITORY_ID: "1"
           CF_CYACCOUNTINGWEB_CUSTOM_DOMAIN: acc.example.com
         run: |
           node scripts/prepare-sqljs.mjs
@@ -95,7 +97,7 @@ jobs:
           python3 .github/scripts/scan-public-package.py "out/$asset"
           (cd out && sha256sum "$asset" > SHA256SUMS.txt && sha256sum --check SHA256SUMS.txt)
 
-      - name: Publish stable mobile Release
+      - name: Publish CYAccountingWeb stable Release
         run: |
           set -euo pipefail
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
@@ -104,8 +106,21 @@ jobs:
           fi
           gh release create "$RELEASE_TAG" "out/CYAccountingWeb_V$RELEASE_VERSION-source.tar.gz" out/SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --target "$RELEASE_SHA" \
-            --title "CYAccountingWeb V$RELEASE_VERSION｜手機穩定版" \
+            --title "CYAccountingWeb V$RELEASE_VERSION｜正式穩定版" \
             --notes-file "apps/CYAccountingWeb/V$RELEASE_VERSION.txt" --latest=false
+
+      # Explicitly authorized one-time cleanup. Removing a GitHub Release
+      # deletes its published assets but retains the historical Git tag.
+      # Only retire this exact CYAccountingWeb release after V1.0.0 exists.
+      - name: Retire legacy CYAccountingWeb V0.22.15 release
+        if: ${{ success() && env.RELEASE_VERSION == '1.0.0' }}
+        run: |
+          set -euo pipefail
+          legacy_tag='cyaccountingweb-v0.22.15'
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
+          if gh release view "$legacy_tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete "$legacy_tag" --yes --repo "$GITHUB_REPOSITORY"
+          fi
 
       - name: Remove generated CI files
         if: always()

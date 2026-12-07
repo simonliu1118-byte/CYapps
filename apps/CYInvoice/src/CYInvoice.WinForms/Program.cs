@@ -1,4 +1,5 @@
 using CYInvoice.Core.Storage;
+using CYInvoice.Core.AutoInput;
 
 namespace CYInvoice.WinForms;
 
@@ -36,11 +37,27 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (AutoInputCommandLine.IsAutoInputInvocation(args))
+        {
+            // Headless commands must not start WinForms or display modal prompts.
+            Environment.ExitCode = RunAutoInputCommandAsync(args).GetAwaiter().GetResult();
+            return;
+        }
         var smokeTest = args.Contains("--startup-smoke-test", StringComparer.Ordinal);
         try
         {
             if (smokeTest) Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
             ApplicationConfiguration.Initialize();
+            if(!smokeTest) {
+                Application.ThreadException += (_,eventArgs) => {
+                    IssueDiagnosticLog.RecordProblem(eventArgs.Exception,"WinForms");
+                    MessageBox.Show("操作未完成，問題已自動記錄於程式同目錄 log。","程式發生問題",MessageBoxButtons.OK,MessageBoxIcon.Error);
+                };
+                AppDomain.CurrentDomain.UnhandledException += (_,eventArgs) => {
+                    if(eventArgs.ExceptionObject is Exception error)IssueDiagnosticLog.RecordProblem(error,"Runtime");
+                };
+                TaskScheduler.UnobservedTaskException += (_,eventArgs) => IssueDiagnosticLog.RecordProblem(eventArgs.Exception,"BackgroundTask");
+            }
             UiControls.InstallGlobalEnterNavigation();
             if (smokeTest)
             {
@@ -55,19 +72,23 @@ internal static class Program
             using var instance = new Mutex(false, @"Local\CYInvoice-" + directoryKey);
             bool acquired;
             try { acquired = instance.WaitOne(0); }
-            catch (AbandonedMutexException) { acquired = true; }
+            catch (AbandonedMutexException diagnosticError1)
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError1,"Program"); acquired = true; }
             if (!acquired)
             {
                 MessageBox.Show("這個資料夾的 CYInvoice 已經開啟，請使用原本的視窗。", "CYInvoice");
                 return;
             }
             if (!RecoverPendingReset()) return;
+            IssueDiagnosticLog.ConsolidateLegacyImportLog(Path.Combine(AppContext.BaseDirectory, "Data"));
 
             Application.Run(new MainForm());
             RunScheduledResetAfterShutdown();
         }
         catch (Exception error)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"Program");
             WriteStartupError(error);
             if (smokeTest)
             {
@@ -76,10 +97,79 @@ internal static class Program
                 return;
             }
             MessageBox.Show(
-                $"CYInvoice 啟動失敗。\n\n錯誤原因：{error.Message}\n\n詳細紀錄已寫入程式旁的 Logs\\startup-error.log。",
+                $"CYInvoice 啟動失敗。\n\n錯誤原因：{error.Message}\n\n詳細紀錄已寫入程式旁的 log\\startup-error.log。",
                 "CYInvoice 啟動失敗",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
+        }
+    }
+
+    private static async Task<int> RunAutoInputCommandAsync(string[] args)
+    {
+        AutoInputCommand command;
+        AutoInputRequest request;
+        string requestJson;
+        try
+        {
+            command = AutoInputCommandLine.Parse(args);
+            if (File.Exists(command.ResultPath))
+                return 2; // never overwrite a previous outcome; caller must reconcile it.
+            var length = new FileInfo(command.RequestPath).Length;
+            if (length > AutoInputContract.MaxRequestBytes)
+                return 2;
+            requestJson = await File.ReadAllTextAsync(command.RequestPath).ConfigureAwait(false);
+            request = AutoInputContract.ParseRequest(requestJson);
+            if (command.Pdf) request.ValidatePdf();
+        }
+        catch (Exception error) when (error is InvalidDataException or IOException or
+            UnauthorizedAccessException or System.Text.Json.JsonException or ArgumentException)
+        {
+            return 2;
+        }
+
+        if (LocalResetCoordinator.HasPendingReset(AppContext.BaseDirectory) ||
+            LocalResetCoordinator.IsRevokedDeviceResetPending(AppContext.BaseDirectory))
+            return 3;
+
+        try
+        {
+            var directoryKey = AutoInputPipe.DirectoryKey(AppContext.BaseDirectory);
+            using var instance = new Mutex(false, @"Local\CYInvoice-" + directoryKey);
+            bool acquired;
+            try { acquired = instance.WaitOne(0); }
+            catch (AbandonedMutexException) { acquired = true; }
+
+            AutoInputResult result;
+            if (acquired)
+            {
+                var repository = LocalRepository.Open(AppContext.BaseDirectory, new DpapiSecretProtector());
+                var processor = new AutoInputProcessor(repository, new CYInvoice.Core.Invoicing.InvoiceService(repository));
+                result = command.Pdf
+                    ? await processor.ExecutePdfAsync(request).ConfigureAwait(false)
+                    : await processor.ExecuteAsync(request, command.Issue).ConfigureAwait(false);
+            }
+            else
+            {
+                // Secondary process does not open SQLite; only the primary instance issues.
+                var reply = await AutoInputPipe.ForwardAsync(command.Issue, requestJson, CancellationToken.None, command.Pdf)
+                    .ConfigureAwait(false);
+                if (reply.Result is null) return reply.ExitCode == 2 ? 2 : 3;
+                result = reply.Result;
+            }
+            if (result.RequestId != request.RequestId || result.Schema != AutoInputContract.ResultSchema ||
+                result.Orders is null) return 3;
+            await AutoInputResultFile.WriteAtomicAsync(command.ResultPath, result).ConfigureAwait(false);
+            return AutoInputPipe.ExitCode(result);
+        }
+        catch (Exception error) when (error is InvalidDataException or IOException or
+            UnauthorizedAccessException or System.Text.Json.JsonException or ArgumentException)
+        {
+            return 2;
+        }
+        catch (Exception error)
+        {
+            WriteStartupError(error);
+            return 3;
         }
     }
 
@@ -135,6 +225,7 @@ internal static class Program
         }
         catch (Exception error)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"Program");
             WriteStartupError(error);
             var recoveryPending = LocalResetCoordinator.HasPendingReset(AppContext.BaseDirectory);
             var title = recoveryPending ? "雲端退出待確認" : "無法完成本機重設";
@@ -167,7 +258,9 @@ internal static class Program
             MessageBox.Show("先前程序尚未結束，清除標記已保留。請關閉先前程序後重新啟動。", "裝置清除待完成");
             return false;
         }
-        catch (ArgumentException) { return true; }
+        catch (ArgumentException diagnosticError2)
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError2,"Program"); return true; }
     }
 
     private static void RunStartupSmokeTest()
@@ -180,10 +273,27 @@ internal static class Program
             Console.Error.WriteLine(error);
             Environment.Exit(1);
         }, null, TimeSpan.FromSeconds(120), Timeout.InfiniteTimeSpan);
-        void Stage(string name) { stage = name; Console.WriteLine("Startup smoke: " + name); }
+        void Stage(string name)
+        {
+            stage = name;
+            Console.WriteLine("Startup smoke: " + name);
+            // Diagnostic only: no business data or credentials are written.
+            try
+            {
+                var folder = Path.Combine(AppContext.BaseDirectory, "log");
+                Directory.CreateDirectory(folder);
+                File.AppendAllText(Path.Combine(folder, "startup-smoke-stage.log"), name + Environment.NewLine);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
         Stage("icon/version");
         ApplicationIcon.VerifyCanonicalForSmoke();
         ApplicationVersion.VerifySmokeVersion();
+        UpdateCheck.VerifySmokeCases();
+        Stage("isolated installer smoke begins");
+        AppUpdater.VerifyInstallerSmoke();
+        Stage("isolated installer smoke complete");
         Stage("rounded buttons");
         RoundedButtonSmokeTests.Verify();
         Stage("five-row history");
@@ -191,11 +301,20 @@ internal static class Program
 
         Stage("main and detail layouts");
         using var form = new MainForm(startupSmokeTest: true);
+        Stage("main constructed");
         form.Show();
+        Stage("main shown");
         form.PerformLayout();
         Application.DoEvents();
-        form.VerifySmokeLayout();
+        Stage("main event pump completed");
+        form.VerifySmokeLayout(Stage);
+        Stage("main detail verification completed");
         form.Close();
+
+        // Keep extra modeless allowance rendering after the primary MainForm modal/auth smoke.
+        // Running it first can disturb focus routing in legacy authentication smoke dialogs.
+        Stage("three-section allowance detail");
+        AllowanceDetailControl.VerifySmokeSections();
 
         var repository = LocalRepository.Open(AppContext.BaseDirectory, new DpapiSecretProtector());
         Stage("upload issues rows");
@@ -215,20 +334,18 @@ internal static class Program
         processing.VerifySmokeLayout();
         processing.VerifySmokeRowSizing();
         processing.Close();
+        SyncIssuesForm.VerifyMixedProcessingSmoke();
 
-        using var diagnostics = new SystemDiagnosticsForm(repository, startupSmokeTest: true);
-        diagnostics.Show();
-        diagnostics.PerformLayout();
-        Application.DoEvents();
-        diagnostics.VerifySmokeLayout();
-        diagnostics.Close();
 
-        using var settings = new SettingsForm(repository);
+        using var settings = new SettingsForm(repository, startupSmokeTest: true);
         settings.Show();
         settings.PerformLayout();
         Application.DoEvents();
         settings.VerifySmokeLayout();
         settings.Close();
+
+        Stage("settings authorization reuse");
+        SettingsForm.VerifyAuthorizationReuseSmoke();
 
         using var cloudSetup = new CloudSetupForm(repository);
         cloudSetup.Show();
@@ -281,7 +398,7 @@ internal static class Program
             // Smoke validation must remain deterministic and offline, so validate the complete
             // static layout without firing Shown or any real network request.
             var token = $"cydev_{new string('a', 64)}";
-            using var management = new CloudDeviceManagementForm("https://cloud.example.test/", token);
+            using var management = new CloudDeviceManagementForm("https://cloud.example.test/", token, repository);
             management.PerformLayout();
             management.VerifySmokeLayout();
             using var addDevice = new CloudAddDeviceForm("https://cloud.example.test/", token);
@@ -295,8 +412,9 @@ internal static class Program
             {
                 if (Directory.Exists(temporaryRoot)) Directory.Delete(temporaryRoot, recursive: true);
             }
-            catch (Exception)
-            {
+            catch (Exception diagnosticError3)
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError3,"Program");
                 // Smoke cleanup failure must not hide the actual UI validation result.
             }
         }
@@ -306,13 +424,14 @@ internal static class Program
     {
         try
         {
-            var directory = Path.Combine(AppContext.BaseDirectory, "Logs");
+            var directory = Path.Combine(AppContext.BaseDirectory, "log");
             Directory.CreateDirectory(directory);
             var message = $"[{DateTimeOffset.Now:O}]{Environment.NewLine}{error}{Environment.NewLine}{Environment.NewLine}";
             File.AppendAllText(Path.Combine(directory, "startup-error.log"), message);
         }
-        catch (Exception)
+        catch (Exception diagnosticError4)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError4,"Program");
             // 啟動錯誤已發生；寫入診斷檔失敗時不可再遮蔽原始錯誤提示。
         }
     }

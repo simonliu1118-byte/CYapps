@@ -16,7 +16,7 @@ internal sealed class ShopeeBatchStop(string message, bool shipped = false) : Ex
 /// at 165 %), so every label sets them again.
 /// </summary>
 internal sealed record ShopeeBatchPrint(string Printer, int ShopeeScale, int SevenScale, int FamilyScale, string FamilyPages,
-    int HctScale = 95, string HctPickupAddress = "", int CoupangHctScale = 22, string SlipNote = "", bool SlipNoteAll = false);
+    int HctScale = 95, string HctPickupAddress = "", int CoupangHctScale = 22, string SlipNote = "", bool SlipNoteAll = false, int HiLifeScale = 100, int PelicanScale = 80);
 
 /// <summary>
 /// 設定 › 發送訊息 › 蝦皮 (user, 2026-10-14): each rule whose words the 買家備註 mentions has its
@@ -30,6 +30,9 @@ internal sealed record ShopeeBatchChat(IReadOnlyList<ChatRule> Rules);
 /// so it stays in 待處理 and is passed over.
 /// </summary>
 internal sealed class ShopeeBatchSkip(string message) : Exception(message);
+
+/// <summary>The list is to be read again (the click opened another order, its tab closed).</summary>
+internal sealed class ShopeeBatchRetry() : Exception("retry");
 
 /// <summary>One line of the batch's closing list.</summary>
 internal sealed record ShopeeBatchNote(string OrderSn, string Message);
@@ -154,7 +157,9 @@ internal sealed partial class ShopeeBatchRunner
             status($"全自動：找待處理訂單（已完成 {Done.Count} 筆）…");
             Current = null;
             _shippedHint = false;
-            var order = await NextOrderAsync();
+            ShopeeBatchOrder? order;
+            try { order = await NextOrderAsync(); }
+            catch (ShopeeBatchRetry) { continue; }
             if (order is null) break;
             Current = order;
             status($"全自動：訂單 {order.OrderSn} 安排出貨…");
@@ -453,7 +458,7 @@ internal sealed partial class ShopeeBatchRunner
     /// </summary>
     private async Task<ShopeeBatchOrder?> NextOrderAsync()
     {
-        var (screen, _) = await WaitAsync("「我的銷售 › 待處理」頁面", 30, s => ShopeeBatchScreens.IsOrderList(s.Boxes) && Settled(s.Boxes) ? s : null);
+        var screen = await WaitListAsync();
         // An order done in this batch still first: the list may not have caught up yet; F5
         // again a few times before giving up (never the same order twice).
         for (var retry = 0; ShopeeBatchScreens.FirstOrder(screen.Boxes) is { } stale && Done.Contains(stale.OrderSn); retry++)
@@ -463,7 +468,7 @@ internal sealed partial class ShopeeBatchRunner
             await Task.Delay(2000, _token);
             Keys("F5", NativeMethods.VK_F5);
             await Task.Delay(1500, _token);
-            (screen, _) = await WaitAsync("「我的銷售 › 待處理」頁面", 30, s => ShopeeBatchScreens.IsOrderList(s.Boxes) && Settled(s.Boxes) ? s : null);
+            screen = await WaitListAsync();
         }
         using (screen)
         {
@@ -488,32 +493,50 @@ internal sealed partial class ShopeeBatchRunner
             return null;
         }
 
-        // Loaded: either an order or 「找不到訂單」 is on screen.
-        static bool Settled(List<OcrBox> boxes) => ShopeeBatchScreens.NoOrders(boxes) || ShopeeBatchScreens.FirstOrder(boxes) is not null;
+        // Loaded: either an order or 「找不到訂單」 is on screen, or 待處理 counts none (user,
+        // 2026-11-26: 待處理 (0) means everything is done).
+        static bool Settled(List<OcrBox> boxes) => ShopeeBatchScreens.NoOrders(boxes) || ShopeeBatchScreens.FirstOrder(boxes) is not null ||
+            ShopeeBatchScreens.PendingCount(boxes) == 0;
+
+        // User LOG 2026-11-26 (13:02, 14:09): after the last order the emptied list's page text
+        // held neither an order nor 「找不到訂單」 for 30 s and the batch stopped instead of
+        // ending. The screen itself is read then, and the page reloaded once before stopping.
+        async Task<Screen> WaitListAsync()
+        {
+            static Screen? Probe(Screen s) => ShopeeBatchScreens.IsOrderList(s.Boxes) && Settled(s.Boxes) ? s : null;
+            var (early, _) = await WaitOrNullAsync(12, Probe);
+            if (early is not null) return early;
+            var seen = await ReadAsync(ocr: true);
+            _log.Info("shopee-batch", $"list not settled in page text; screen read: {string.Join(" | ", seen.Boxes.Where(b => b.Left > 240).Select(b => ShopeeScreenshot.Compact(b.Text)).Where(t => t.Length is > 0 and <= 30).Take(60))}");
+            if (Probe(seen) is not null) return seen;
+            seen.Dispose();
+            Keys("F5", NativeMethods.VK_F5);
+            await Task.Delay(1500, _token);
+            var (late, _) = await WaitOrNullAsync(20, Probe);
+            if (late is not null) return late;
+            var again = await ReadAsync(ocr: true);
+            if (Probe(again) is not null) return again;
+            again.Dispose();
+            return (await WaitAsync("「我的銷售 › 待處理」頁面", 10, Probe)).Screen;
+        }
     }
 
     /// <summary>The first order of the list not passed over (orders left for a person stay in 待處理).</summary>
     private ShopeeListOrder? NextInList(Screen screen) =>
-        ShopeeBatchScreens.Orders(screen.Boxes).FirstOrDefault(o => !Skipped.Contains(o.OrderSn));
+        ShopeeBatchScreens.Orders(screen.Boxes).FirstOrDefault(o => !Skipped.Contains(o.OrderSn) && !_unopened.Contains(o.OrderSn));
+
+    /// <summary>Times in a row the list's click opened another order.</summary>
+    private int _wrongOpens;
+
+    /// <summary>
+    /// Orders whose row kept opening another order: left in 待出貨 for this run only, with no
+    /// note (user, 2026-11-26: close it, no need to mark it for a person); the next run tries again.
+    /// </summary>
+    private readonly HashSet<string> _unopened = [];
 
     private async Task<ShopeeBatchOrder> OpenOrderAsync(Screen screen, ShopeeListOrder first)
     {
-        // An order further down (the ones above passed over) is scrolled into view first.
-        for (var scroll = 0; !Visible(screen, first.Status) && scroll < 20; scroll++)
-        {
-            var page = screen.Area;
-            _inputs++;
-            Wheel(new Point(page.Left + page.Width / 2, page.Top + page.Height / 2), -3);
-            await Task.Delay(400, _token);
-            var (moved, found) = await WaitAsync("清單上的下一筆訂單", 15,
-                s => ShopeeBatchScreens.Orders(s.Boxes).FirstOrDefault(o => o.OrderSn == first.OrderSn));
-            if (!ReferenceEquals(screen, moved))
-            {
-                if (scroll > 0) screen.Dispose(); // the caller disposes the first screen
-                screen = moved;
-            }
-            first = found;
-        }
+        (screen, first) = await ScrollToAsync(screen, first, disposeFirst: false);
         if (Done.Contains(first.OrderSn))
             throw new ShopeeBatchStop($"訂單 {first.OrderSn} 已處理過，卻還在待處理清單上；為避免重複出貨，已停止。");
         // The carrier is not taken from the list (user, 2026-10-13: a long row's text came cut
@@ -521,14 +544,92 @@ internal sealed partial class ShopeeBatchRunner
         var order = new ShopeeBatchOrder { OrderSn = first.OrderSn };
         Click(screen, first.Status, "待出貨");
         // The order opens in a new tab of this window.
-        var (detail, _) = await WaitAsync("訂單明細頁", 30, s => ShopeeBatchScreens.IsOrderDetail(s.Boxes) && ShopeeBatchScreens.DetailOrderSn(s.Boxes).Length > 0 ? s : null);
-        using (detail)
+        static string? Detail(Screen s) => ShopeeBatchScreens.IsOrderDetail(s.Boxes) && ShopeeBatchScreens.DetailOrderSn(s.Boxes).Length > 0 ? "detail" : null;
+        Screen detail;
+        try { (detail, _) = await WaitAsync("訂單明細頁", 12, Detail); }
+        catch (ShopeeBatchStop) when (!_token.IsCancellationRequested)
         {
-            var shown = ShopeeBatchScreens.DetailOrderSn(detail.Boxes);
-            if (shown != order.OrderSn)
-                throw new ShopeeBatchStop($"開啟的訂單明細是 {shown}，不是清單上的 {order.OrderSn}；已停止。");
+            // A click near the foot of the list did not open the order (user LOG 2026-11-04: the
+            // next order's 待出貨 at the bottom edge, 30 s with the list unchanged): the list is
+            // read again, the order brought well into view and clicked once more.
+            _log.Info("shopee-batch", $"order {order.OrderSn} did not open; 待出貨 clicked once more");
+            var (list, again) = await WaitAsync("清單上的訂單", 15,
+                s => ShopeeBatchScreens.Orders(s.Boxes).FirstOrDefault(o => o.OrderSn == order.OrderSn));
+            (list, again) = await ScrollToAsync(list, again, disposeFirst: true);
+            using (list) Click(list, again.Status, "待出貨（再按一次）");
+            (detail, _) = await WaitAsync("訂單明細頁", 30, Detail);
         }
+        string shown;
+        using (detail) shown = ShopeeBatchScreens.DetailOrderSn(detail.Boxes);
+        if (shown != order.OrderSn)
+        {
+            // Another row's order opened (user LOG 2026-11-04: right after a 任選 order was passed
+            // over, the next click opened a different order and the batch stopped): nothing is done
+            // on a page only opened, so it is closed and the list read again, twice at most.
+            _log.Warn("shopee-batch", $"opened order {shown} instead of {order.OrderSn} attempt={_wrongOpens + 1}");
+            await CloseOrderTabAsync(new ShopeeBatchOrder { OrderSn = shown });
+            if (_wrongOpens >= 2)
+            {
+                // Still the wrong one (user LOG 2026-11-12: the batch stopped here): this order is
+                // left for the next run and the batch goes on with the next.
+                _log.Warn("shopee-batch", $"order {order.OrderSn} kept opening {shown}; left for the next run");
+                _unopened.Add(order.OrderSn);
+                _wrongOpens = 0;
+            }
+            else _wrongOpens++;
+            throw new ShopeeBatchRetry();
+        }
+        _wrongOpens = 0;
         return order;
+    }
+
+    /// <summary>
+    /// An order further down (the ones above passed over) scrolled into view, its 待出貨 in the
+    /// upper three quarters of the page (user LOG 2026-11-04: one clicked at the page's foot did
+    /// not open). Stops scrolling when the list no longer moves.
+    /// </summary>
+    private async Task<(Screen Screen, ShopeeListOrder Order)> ScrollToAsync(Screen screen, ShopeeListOrder order, bool disposeFirst)
+    {
+        var ownScreen = false; // the screen in hand was read here (else it is the caller's)
+        for (var scroll = 0; !(Visible(screen, order.Status) && order.Status.CenterY < screen.Area.Height * 3 / 4) && scroll < 20; scroll++)
+        {
+            var page = screen.Area;
+            var before = order.Status.CenterY;
+            _inputs++;
+            Wheel(new Point(page.Left + page.Width / 2, page.Top + page.Height / 2), -3);
+            await Task.Delay(400, _token);
+            var (moved, found) = await WaitAsync("清單上的下一筆訂單", 15,
+                s => ShopeeBatchScreens.Orders(s.Boxes).FirstOrDefault(o => o.OrderSn == order.OrderSn));
+            if (!ReferenceEquals(screen, moved))
+            {
+                if (ownScreen || disposeFirst) screen.Dispose(); // the caller disposes the first screen
+                screen = moved;
+                ownScreen = true;
+            }
+            order = found;
+            if (Math.Abs(found.Status.CenterY - before) < 5 && Visible(screen, order.Status)) break; // the end of the page
+        }
+        // Chrome scrolls smoothly, and the list still settles after F5 (lines 170 → 165 in the user's
+        // LOG): page text read meanwhile gives the row where it was a moment ago (user, 2026-11-04:
+        // the click opened the order above, the 任選 one passed over). The order's place must read
+        // the same twice before it is clicked.
+        for (var check = 0; check < 10; check++)
+        {
+            await Task.Delay(300, _token);
+            var (again, found) = await WaitAsync("清單上的下一筆訂單", 15,
+                s => ShopeeBatchScreens.Orders(s.Boxes).FirstOrDefault(o => o.OrderSn == order.OrderSn));
+            var still = Math.Abs(found.Status.CenterY - order.Status.CenterY) < 2;
+            if (!ReferenceEquals(screen, again))
+            {
+                if (disposeFirst || ownScreen) screen.Dispose();
+                screen = again;
+                ownScreen = true;
+            }
+            order = found;
+            if (still) break;
+            _log.Info("shopee-batch", $"list still moving: order {order.OrderSn} at y={found.Status.CenterY}");
+        }
+        return (screen, order);
     }
 
     // ---- 安排出貨 → 列印寄件單 → 列印 ----
@@ -640,6 +741,7 @@ internal sealed partial class ShopeeBatchRunner
         {
             case ShopeeBatchCarrier.SevenEleven: await PrintSevenSlipAsync(order); break;
             case ShopeeBatchCarrier.FamilyMart: await PrintFamilySlipAsync(order); break;
+            case ShopeeBatchCarrier.HiLife: await PrintHiLifeSlipAsync(order); break;
             default: await PrintShopeeLabelAsync(order); break;
         }
         var (printed, _) = await WaitAsync("列印視窗關閉", 30, s => ShopeeBatchScreens.IsPrintDialog(s.Boxes) ? null : s, shipped: true);
@@ -810,8 +912,11 @@ internal sealed partial class ShopeeBatchRunner
     {
         // 下載完成 shows before the label itself is drawn (user's LOG, 2026-10-13: 11 lines, then
         // 17 with the label), so the label's page is waited for too.
+        // 「下載文件失敗」 ends the wait at once (user LOG 2026-11-30: 120 s waited on it).
         var (awb, download) = await WaitAsync("出貨文件下載完成", 120, s =>
-            ShopeeBatchScreens.IsAwbPage(s.Boxes) && ShopeeBatchScreens.LabelShown(s.Boxes) ? ShopeeBatchScreens.AwbDownloaded(s.Boxes) : null, shipped: true);
+            ShopeeBatchScreens.AwbDownloadFailed(s.Boxes)
+                ? throw new ShopeeBatchStop($"蝦皮出貨文件下載失敗（訂單 {order.OrderSn}，已安排出貨）；請在蝦皮「我的報表 › 出貨文件」或訂單頁重新列印寄件單。", true)
+                : ShopeeBatchScreens.IsAwbPage(s.Boxes) && ShopeeBatchScreens.LabelShown(s.Boxes) ? ShopeeBatchScreens.AwbDownloaded(s.Boxes) : null, shipped: true);
         using (awb)
         {
             if (download.Failed != 0 || download.Done != 1 || download.Total != 1)
@@ -854,9 +959,17 @@ internal sealed partial class ShopeeBatchRunner
         }
         if (order.Kind == ShopeeBatchCarrier.BlackCat) await SaveBlackCatLabelAsync(order);
         else if (NoteOnStoreSlips && ShopeeBatchScreens.NoteRoom(order.Kind, order.Carrier))
-            await PrintPdfWithNoteAsync(order, order.Kind == ShopeeBatchCarrier.Hct ? _print.HctScale : _print.ShopeeScale);
-        else await PrintDialogAsync(order.Kind == ShopeeBatchCarrier.Hct ? _print.HctScale : _print.ShopeeScale, pages: null);
+            await PrintPdfWithNoteAsync(order, LabelScale(order.Kind), landscape: order.Kind == ShopeeBatchCarrier.Pelican);
+        else await PrintDialogAsync(LabelScale(order.Kind), pages: null);
     }
+
+    /// <summary>Chrome's 縮放 for a label printed from Shopee's 預覽列印 (宅配通 80 %, user 2026-11-04).</summary>
+    private int LabelScale(ShopeeBatchCarrier kind) => kind switch
+    {
+        ShopeeBatchCarrier.Hct => _print.HctScale,
+        ShopeeBatchCarrier.Pelican => _print.PelicanScale,
+        _ => _print.ShopeeScale
+    };
 
     /// <summary>
     /// Prints a saved 黑貓 label PDF on the A4 printer after asking for the paper (the main
@@ -895,6 +1008,60 @@ internal sealed partial class ShopeeBatchRunner
     }
 
     /// <summary>
+    /// 萊爾富 (user, 2026-10-29): 列印寄件單 opens the 「Hi-Life 寄取貨單」 PDF in a tab of its own;
+    /// once it shows the order's 訂單編號 and 寄件代碼 (its words, else read by OCR), Ctrl+P prints
+    /// it on the thermal printer at its 縮放 (100 %), or, with the 寄件單下方文字, saved as a PDF
+    /// and drawn small enough to leave room for the words.
+    /// </summary>
+    private async Task PrintHiLifeSlipAsync(ShopeeBatchOrder order)
+    {
+        var watch = Stopwatch.StartNew();
+        Screen? slip = null;
+        while (slip is null)
+        {
+            var screen = await ReadAsync();
+            if (ShopeeBatchScreens.IsHiLifeLabelPage(screen.Boxes) && !ShopeeBatchScreens.IsPrintDialog(screen.Boxes)) { slip = screen; break; }
+            screen.Dispose();
+            // Chrome's PDF viewer may give no words: the screen is read instead.
+            if (watch.Elapsed.TotalSeconds >= 3)
+            {
+                var seen = await ReadAsync(ocr: true);
+                if (ShopeeBatchScreens.IsHiLifeLabelPage(seen.Boxes)) { slip = seen; break; }
+                seen.Dispose();
+            }
+            if (watch.Elapsed.TotalSeconds > 60) throw new ShopeeBatchStop("等不到萊爾富 Hi-Life 寄取貨單（60 秒）。", true);
+            await Task.Delay(500, _token);
+        }
+        // The slip's words come in pieces (user LOG 2026-11-07: checked at the first 27 lines, the
+        // 訂單編號 not among them yet, and the batch stopped): read again for a while, then with OCR.
+        bool Shows(Screen s) => ShopeeBatchScreens.ShowsOrderSnLoosely(s.Boxes, order.OrderSn) && ShopeeBatchScreens.ShowsNumber(s.Boxes, order.Tracking);
+        var checkedAt = Stopwatch.StartNew();
+        while (!Shows(slip))
+        {
+            var sn = ShopeeBatchScreens.ShowsOrderSnLoosely(slip.Boxes, order.OrderSn);
+            if (checkedAt.Elapsed.TotalSeconds > 8)
+            {
+                _log.Info("shopee-batch", $"Hi-Life slip text order_found={sn} tracking_found={ShopeeBatchScreens.ShowsNumber(slip.Boxes, order.Tracking)} lines={slip.Boxes.Count}; reading it with OCR");
+                slip.Dispose();
+                slip = await ReadAsync(ocr: true);
+                if (Shows(slip)) break;
+                var ocrSn = ShopeeBatchScreens.ShowsOrderSnLoosely(slip.Boxes, order.OrderSn);
+                slip.Dispose();
+                throw new ShopeeBatchStop(ocrSn
+                    ? $"萊爾富寄取貨單上讀不到寄件代碼 {order.Tracking}，未列印。"
+                    : $"萊爾富寄取貨單上讀不到訂單編號 {order.OrderSn}，未列印。", true);
+            }
+            await Task.Delay(600, _token);
+            slip.Dispose();
+            slip = await ReadAsync();
+        }
+        slip.Dispose();
+        Keys("Ctrl+P", NativeMethods.VK_CONTROL, 0x50 /* P */);
+        if (NoteOnStoreSlips) await PrintPdfWithNoteAsync(order, _print.HiLifeScale);
+        else await PrintDialogAsync(_print.HiLifeScale, pages: null);
+    }
+
+    /// <summary>
     /// 7-ELEVEN (user, 2026-10-13): 列印寄件單 opens 7-11's 交貨便 slip in a new tab with no print
     /// button of its own; once its order number and code are checked, Ctrl+P opens Chrome's print
     /// dialog, which prints it at 100 %.
@@ -925,7 +1092,11 @@ internal sealed partial class ShopeeBatchRunner
     /// printer's resolution at the size Chrome would print it (user, 2026-10-26: not enlarged — the
     /// PDF is saved at the carrier's own 縮放), smaller only when it does not fit above the note.
     /// </summary>
-    private async Task PrintPdfWithNoteAsync(ShopeeBatchOrder order, int scale)
+    /// <param name="landscape">
+    /// A label wider than tall (宅配通, user's screenshot 2026-11-04: two parts side by side, printed
+    /// across the 150 mm): laid out across the label, the words under it, then turned to print.
+    /// </param>
+    private async Task PrintPdfWithNoteAsync(ShopeeBatchOrder order, int scale, bool landscape = false)
     {
         var printer = SlipPrinter.Installed(_printer) ?? throw new ShopeeBatchStop($"找不到名稱符合「{_printer}」的印表機，未列印。", true);
         var folder = Path.Combine(AppContext.BaseDirectory, "Temp", "note-slip-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture));
@@ -933,15 +1104,16 @@ internal sealed partial class ShopeeBatchRunner
         await PrintDialogAsync(scale, pages: null, target: PdfPrinter);
         var pdf = await SavedPdfAsync(folder);
         var label = SlipPrinter.Label(printer, 100, 150);
-        var widthMm = label.Width * 25.4 / label.Dpi - 4;
-        var heightMm = label.Height * 25.4 / label.Dpi - SlipNote.BlockHeightMm - SlipNote.GapMm - 2;
+        var (across, down) = landscape ? (label.Height, label.Width) : (label.Width, label.Height);
+        var widthMm = across * 25.4 / label.Dpi - 4;
+        var heightMm = down * 25.4 / label.Dpi - SlipNote.BlockHeightMm - SlipNote.GapMm - 2;
         GrayImage slip;
         // At the carrier's own 縮放 as Chrome prints it (user, 2026-10-27: 蝦皮 110 %); the words
         // under it may go smaller for it.
         var drawn = await MoSlipPdf.RenderFitAsync(pdf, widthMm, heightMm, label.Dpi, enlarge: false, factor: scale / 100.0);
         using (drawn.Image) slip = SlipPrinter.BlackWhite(drawn.Image);
         _log.Info("shopee-batch", $"store slip from PDF {slip.Width}x{slip.Height} dots at {label.Dpi} dpi");
-        PrintCutSlip(printer, slip, order.OrderSn, family: false, minPoints: SlipNote.FamilyMinPoints);
+        PrintCutSlip(printer, slip, order.OrderSn, family: false, minPoints: SlipNote.FamilyMinPoints, landscape: landscape);
         try { Directory.Delete(folder, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
@@ -1017,12 +1189,12 @@ internal sealed partial class ShopeeBatchRunner
     /// A 全家 slip (user, 2026-10-26: little room under it, so its words may go down to
     /// <see cref="SlipNote.FamilyMinPoints"/>; others not below <see cref="SlipNote.MinPoints"/>).
     /// </param>
-    private void PrintCutSlip(string printer, GrayImage slip, string orderSn, bool family = true, float? minPoints = null)
+    private void PrintCutSlip(string printer, GrayImage slip, string orderSn, bool family = true, float? minPoints = null, bool landscape = false)
     {
         try
         {
             var dpi = SlipPrinter.Print(printer, slip, (family ? "全家寄取貨單 " : "寄件單 ") + orderSn, _print.SlipNote,
-                minPoints ?? (family ? SlipNote.FamilyMinPoints : SlipNote.MinPoints));
+                minPoints ?? (family ? SlipNote.FamilyMinPoints : SlipNote.MinPoints), landscape);
             _log.Info("shopee-batch", $"family slip printed cut to the label ({slip.Width}x{slip.Height} dots at {dpi.DpiX}x{dpi.DpiY} dpi) note={dpi.Noted}");
             if (!dpi.Noted && SlipNote.Lines(_print.SlipNote).Count > 0) _log.Warn("shopee-batch", "slip too tall for the note block; printed without it");
         }
@@ -1444,8 +1616,8 @@ internal sealed partial class ShopeeBatchRunner
 
     /// <summary>
     /// Opens 目的地's list and clicks the set printer in it (read from the screen: the list is
-    /// drawn over the dialog). A printer not in the short list (only under 顯示更多…) stops the
-    /// batch: choosing among all printers is left to a person.
+    /// drawn over the dialog). A printer not in the short list is looked for under 顯示更多…;
+    /// not there either, the batch stops for a person.
     /// </summary>
     private async Task ChoosePrinterAsync(Screen screen, string shown, RectangleF part, string target)
     {
@@ -1453,17 +1625,47 @@ internal sealed partial class ShopeeBatchRunner
         _log.Info("shopee-batch", $"print destination is {shown}; choosing {target}");
         Click(screen, value, "目的地");
         await Task.Delay(700, _token);
-        using var list = await ReadAsync(part: part, ocr: true);
-        if (ShopeeBatchScreens.PrinterOption(list.Boxes, target) is not { } option)
+        var list = await ReadAsync(part: part, ocr: true);
+        try
         {
-            _inputs++;
-            InputSender.Press(NativeMethods.VK_ESCAPE);
-            await Task.Delay(400, _token);
-            throw new ShopeeBatchStop($"Chrome 列印目的地的清單裡沒有「{target}」（目前是「{shown}」），請手動選好印表機再繼續，未列印。", true);
+            // User LOG 2026-11-13: the list read 0.7 s after the click held no 另存為 PDF. It is read
+            // once more, then 顯示更多… opens Chrome's full list and the printer is taken there.
+            if (ShopeeBatchScreens.PrinterOption(list.Boxes, target) is null)
+            {
+                await Task.Delay(700, _token);
+                list.Dispose();
+                list = await ReadAsync(part: part, ocr: true);
+            }
+            if (ShopeeBatchScreens.PrinterOption(list.Boxes, target) is { } option)
+            {
+                Click(list, option, $"印表機 {option.Text.Trim()}");
+                // Chrome redraws the preview for the new printer.
+                await Task.Delay(1500, _token);
+                return;
+            }
+            if (list.Boxes.FirstOrDefault(b => ShopeeScreenshot.Compact(b.Text).StartsWith("顯示更多", StringComparison.Ordinal)) is { } more)
+            {
+                _log.Info("shopee-batch", $"{target} not in the short list; 顯示更多");
+                Click(list, more, "顯示更多");
+                await Task.Delay(1500, _token);
+                using var all = await ReadAsync(ocr: true);
+                var choice = all.Boxes.Where(b => ShopeeBatchScreens.SamePrinter(b.Text, target)).OrderBy(b => b.Top).FirstOrDefault();
+                if (choice is not null)
+                {
+                    Click(all, choice, $"印表機 {choice.Text.Trim()}（顯示更多）");
+                    await Task.Delay(1500, _token);
+                    return;
+                }
+                _inputs++;
+                InputSender.Press(NativeMethods.VK_ESCAPE);
+                await Task.Delay(400, _token);
+            }
         }
-        Click(list, option, $"印表機 {option.Text.Trim()}");
-        // Chrome redraws the preview for the new printer.
-        await Task.Delay(1500, _token);
+        finally { list.Dispose(); }
+        _inputs++;
+        InputSender.Press(NativeMethods.VK_ESCAPE);
+        await Task.Delay(400, _token);
+        throw new ShopeeBatchStop($"Chrome 列印目的地的清單裡沒有「{target}」（目前是「{shown}」），請手動選好印表機再繼續，未列印。", true);
     }
 
     /// <summary>Distance from a setting's value to the box typed into under it (縮放比例 自訂 → its number), else 38 px.</summary>
@@ -1515,15 +1717,25 @@ internal sealed partial class ShopeeBatchRunner
     /// <summary>「列印寄件單」 sits at the dialog's bottom; when the zoom hides it, the dialog is scrolled.</summary>
     private async Task ClickPrintLabelAsync(ShopeeBatchOrder order)
     {
-        for (var attempt = 0; attempt < 6; attempt++)
+        var clicks = 0;
+        for (var attempt = 0; attempt < 8; attempt++)
         {
             using var screen = await ReadAsync(reuse: attempt == 0);
             var title = ShopeeBatchScreens.TrackingDialogTitle(screen.Boxes) ?? throw new ShopeeBatchStop("「查看寄件編號」視窗不見了。", true);
+            // Well inside the page, not at its foot (user LOG 2026-11-12～25: a button read at
+            // y 1002–1014, by the bottom edge, took no click and the batch waited for the label).
             if (ShopeeBatchScreens.PrintLabelButton(screen.Boxes) is { } button &&
-                screen.Area.Contains(new Point(screen.Area.Left + button.CenterX, screen.Area.Top + button.CenterY)))
+                screen.Area.Contains(new Point(screen.Area.Left + button.CenterX, screen.Area.Top + button.CenterY)) &&
+                (button.CenterY < screen.Area.Height - 120 || attempt >= 3))
             {
-                Click(screen, button, "列印寄件單");
-                return;
+                Click(screen, button, "列印寄件單", hover: true);
+                clicks++;
+                // The label opens in a tab of its own; the dialog still in front means the click
+                // did not take: brought up again and clicked once more, twice at most.
+                var (opened, _) = await WaitOrNullAsync(10, s => ShopeeBatchScreens.TrackingDialogTitle(s.Boxes) is null ? s : null);
+                if (opened is not null) { opened.Dispose(); return; }
+                if (clicks >= 3) throw new ShopeeBatchStop($"訂單 {order.OrderSn} 的「列印寄件單」按了 3 次都沒有開啟寄件單，請人工列印。", true);
+                _log.Warn("shopee-batch", $"列印寄件單 click did not open the label at y={screen.Area.Top + button.CenterY}; again");
             }
             // Scroll inside the dialog, below its title.
             var point = new Point(screen.Area.Left + title.Right + 40, screen.Area.Top + Math.Min(screen.Area.Height - 40, title.Bottom + 300));

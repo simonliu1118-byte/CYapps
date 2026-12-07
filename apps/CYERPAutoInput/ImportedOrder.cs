@@ -4,6 +4,23 @@ namespace CYERPAutoInput;
 
 internal sealed record ImportedItem(string ItemCode, string Quantity, string UnitPrice)
 {
+    /// <summary>
+    /// A platform code ending in 箱 (user, 2026-11-11: 「A00201箱」 is A00201 sold by the box,
+    /// 「A00201」 by the piece): the ERP 品號 without it and 單位 箱; any other code as it is, no unit.
+    /// </summary>
+    public static (string Code, string Unit) SplitBoxUnit(string code)
+    {
+        var text = (code ?? string.Empty).Trim();
+        return text.Length > 1 && text.EndsWith('箱') ? (text[..^1].TrimEnd(), "箱") : (text, string.Empty);
+    }
+
+    /// <summary>ERP 單位 to pick with F2 (箱 for a 「…箱」 code); empty for the item's own unit.</summary>
+    public string Unit { get; init; } = string.Empty;
+
+    /// <summary>The item with a 「…箱」 code turned into its 品號 and 單位 箱.</summary>
+    public ImportedItem WithBoxUnit() =>
+        SplitBoxUnit(ItemCode) is { Unit.Length: > 0 } box ? this with { ItemCode = box.Code, Unit = box.Unit } : this;
+
     /// <summary>For the parts of a bundle: the bundle's first code, so its lines stay together in that order.</summary>
     public string? SortKey { get; init; }
     /// <summary>
@@ -114,7 +131,10 @@ internal static partial class Bundles
 
     public static bool IsBundle(string code) => Parts(code).Where(p => !IsGift(p)).Count() > 1;
 
-    /// <summary>A part 「A00173(贈)」 (half- or full-width brackets, 贈 or 赠): its code, and whether it is free.</summary>
+    /// <summary>
+    /// A part 「A00173(贈)」 (half- or full-width brackets, 贈 or 赠) or 「A00173贈」 without them (user,
+    /// 2026-11-11): its code, and whether it is free. A 「…箱」 code may be free too (A00173箱贈).
+    /// </summary>
     public static (string Code, bool Gift) SplitGift(string part)
     {
         var match = GiftSuffix().Match(part.Trim());
@@ -150,7 +170,23 @@ internal static partial class Bundles
                 item = item with { ItemCode = string.Join("+", sold) };
             }
             var parts = Parts(item.ItemCode);
-            if (parts.Count < 2) { result.Add(item); continue; }
+            if (parts.Count < 2)
+            {
+                // 「一組幾個」 on a single code, for every source (user LOGs 2026-11-29 A00260-1x2,
+                // 2026-12-07 「F0033 *2」 from MO店+: the whole text went into ERP's 品號 and ERP
+                // kept the cursor there): the code without it, the quantity times it, the price
+                // divided by it (to 2 decimals, as for Shopee).
+                var (single, setOf) = ShopeeScreenshot.SplitSet(item.ItemCode);
+                if (setOf > 1)
+                {
+                    var count = decimal.Parse(item.Quantity, NumberStyles.Number, CultureInfo.InvariantCulture);
+                    var price = item.UnitPrice.Length == 0 ? item.UnitPrice
+                        : Number(Math.Round(decimal.Parse(item.UnitPrice, NumberStyles.Number, CultureInfo.InvariantCulture) / setOf, 2, MidpointRounding.AwayFromZero));
+                    item = item with { ItemCode = single, Quantity = Number(count * setOf), UnitPrice = price };
+                }
+                result.Add(item);
+                continue;
+            }
             any = true;
             var bundles = decimal.Parse(item.Quantity, NumberStyles.Number, CultureInfo.InvariantCulture);
             var unit = decimal.Parse(item.UnitPrice.Length > 0 ? item.UnitPrice : "0", NumberStyles.Number, CultureInfo.InvariantCulture);
@@ -202,7 +238,7 @@ internal static partial class Bundles
 
     private static string Number(decimal value) => value.ToString("0.####", CultureInfo.InvariantCulture);
 
-    [GeneratedRegex(@"^(?<code>.*?[0-9A-Za-z])\s*[(（]\s*[贈赠]品?\s*[)）]$")]
+    [GeneratedRegex(@"^(?<code>.*?[0-9A-Za-z箱])\s*(?:[(（]\s*[贈赠]品?\s*[)）]|[贈赠]品?)$")]
     private static partial Regex GiftSuffix();
 }
 
@@ -255,4 +291,30 @@ internal static class FreightCarriers
 
     private static string Compact(string value) =>
         new((value ?? string.Empty).Where(c => !char.IsWhiteSpace(c)).ToArray());
+}
+
+internal static class BundlePrices
+{
+    /// <summary>
+    /// Unit prices for a bundle's parts when it sold above their list prices: each line gets its
+    /// share of <paramref name="sold"/> in proportion to its list amount, rounded to whole dollars,
+    /// and the last line takes what is left, so the lines add up to what the bundle sold for.
+    /// </summary>
+    public static decimal[] Spread(IReadOnlyList<(decimal List, decimal Quantity)> parts, decimal sold)
+    {
+        var listTotal = parts.Sum(p => p.List * p.Quantity);
+        var prices = new decimal[parts.Count];
+        var given = 0m;
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var quantity = parts[i].Quantity <= 0 ? 1 : parts[i].Quantity;
+            var line = i == parts.Count - 1
+                ? sold - given
+                : listTotal <= 0 ? Math.Round(sold / parts.Count, 0, MidpointRounding.AwayFromZero)
+                : Math.Round(parts[i].List * parts[i].Quantity * sold / listTotal, 0, MidpointRounding.AwayFromZero);
+            given += line;
+            prices[i] = Math.Round(line / quantity, 4, MidpointRounding.AwayFromZero);
+        }
+        return prices;
+    }
 }

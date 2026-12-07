@@ -42,7 +42,12 @@ internal sealed partial class MainForm : Form
     /// </summary>
     private string _sessionEmployeeCode = string.Empty;
     private readonly ModeToggle _modeToggle = new();
-    private readonly CyStatusBadge _erpStateTag = new();
+    /// <summary>ERP's document state, at the left of the status bar (user, 2026-10-28: the toolbar badge took too much room).</summary>
+    private readonly ToolStripStatusLabel _erpStateTag = new()
+    {
+        Text = "ERP：尚未偵測", AutoSize = true, Padding = new Padding(8, 0, 8, 0), Margin = new Padding(0, 2, 8, 2),
+        Font = new Font("Microsoft JhengHei UI", 9F, FontStyle.Bold), AccessibleName = "ERP 單據狀態"
+    };
     private readonly ErpDocumentStateTracker _stateTracker = new();
     private readonly System.Windows.Forms.Timer _statePoll = new() { Interval = 1000 };
     private ErpDocumentState? _shownState;
@@ -88,7 +93,17 @@ internal sealed partial class MainForm : Form
         FormClosing += (_, _) => { _statePoll.Stop(); _browserHotkey?.Dispose(); _browserHotkey = null; };
         Shown += (_, _) => ApplyBrowserHotkey();
         // Old Temp folders go at start too, not only when MO店+ 全自動 runs (user, 2026-10-15).
-        Shown += (_, _) => { if (!UiSnapshot.Active) MoPrintedDocuments.Prune(_log); };
+        Shown += (_, _) => { if (!UiSnapshot.Active) _ = Task.Run(() => MoPrintedDocuments.Prune(_log)); };
+        // Logs older than 7 days with nothing wrong in them go (user, 2026-11-26).
+        Shown += (_, _) =>
+        {
+            if (UiSnapshot.Active) return;
+            _ = Task.Run(() =>
+            {
+                var removed = LogRetention.Prune(_log.LogDirectory, DateTime.Today, m => _log.Warn("log", m));
+                if (removed > 0) _log.Info("log", $"old logs without trouble removed count={removed}");
+            });
+        };
         Shown += (_, _) => StartUpdateChecks();
         // A printer out of paper, jammed or stuck after a print (user, 2026-10-27).
         PrintWatch.Warn = message => _log.Warn("print-watch", message);
@@ -104,9 +119,12 @@ internal sealed partial class MainForm : Form
     /// </summary>
     private void OnPrintProblem(string message)
     {
-        Alarm(needsPerson: true);
+        var running = BatchRunning || _automationSession?.Active == true;
+        // While a run types into ERP the mouse stays locked (user LOG 2026-11-14: the printer
+        // alarm let the mouse go in the middle of an order's 單身).
+        Alarm(needsPerson: true, keepRun: running);
         SetStatus(message);
-        if (BatchRunning || _automationSession?.Active == true)
+        if (running)
         {
             if (!_printProblems.Contains(message)) _printProblems.Add(message);
             return;
@@ -149,7 +167,9 @@ internal sealed partial class MainForm : Form
             ErpDocumentState.NotFound => ("未開啟", CyVisualTheme.TextSecondary, CyVisualTheme.ReadOnly),
             _ => ("無法判斷", CyVisualTheme.TextSecondary, CyVisualTheme.ReadOnly)
         };
-        _erpStateTag.SetState($"ERP：{text}", fore, back, CyVisualTheme.Blend(fore, back, 0.35));
+        _erpStateTag.Text = $"ERP：{text}";
+        _erpStateTag.ForeColor = fore;
+        _erpStateTag.BackColor = back;
         _log.Info("state", $"status tag {state}");
     }
 
@@ -258,11 +278,6 @@ internal sealed partial class MainForm : Form
         _modeToggle.CheckedChanged += (_, _) => ApplyMode(_modeToggle.Checked);
         rightTools.Controls.Add(_modeToggle);
 
-        _erpStateTag.Size = new Size(150, ToolbarButtonHeight);
-        _erpStateTag.Margin = new Padding(4, 1, 12, 1);
-        _erpStateTag.Font = new Font("Microsoft JhengHei UI", 11F, FontStyle.Bold);
-        _erpStateTag.AccessibleName = "ERP 單據狀態";
-        rightTools.Controls.Add(_erpStateTag);
 
         var fieldsHost = new TableLayoutPanel
         {
@@ -336,7 +351,8 @@ internal sealed partial class MainForm : Form
             Padding = new Padding(2, 0, 2, 0),
             Margin = Padding.Empty
         };
-        _status.Text = "ERP：尚未偵測";
+        _status.Text = string.Empty;
+        statusStrip.Items.Add(_erpStateTag);
         statusStrip.Items.Add(_status);
         statusStrip.Items.Add(_dpiHint);
         statusStrip.Items.Add(_buildStatus);
@@ -742,11 +758,11 @@ internal sealed partial class MainForm : Form
 
     /// <summary>The last run of <see cref="StartAutomationAsync"/>, for 蝦皮全自動 to judge (null when it failed or stopped).</summary>
     private AutomationRunResult? _lastRunResult;
-    /// <summary>撿貨單 of the 全自動 batch running (user, 2026-10-27); null outside one.</summary>
+    /// <summary>撿貨總表 of the 全自動 batch running (user, 2026-10-27); null outside one.</summary>
     private PickList? _pickList;
     /// <summary>理貨表 of the batch running: its saved documents (user, 2026-10-27).</summary>
     private readonly List<PackingRow> _packingRows = [];
-    /// <summary>The lines ERP exported for the document just saved (全熱感紙列印), for the 撿貨單.</summary>
+    /// <summary>The lines ERP exported for the document just saved (全熱感紙列印), for the 撿貨總表.</summary>
     private List<ShipSheetLine>? _lastSheetLines;
 
     /// <param name="fullAuto">Shopee full auto (user, 2026-10-11): save and print whatever the settings say.</param>
@@ -756,6 +772,11 @@ internal sealed partial class MainForm : Form
     {
         _lastRunResult = null;
         if (_automationCts is not null) return false;
+        if (_batchFinishing && !batch)
+        {
+            MessageBox.Show(this, "全自動／批次正在收尾（紙本發票、撿貨總表、結果清單），請先處理完再開始。", "請稍候", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return false;
+        }
         var snapshot = CreateSnapshot(out var validationError);
         if (snapshot is null)
         {
@@ -944,7 +965,7 @@ internal sealed partial class MainForm : Form
             _lastSheetLines = null;
             result = await _automation.RunAsync(snapshot, autoSave, progress, token, printWanted && !thermal, thermal);
             if (result.ExportFile.Length > 0) PrintShipSheet(result);
-            // 撿貨單: ERP's own lines when exported, else what was entered (no 品名 then).
+            // 撿貨總表: ERP's own lines when exported, else what was entered (no 品名 then).
             if (result.Saved && _pickList is not null && thermal)
                 _packingRows.Add(new PackingRow(result.DocumentKey, _loadedOrder?.Source ?? string.Empty,
                     _loadedOrder?.OrderSn ?? string.Empty, _loadedOrder?.TrackingNumber.Trim() ?? string.Empty));
@@ -1017,7 +1038,7 @@ internal sealed partial class MainForm : Form
     /// </summary>
     private async Task PrintShownShipSheetAsync()
     {
-        if (_automationCts is not null || _shopeeBatchRunning) return;
+        if (Busy) return;
         var printer = SlipPrinter.Installed(_settings.ShopeeLabelPrinter);
         if (printer is null)
         {
@@ -1112,11 +1133,12 @@ internal sealed partial class MainForm : Form
     /// <summary>
     /// The end of a 全自動 batch, in the order the user set (2026-10-27), each step after the one
     /// before so nothing waits on another: 1 the paper invoices still to print (their paper prompts)
-    /// are done; 2 the 理貨表 and the 撿貨單 print on A4 at once (no paper prompt); 3 the 撿貨單 is
+    /// are done; 2 the 理貨表 and the 撿貨總表 print on A4 at once (no paper prompt); 3 the 撿貨總表 is
     /// shown; the caller then shows the results. Paper prompts wait until <see cref="EndBatchHold"/>.
     /// </summary>
     private async Task FinishBatchAsync(string title)
     {
+        _batchFinishing = true;
         if (_printProblems.Count > 0)
         {
             var problems = string.Join("\n", _printProblems.Distinct());
@@ -1128,27 +1150,30 @@ internal sealed partial class MainForm : Form
         PrintPackingSheet();
         var list = _pickList;
         _pickList = null;
+        // Always shown, printed only when 列印 is pressed (user, 2026-11-04: no setting, no
+        // printing by itself; 取消 when it is not wanted).
         if (list is null || list.Items.Count == 0) return;
         var printer = SlipPrinter.Installed(_settings.A4Printer) ?? string.Empty;
-        if (printer.Length > 0)
-        {
-            try
-            {
-                var pages = PickListForm.PrintTable(printer, PickListForm.Heading(list, title), list.Items);
-                _log.Info("pick-list", $"printed items={list.Items.Count} pages={pages}");
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
-            {
-                _log.Warn("pick-list", $"not printed: {ex.GetType().Name}: {ex.Message}");
-                MessageBox.Show(this, $"撿貨單沒有印出：{ex.Message}（可在撿貨單視窗再按列印）", "撿貨單", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
-        }
         using var form = new PickListForm(list, title, printer, _log);
         form.ShowDialog(this);
     }
 
     /// <summary>After the results are closed: paper prompts may come again.</summary>
-    private void EndBatchHold() => _paperHold = Math.Max(0, _paperHold - 1);
+    private void EndBatchHold()
+    {
+        _paperHold = Math.Max(0, _paperHold - 1);
+        _batchFinishing = false;
+    }
+
+    /// <summary>
+    /// From a batch's end until its results are closed (user LOG 2026-11-13: a 酷澎 batch waited for
+    /// its paper invoice while another input was started; its 結果清單 then came up over that
+    /// input's message and neither could be closed): nothing new starts.
+    /// </summary>
+    private bool _batchFinishing;
+
+    /// <summary>An input, a 全自動 or a batch's end is under way: a new one does not start.</summary>
+    private bool Busy => _automationCts is not null || _shopeeBatchRunning || _batchFinishing;
 
     /// <summary>
     /// Paper invoices of the batch first (user, 2026-10-27): waits while jobs remain, asking
@@ -1158,12 +1183,24 @@ internal sealed partial class MainForm : Form
     private async Task FinishPaperInvoicesAsync()
     {
         HidePaperPanel();
-        if (_paperJobs.Count == 0 && _paperNotes.Count == 0) return;
+        if (_paperJobs.Count == 0) return;
         _paperNextAsk = DateTime.MinValue;
         var deadline = DateTime.Now.AddMinutes(2);
-        while ((_paperJobs.Count > 0 || _paperNotes.Count > 0) && DateTime.Now < deadline)
+        // The batch still holds the paper prompts (_paperHold), so they are asked for here
+        // directly (user LOG 2026-11-13: the PDF was ready at once, yet the end waited the whole
+        // two minutes and another input was started meanwhile).
+        while (_paperJobs.Count > 0 && DateTime.Now < deadline)
         {
-            if (!_paperBusy) await PaperTickAsync();
+            if (!_paperBusy)
+            {
+                _paperBusy = true;
+                try
+                {
+                    if (DateTime.Now >= _paperNextAsk && _paperJobs.Any(j => j.Pdf is null)) await AskPaperPdfsAsync();
+                    if (_paperJobs.Any(j => j.Pdf is not null)) await PrintReadyPaperAsync(null);
+                }
+                finally { _paperBusy = false; }
+            }
             await Task.Delay(500);
         }
         if (_paperJobs.Count > 0) _log.Warn("paper", $"batch end: {_paperJobs.Count} paper invoice(s) still waiting; going on");
@@ -1243,17 +1280,61 @@ internal sealed partial class MainForm : Form
     private async void OnBrowserHotkey()
     {
         // Only from an idle CY: not while ERP is being typed into or another CY window is open.
-        if (_automationCts is not null || _shopeeBatchRunning ||
+        if (Busy ||
             Application.OpenForms.Cast<Form>().Any(f => f != this && f.Visible && f is not AutomationOverlay))
         {
             _log.Info("hotkey", $"{BrowserHotkey.KeyName} ignored: CY is busy");
             return;
         }
-        _log.Info("hotkey", $"{BrowserHotkey.KeyName} pressed in the browser; opening 光學辨識");
         // A minimized CY would keep its dialog hidden too.
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-        try { await ImportShopeeScreenshotsAsync(); }
+        try
+        {
+            // An MO店+ order's page: that order from the 全自動's exports (user, 2026-11-04).
+            var browser = NativeMethods.GetForegroundWindow();
+            var texts = await Task.Run(() => ChromePageText.Read(browser, _log, out _, needDocument: false));
+            if (MoBatchScreens.DetailOrderSn(texts.Select(t => t.Text)) is { } moOrder)
+            {
+                _log.Info("hotkey", $"{BrowserHotkey.KeyName} pressed on MO店+ order {moOrder}");
+                await ImportMoOrderFromPageAsync(moOrder);
+                return;
+            }
+            _log.Info("hotkey", $"{BrowserHotkey.KeyName} pressed in the browser; opening 光學辨識");
+            await ImportShopeeScreenshotsAsync();
+        }
         catch (Exception ex) { _log.Error("hotkey", ex); }
+    }
+
+    /// <summary>
+    /// MO店+ › 訂單頁讀取輸入 (user, 2026-11-04: F8 from the menu too, named by the user): the Chrome windows, the front one
+    /// first, are read for an MO店+ order's page (the shown tab of each); its order as F8 does.
+    /// </summary>
+    private async Task ImportMoOrderFromChromeAsync()
+    {
+        if (Busy) return;
+        var own = (uint)Environment.ProcessId;
+        var windows = new List<nint>();
+        NativeMethods.EnumWindows((hwnd, _) =>
+        {
+            if (NativeMethods.IsWindowVisible(hwnd) && !NativeMethods.IsIconic(hwnd) && NativeMethods.ClassName(hwnd) == "Chrome_WidgetWin_1" &&
+                Win32Automation.ProcessId(hwnd) != own && NativeMethods.GetWindowRect(hwnd, out var r) && r.Width >= 400 && r.Height >= 300)
+                windows.Add(hwnd);
+            return true;
+        }, 0);
+        foreach (var window in windows)
+        {
+            var texts = await Task.Run(() => ChromePageText.Read(window, _log, out _, needDocument: false));
+            if (MoBatchScreens.DetailOrderSn(texts.Select(t => t.Text)) is { } orderSn)
+            {
+                _log.Info("mo", $"訂單頁讀取輸入 from the menu: MO店+ order {orderSn}");
+                try { await ImportMoOrderFromPageAsync(orderSn); }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { _log.Error("mo", ex); }
+                return;
+            }
+        }
+        _log.Info("mo", $"訂單頁讀取輸入: no MO店+ order page in {windows.Count} Chrome window(s)");
+        MessageBox.Show(this, "Chrome 裡沒有開著的 MO店+ 訂單頁。\n請先在 MO店+ 後台打開那張訂單（E001訂單管理 › 訂單明細），再按一次（或在那個頁面直接按 F8）。",
+            "MO店+ 訂單頁讀取輸入", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     private async Task ImportShopeeScreenshotsAsync()
@@ -1295,7 +1376,7 @@ internal sealed partial class MainForm : Form
     /// </param>
     private async Task RunShopeeBatchAsync(bool resume = false)
     {
-        if (_automationCts is not null || _shopeeBatchRunning) return;
+        if (Busy) return;
         if (!ErpWindowReady()) return;
         var missing = new[]
         {
@@ -1319,9 +1400,9 @@ internal sealed partial class MainForm : Form
         }
         else if (MessageBox.Show(this,
                 "全自動會開一個新的 Chrome 視窗，對「我的銷售 › 待出貨 › 待處理」的訂單逐筆：\n\n" +
-                "・按「安排出貨」（新竹物流、黑貓宅急便為「安排取件」，取件地址須與設定相同；黑貓寄件單另存 PDF 後請你放一張 A4 三格紙，印在最上面一格）並列印寄件單（" + _settings.ShopeeLabelPrinter + "，蝦皮 " + _settings.ShopeeLabelScale + "%、7-11 " + _settings.SevenLabelScale + "%、全家裁切成標籤直接列印（不行時第 " + _settings.FamilyLabelPages + " 頁 " + _settings.FamilyLabelScale + "%）、新竹 " + _settings.HctLabelScale + "%）\n" +
+                "・按「安排出貨」（新竹物流、宅配通、黑貓宅急便為「安排取件」，取件地址須與設定相同；黑貓寄件單另存 PDF 後請你放一張 A4 三格紙，印在最上面一格）並列印寄件單（" + _settings.ShopeeLabelPrinter + "，蝦皮 " + _settings.ShopeeLabelScale + "%、7-11 " + _settings.SevenLabelScale + "%、全家裁切成標籤直接列印（不行時第 " + _settings.FamilyLabelPages + " 頁 " + _settings.FamilyLabelScale + "%）、新竹 " + _settings.HctLabelScale + "%、宅配通 " + _settings.PelicanLabelScale + "%、萊爾富 " + _settings.HiLifeLabelScale + "%）\n" +
                 "・擷取訂單、輸入 ERP、儲存並列印\n\n" +
-                "目前處理蝦皮店到店（含隔日到貨）、蝦皮店到宅、7-ELEVEN、全家、新竹物流與黑貓宅急便；遇到其他物流或任何問題會停下並發出聲音。\n" +
+                "目前處理蝦皮店到店（含隔日到貨）、蝦皮店到宅、7-ELEVEN、全家、萊爾富、新竹物流、宅配通與黑貓宅急便；遇到其他物流或任何問題會停下並發出聲音。\n" +
                 "過程中請勿操作電腦，按 Esc 可隨時停止。\n\n要開始嗎？",
                 ShopeeBatchTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             return;
@@ -1337,7 +1418,8 @@ internal sealed partial class MainForm : Form
         var token = Session.EscapeToken;
         var runner = new ShopeeBatchRunner(_automation.Ocr, _log,
             new ShopeeBatchPrint(_settings.ShopeeLabelPrinter, _settings.ShopeeLabelScale, _settings.SevenLabelScale, _settings.FamilyLabelScale, _settings.FamilyLabelPages,
-                _settings.HctLabelScale, _settings.HctPickupAddress, SlipNote: _settings.SlipNote, SlipNoteAll: _settings.SlipNoteAllThermal), token,
+                _settings.HctLabelScale, _settings.HctPickupAddress, SlipNote: _settings.SlipNote, SlipNoteAll: _settings.SlipNoteAllThermal,
+                HiLifeScale: _settings.HiLifeLabelScale, PelicanScale: _settings.PelicanLabelScale), token,
             new ShopeeBatchChat(_settings.ShopeeChatRules));
         runner.PrintBlackCat = (order, pdf) => PrintBlackCatLabelAsync(order, pdf, token);
         var outcome = AutomationOutcome.Stopped;
@@ -1366,6 +1448,7 @@ internal sealed partial class MainForm : Form
         {
             outcome = AutomationOutcome.NeedsAttention;
             problem = ex.Message;
+            _log.Warn("shopee-batch", $"stopped: {ex.Message}");
             shipped = ex.Shipped || runner.Current?.Shipped == true;
         }
         catch (Exception ex)
@@ -1406,13 +1489,16 @@ internal sealed partial class MainForm : Form
             : $"全自動已停止：已完成 {runner.Done.Count} 筆");
         // Esc is the person's own stop: no sound for it.
         if (outcome != AutomationOutcome.Cancelled) Alarm(needsPerson: outcome != AutomationOutcome.Done || runner.Notes.Count > 0);
-        await FinishBatchAsync(ShopeeBatchTitle);
-        using var summary = new BatchSummaryForm(ShopeeBatchTitle, headline,
-            [new BatchSummarySection($"需要人工處理 {runner.Notes.Count} 筆：", runner.Notes.Select(n => $"訂單 {n.OrderSn}：{n.Message}").ToList()),
-             new BatchSummarySection($"已用聊聊通知買家 {runner.Chats.Count} 筆（括號內為買家備註裡的關鍵字）：", runner.Chats.Select(c => $"訂單 {c}").ToList())],
-            stopped);
-        summary.ShowDialog(this);
-        EndBatchHold();
+        try
+        {
+            await FinishBatchAsync(ShopeeBatchTitle);
+            using var summary = new BatchSummaryForm(ShopeeBatchTitle, headline,
+                [new BatchSummarySection($"需要人工處理 {runner.Notes.Count} 筆：", runner.Notes.Select(n => $"訂單 {n.OrderSn}：{n.Message}").ToList()),
+                 new BatchSummarySection($"已用聊聊通知買家 {runner.Chats.Count} 筆（括號內為買家備註裡的關鍵字）：", runner.Chats.Select(c => $"訂單 {c}").ToList())],
+                stopped);
+            summary.ShowDialog(this);
+        }
+        finally { EndBatchHold(); }
     }
 
     /// <summary>
@@ -1576,18 +1662,21 @@ internal sealed partial class MainForm : Form
     /// also flashes on the taskbar until it is brought to the front (the summary itself opens
     /// on top). Logged.
     /// </summary>
-    private void Alarm(bool needsPerson)
+    /// <param name="keepRun">The run goes on (the 紙本發票待列印 box): the beep only — the mouse stays
+    /// locked and the taskbar does not flash (user LOG 2026-10-30: the box came up while ERP was being
+    /// typed into, the mouse was let go and the 單身 could not be read).</param>
+    private void Alarm(bool needsPerson, bool keepRun = false)
     {
         // A person is needed: the mouse is theirs again (the run may have kept it locked).
-        if (needsPerson) _automationSession?.End();
+        if (needsPerson && !keepRun) _automationSession?.End();
         var info = new NativeMethods.FLASHWINFO
         {
             cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<NativeMethods.FLASHWINFO>(),
             hwnd = Handle,
             dwFlags = NativeMethods.FLASHW_UNTIL_FRONT
         };
-        NativeMethods.FlashWindowEx(ref info);
-        _log.Info("sound", $"end alert {(needsPerson ? "needs-person" : "done")}: beep and taskbar flash");
+        if (!keepRun) NativeMethods.FlashWindowEx(ref info);
+        _log.Info("sound", $"end alert {(needsPerson ? "needs-person" : "done")}: {(keepRun ? "beep only, run goes on" : "beep and taskbar flash")}");
         if (needsPerson) System.Media.SystemSounds.Hand.Play();
         _ = Task.Run(() =>
         {
@@ -1630,7 +1719,7 @@ internal sealed partial class MainForm : Form
     private async Task RunMoBatchAsync()
     {
         const string title = "MO店+ 全自動";
-        if (_automationCts is not null || _shopeeBatchRunning) return;
+        if (Busy) return;
         if (!ErpWindowReady()) return;
         var missing = new[]
         {
@@ -1903,7 +1992,7 @@ internal sealed partial class MainForm : Form
     private async Task ReprintMoAsync()
     {
         const string title = "MO店+ 重新列印";
-        if (_automationCts is not null || _shopeeBatchRunning) return;
+        if (Busy) return;
         MoPrintedDocuments.Prune(_log);
         using var form = new MoReprintForm(MoPrintedDocuments.All());
         if (form.ShowDialog(this) != DialogResult.OK || form.Selected.Count == 0) return;
@@ -1962,7 +2051,7 @@ internal sealed partial class MainForm : Form
     private async Task ImportCoupangAsync()
     {
         const string title = "酷澎訂單匯入";
-        if (_automationCts is not null || _shopeeBatchRunning) return;
+        if (Busy) return;
         if (!ErpWindowReady()) return;
         var missing = new[]
         {
@@ -2067,13 +2156,15 @@ internal sealed partial class MainForm : Form
         _details.EndEdit();
         _details.Rows.Clear();
         // A handed-off order stops before the details; items it cannot enter are left out.
-        var items = ImportedItem.InEntryOrder(order.Items.Where(i => i.ItemCode.Length > 0),
+        // 「A00201箱」 → A00201, 單位 箱 (user, 2026-11-11), picked with F2 in ERP.
+        var items = ImportedItem.InEntryOrder(order.Items.Where(i => i.ItemCode.Length > 0).Select(i => i.WithBoxUnit()),
             [_settings.DiscountItemCode, _settings.ShippingItemCode, _settings.PromotionItemCode]);
         var rowCount = Math.Max(DefaultDetailRows, items.Count + 1);
         for (var i = 0; i < rowCount; i++) _details.Rows.Add();
         for (var i = 0; i < items.Count; i++)
         {
             _details["ItemCode", i].Value = items[i].ItemCode;
+            if (items[i].Unit.Length > 0) _details["Unit", i].Value = items[i].Unit;
             _details["Quantity", i].Value = items[i].Quantity;
             _details["UnitPrice", i].Value = items[i].UnitPrice;
             _details["BundleKey", i].Value = items[i].BundleTotal is not null || (items[i].SortKey is not null && items[i].UnitPrice.Length == 0) ? items[i].SortKey : null;
@@ -2083,7 +2174,8 @@ internal sealed partial class MainForm : Form
         }
         // 滿件贈送 (user, 2026-10-14): the free quantity per the settings' cards.
         var giftMissing = new List<string>();
-        foreach (var (row, gift) in GiftRules.Gifts(order.Source, items.Select(i => (i.ItemCode, i.Quantity)).ToList(), _settings.GiftRules, giftMissing))
+        // A box line is not the piece's: 滿件贈送 counts pieces only.
+        foreach (var (row, gift) in GiftRules.Gifts(order.Source, items.Select(i => (i.Unit.Length > 0 ? i.ItemCode + i.Unit : i.ItemCode, i.Quantity)).ToList(), _settings.GiftRules, giftMissing))
         {
             // Added to a 「(贈)」 quantity already on the row.
             var marked = decimal.TryParse(items[row].GiftQuantity, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var m) ? m : 0;
@@ -2248,6 +2340,17 @@ internal sealed partial class MainForm : Form
                     catch (Exception abandonError) when (abandonError is not OperationCanceledException)
                     {
                         _log.Error("import", abandonError);
+                        // No document was made (it failed before 新增, ERP never left 檢視; user LOG
+                        // 2026-11-13): nothing to abandon, the order is only failed.
+                        if (createdNumber.Length == 0 && _automation.SelectCopi08(out _) != 0 && _automation.ProbeStatus().Mode != ErpMode.Input)
+                        {
+                            failed.Add($"{order.OrderSn}：{ex.Message}");
+                            continue;
+                        }
+                        // Left to a person, who may finish and save it: the next import of this
+                        // order warns before entering it again (user, 2026-11-09).
+                        try { ledger.Record(order.LedgerKey, LedgerStatus.Unfinished, createdNumber.Length > 0 ? $"{order.Header.GetValueOrDefault("order_type", string.Empty)}-{createdNumber}".TrimStart('-') : string.Empty); }
+                        catch (Exception ledgerError) when (ledgerError is IOException or UnauthorizedAccessException) { _log.Error("ledger", ledgerError); }
                         stoppedAt = $"訂單 {order.OrderSn}：{ex.Message}；無法安全放棄這張 ERP 單據（{abandonError.Message}），請人工處理";
                         return;
                     }
@@ -2275,19 +2378,22 @@ internal sealed partial class MainForm : Form
             if (rest.Count > 0) stopped += $"\r\n未處理 {rest.Count} 張：{string.Join("、", rest)}（處理完 ERP 上這張單後再重新匯入）";
         }
         SetStatus($"{source}批次結束：已儲存 {done.Count}/{orders.Count} 張");
-        await FinishBatchAsync($"{source}批次");
-        using var summary = new BatchSummaryForm($"{source}批次結果", $"已儲存 {done.Count} / {orders.Count} 張。",
-        [
-            new($"已完成 {done.Count} 張：", done),
-            new($"需回補物流單號 {noTracking.Count} 張（送貨地址(一) 空白）：", noTracking),
-            new("需人工確認：", review),
-            new($"需人工處理 {handOff.Count} 張（未輸入 ERP）：", handOff),
-            new($"重複略過 {duplicates.Count} 張（未輸入 ERP）：", duplicates),
-            new($"失敗 {failed.Count} 張（未儲存，已略過）：", failed),
-            new("其他事項：", notes ?? [])
-        ], stopped);
-        summary.ShowDialog(this);
-        EndBatchHold();
+        try
+        {
+            await FinishBatchAsync($"{source}批次");
+            using var summary = new BatchSummaryForm($"{source}批次結果", $"已儲存 {done.Count} / {orders.Count} 張。",
+            [
+                new($"已完成 {done.Count} 張：", done),
+                new($"需回補物流單號 {noTracking.Count} 張（送貨地址(一) 空白）：", noTracking),
+                new("需人工確認：", review),
+                new($"需人工處理 {handOff.Count} 張（未輸入 ERP）：", handOff),
+                new($"重複略過 {duplicates.Count} 張（未輸入 ERP）：", duplicates),
+                new($"失敗 {failed.Count} 張（未儲存，已略過）：", failed),
+                new("其他事項：", notes ?? [])
+            ], stopped);
+            summary.ShowDialog(this);
+        }
+        finally { EndBatchHold(); }
         return true;
     }
 
@@ -2497,6 +2603,9 @@ internal sealed partial class MainForm : Form
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("匯入訂單匯出檔（兩個 .xls → 發票 → 預覽 → ERP）", null, async (_, _) => await ImportMoAsync());
             menu.Items.Add("重新列印寄件單", null, async (_, _) => await ReprintMoAsync());
+            menu.Items.Add(new ToolStripSeparator());
+            // F8's way from the menu (user, 2026-11-04).
+            menu.Items.Add("訂單頁讀取輸入（F8）", null, async (_, _) => await ImportMoOrderFromChromeAsync());
             button.Click += (_, _) => menu.Show(button, new Point(0, button.Height));
         }
         else if (text == "酷澎商城")

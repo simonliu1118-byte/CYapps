@@ -87,10 +87,12 @@ public sealed class InvoiceService
         }
         catch (AmegoApiException error) when (error.Code == 99)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
             return string.Empty;
         }
         catch (Exception error)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
             throw new InvalidOperationException("API 健康檢查失敗", error);
         }
 
@@ -155,7 +157,8 @@ public sealed class InvoiceService
                     cancellationToken).ConfigureAwait(false);
             }
             catch (AmegoApiException error) when (error.Code == 99)
-            {
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
                 throw new InvalidOperationException("光貿尚未提供這張發票的官方 PDF，請稍後再試", error);
             }
             await InvoicePdfCache.WriteAsync(cachePath, bytes, cancellationToken).ConfigureAwait(false);
@@ -217,21 +220,23 @@ public sealed class InvoiceService
             lookup,
             cancellationToken);
 
-    public async Task<IssueResult> IssueMoAsync(MoOrder order, CancellationToken cancellationToken = default)
+    public async Task<IssueResult> IssueMoAsync(MoOrder order, CancellationToken cancellationToken = default, bool replaySafe = false, string expectedEnvironment = "")
     {
         if (IsMoCompany(order))
         {
             var lookup = await LookupBuyerNameAsync(order.BuyerBan, cancellationToken).ConfigureAwait(false);
             if (lookup.Name.Trim().Length != 0) order.BuyerName = lookup.Name;
-            return await IssueMoWithLookupAsync(order, lookup, cancellationToken).ConfigureAwait(false);
+            return await IssueMoWithLookupAsync(order, lookup, cancellationToken, replaySafe, expectedEnvironment).ConfigureAwait(false);
         }
-        return await IssueMoWithLookupAsync(order, new NameLookup(), cancellationToken).ConfigureAwait(false);
+        return await IssueMoWithLookupAsync(order, new NameLookup(), cancellationToken, replaySafe, expectedEnvironment).ConfigureAwait(false);
     }
 
     public Task<IssueResult> IssueMoWithLookupAsync(
         MoOrder order,
         NameLookup lookup,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool replaySafe = false,
+        string expectedEnvironment = "")
     {
         var company = IsMoCompany(order);
         ResolveImportedBuyerName(company, lookup, order.BuyerName, value => order.BuyerName = value);
@@ -285,12 +290,14 @@ public sealed class InvoiceService
                 CarrierId2: order.CarrierId2,
                 NpoBan: order.NpoBan,
                 ApiBuyerName: testPrivacy ? "測試消費者" : string.Empty,
-                TestPrivacy: testPrivacy),
+                TestPrivacy: testPrivacy,
+                AutoInputReplaySafe: replaySafe,
+                ExpectedEnvironment: expectedEnvironment),
             lookup,
             cancellationToken);
     }
 
-    public async Task<IssueResult> IssueCoupangAsync(CoupangOrder order, CancellationToken cancellationToken = default)
+    public async Task<IssueResult> IssueCoupangAsync(CoupangOrder order, CancellationToken cancellationToken = default, bool replaySafe = false, string expectedEnvironment = "")
     {
         var company = order.BuyerBan.Trim().Length != 0;
         var lookup = new NameLookup();
@@ -299,13 +306,15 @@ public sealed class InvoiceService
             lookup = await LookupBuyerNameAsync(order.BuyerBan, cancellationToken).ConfigureAwait(false);
             if (lookup.Name.Trim().Length != 0) order.BuyerName = lookup.Name;
         }
-        return await IssueCoupangWithLookupAsync(order, lookup, cancellationToken).ConfigureAwait(false);
+        return await IssueCoupangWithLookupAsync(order, lookup, cancellationToken, replaySafe, expectedEnvironment).ConfigureAwait(false);
     }
 
     public Task<IssueResult> IssueCoupangWithLookupAsync(
         CoupangOrder order,
         NameLookup lookup,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool replaySafe = false,
+        string expectedEnvironment = "")
     {
         var company = order.BuyerBan.Trim().Length != 0;
         ResolveImportedBuyerName(company, lookup, order.BuyerName, value => order.BuyerName = value);
@@ -331,7 +340,9 @@ public sealed class InvoiceService
                 Delivery: DeliveryPaper,
                 BuyerName: order.BuyerName,
                 ApiBuyerName: testPrivacy ? "測試消費者" : string.Empty,
-                TestPrivacy: testPrivacy),
+                TestPrivacy: testPrivacy,
+                AutoInputReplaySafe: replaySafe,
+                ExpectedEnvironment: expectedEnvironment),
             lookup,
             cancellationToken);
     }
@@ -357,6 +368,7 @@ public sealed class InvoiceService
             order.Items,
             order.TotalAmount,
             string.Empty);
+        draft.PricesExcludeTax = company && order.PricesExcludeTax;
         return IssueAsync(
             draft,
             new IssueOptions(
@@ -367,6 +379,40 @@ public sealed class InvoiceService
             lookup,
             cancellationToken);
     }
+
+    // Query-only reconciliation for external automation. Never submits another issue request.
+    public async Task<InvoiceRecord> ReconcileForAutoInputAsync(
+        string recordId, string expectedEnvironment, CancellationToken cancellationToken = default)
+    {
+        await repository.Connections.RequireAmegoAsync(cancellationToken).ConfigureAwait(false);
+        await issueGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var record = repository.Invoices.LoadOrCreate().Single(item => item.Id == recordId);
+            if (!SameEnvironment(record.Environment, expectedEnvironment))
+                throw new InvalidOperationException("AutoInput 歷史紀錄環境不符");
+            if (record.InvoiceState is not (InvoiceStates.Unknown or InvoiceStates.Changing or InvoiceStates.Opened))
+                return record;
+            if (record.InvoiceState == InvoiceStates.Opened && record.InvoiceNumber.Trim().Length != 0 &&
+                record.ErrorMessage.Trim().Length == 0 && record.InvoiceDate.Trim().Length != 0)
+                return record;
+            var (gateway, environment) = GetGateway();
+            if (environment != expectedEnvironment)
+                throw new InvalidOperationException("AutoInput 查詢期間環境已切換");
+            using var queryTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            queryTimeout.CancelAfter(RecoveryQueryTimeout);
+            var query = record.InvoiceNumber.Trim().Length != 0
+                ? await gateway.QueryByInvoiceNumberAsync(record.InvoiceNumber, queryTimeout.Token).ConfigureAwait(false)
+                : await gateway.QueryByOrderIdAsync(EffectiveRecordOrderId(record), queryTimeout.Token).ConfigureAwait(false);
+            VerifyStoredQueryResult(record, query.Data);
+            ApplyQueryResult(record, query.Data, record.UploadStatus, record.UploadStatusText);
+            SaveStatus(record.Id, CreateStatusUpdate(record));
+            return record;
+        }
+        finally { issueGate.Release(); }
+    }
+
+    public bool HasActiveInvoiceOperation => issueGate.CurrentCount == 0;
 
     public async Task<IReadOnlyList<InvoiceRecord>> RefreshAllAsync(
         CancellationToken cancellationToken = default)
@@ -401,7 +447,8 @@ public sealed class InvoiceService
                         cancellationToken).ConfigureAwait(false);
             }
             catch (Exception error)
-            {
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
                 record.LastChecked = FormatDateTime(now());
                 if (record.InvoiceState == InvoiceStates.Unknown && error is AmegoApiException { Code: 71 })
                 {
@@ -412,7 +459,8 @@ public sealed class InvoiceService
                     SaveStatus(record.Id, CreateStatusUpdate(record));
                 }
                 catch (Exception saveError)
-                {
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(saveError,"InvoiceService");
                     problems.Add($"{record.OriginalOrderId}: 本機保存失敗：{saveError.Message}");
                 }
                 problems.Add($"{record.OriginalOrderId}: {error.Message}");
@@ -424,7 +472,8 @@ public sealed class InvoiceService
                 VerifyStoredQueryResult(record, query.Data);
             }
             catch (Exception error)
-            {
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
                 problems.Add($"{record.OriginalOrderId}: {error.Message}");
                 continue;
             }
@@ -435,7 +484,8 @@ public sealed class InvoiceService
                 SaveStatus(record.Id, CreateStatusUpdate(record));
             }
             catch (Exception error)
-            {
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
                 problems.Add($"{record.OriginalOrderId}: 本機保存失敗：{error.Message}");
                 continue;
             }
@@ -447,7 +497,8 @@ public sealed class InvoiceService
                     RememberBuyerName(record, new NameLookup(LookupSucceeded: true), record.BuyerName);
                 }
                 catch (Exception error)
-                {
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
                     problems.Add($"{record.OriginalOrderId}: 買方名稱記憶失敗：{error.Message}");
                 }
             }
@@ -462,7 +513,8 @@ public sealed class InvoiceService
                 status = await gateway.StatusAsync([record.InvoiceNumber], cancellationToken).ConfigureAwait(false);
             }
             catch (Exception error)
-            {
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
                 problems.Add($"{record.InvoiceNumber}: {error.Message}");
                 continue;
             }
@@ -490,7 +542,8 @@ public sealed class InvoiceService
                 SaveStatus(record.Id, CreateStatusUpdate(record));
             }
             catch (Exception error)
-            {
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
                 problems.Add($"{record.OriginalOrderId}: 上傳狀態保存失敗：{error.Message}");
             }
         }
@@ -526,6 +579,8 @@ public sealed class InvoiceService
         };
 
         var (gateway, environment) = GetGateway();
+        if (options.AutoInputReplaySafe && options.ExpectedEnvironment != environment)
+            throw new InvalidOperationException("AutoInput 開立期間環境已切換，未送出");
         var createdAt = now();
         var apiOrderId = RequestOrderId(draft, options);
         if (environment == Environments.Test)
@@ -545,6 +600,11 @@ public sealed class InvoiceService
             try
             {
                 var records = repository.Invoices.LoadOrCreate();
+                if (options.AutoInputReplaySafe && records.Any(prior =>
+                    SameEnvironment(prior.Environment, environment) &&
+                    (string.Equals(EffectiveRecordOrderId(prior), apiOrderId, StringComparison.Ordinal) ||
+                     string.Equals(prior.OriginalOrderId, options.OriginalOrderId, StringComparison.Ordinal))))
+                    throw new InvalidOperationException("AutoInput 訂單已有開立紀錄或未確認的嘗試，禁止重複開立");
                 var uncertain = FindUncertainRecord(records, apiOrderId, environment);
                 if (uncertain is not null)
                 {
@@ -566,12 +626,14 @@ public sealed class InvoiceService
                         }
                     }
                     catch (AmegoApiException error) when (error.Code == 71)
-                    {
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
                         // AMEGO explicitly confirmed that the previous uncertain OrderID is not present.
                         // It is therefore safe to let AMEGO decide the new issue request normally.
                     }
                     catch (Exception error)
-                    {
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
                         throw new InvalidOperationException(
                             "上一筆相同 OrderID 的開立結果尚未確認，回查光貿失敗，本次未重送：" + error.Message,
                             error);
@@ -631,12 +693,14 @@ public sealed class InvoiceService
                     RequireNewIssueResult(records, record, response.InvoiceNumber);
                 }
                 catch (Exception error) when (error is AmegoApiException or DuplicateIssueResultException)
-                {
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
                     PersistFailed(record, error);
                     throw;
                 }
                 catch (Exception issueError)
-                {
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(issueError,"InvoiceService");
                     QueryResponse? query = null;
                     Exception? queryError;
                     try
@@ -648,12 +712,14 @@ public sealed class InvoiceService
                         queryError = null;
                     }
                     catch (DuplicateIssueResultException error)
-                    {
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
                         PersistFailed(record, error);
                         throw;
                     }
                     catch (Exception error)
-                    {
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
                         queryError = error;
                     }
 
@@ -665,7 +731,8 @@ public sealed class InvoiceService
                             PersistOpened(record, lookup, draft.BuyerName);
                         }
                         catch (Exception saveError)
-                        {
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(saveError,"InvoiceService");
                             throw new LocalPersistenceException(record, saveError);
                         }
                         return new IssueResult(record, Opened: true);
@@ -678,7 +745,8 @@ public sealed class InvoiceService
                         SaveStatus(record.Id, CreateStatusUpdate(record));
                     }
                     catch (Exception saveError)
-                    {
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(saveError,"InvoiceService");
                         throw new InvalidOperationException(
                             $"開立結果不明且本機狀態保存失敗：{saveError.Message}；原始錯誤：{issueError.Message}",
                             issueError);
@@ -697,7 +765,8 @@ public sealed class InvoiceService
                         SaveStatus(record.Id, CreateStatusUpdate(record));
                     }
                     catch (Exception error)
-                    {
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
                         saveError = error;
                         record.ErrorMessage += "；本機狀態保存失敗：" + error.Message;
                     }
@@ -717,7 +786,8 @@ public sealed class InvoiceService
                     ApplyQueryResult(record, query.Data, 0, string.Empty);
                 }
                 catch (Exception queryError)
-                {
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(queryError,"InvoiceService");
                     record.InvoiceState = InvoiceStates.Opened;
                     record.ErrorMessage = "發票已開立；嚴格回查待確認：" + queryError.Message;
                     record.LastChecked = FormatDateTime(now());
@@ -728,7 +798,8 @@ public sealed class InvoiceService
                     PersistOpened(record, lookup, draft.BuyerName);
                 }
                 catch (Exception saveError)
-                {
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(saveError,"InvoiceService");
                     throw new LocalPersistenceException(record, saveError);
                 }
                 return new IssueResult(record, Opened: true);
@@ -770,7 +841,9 @@ public sealed class InvoiceService
         record.UploadStatusText = string.Empty;
         record.ErrorMessage = error.Message;
         try { SaveStatus(record.Id, CreateStatusUpdate(record)); }
-        catch (Exception saveError) { throw new AggregateException(error, saveError); }
+        catch (Exception saveError)
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(saveError,"InvoiceService"); throw new AggregateException(error, saveError); }
     }
 
     private (IAmegoGateway Gateway, string Environment) GetGateway()
@@ -786,7 +859,8 @@ public sealed class InvoiceService
                 appKey = repository.Settings.ProductionAppKey(settings);
             }
             catch (Exception error)
-            {
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
                 throw new InvalidOperationException("解密正式 App Key 失敗", error);
             }
             if (invoice.Length == 0 || appKey.Trim().Length == 0)
@@ -819,10 +893,12 @@ public sealed class InvoiceService
         }
         catch (AmegoApiException error) when (error.Code == 99)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
             return new NameLookup(LookupSucceeded: true);
         }
         catch (Exception error)
         {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
             throw new InvalidOperationException("查詢買受人名稱失敗", error);
         }
         var apiName = response.Data.FirstOrDefault(item => item.Ban.Trim() == ban)?.Name.Trim() ?? string.Empty;
@@ -1211,7 +1287,9 @@ public sealed class InvoiceService
         string NpoBan = "",
         string ApiOrderId = "",
         string ApiBuyerName = "",
-        bool TestPrivacy = false);
+        bool TestPrivacy = false,
+        bool AutoInputReplaySafe = false,
+        string ExpectedEnvironment = "");
 }
 
 public sealed class UnknownInvoiceResultException(InvoiceRecord record, Exception? innerException = null)

@@ -118,7 +118,7 @@ test('API denial does not expose provider bodies or bypass the release gate', as
 });
 
 test('workflow wiring keeps deployment explicit, serialized, guarded and documented', () => {
-  const workflow = fs.readFileSync(path.resolve(root, '../../.github/workflows/cyaccountingweb-deploy.yml'), 'utf8');
+  const workflow = fs.readFileSync(path.resolve(root, '../../.github/workflows/cyaccountingweb-deploy.yml'), 'utf8').replaceAll('\r\n', '\n');
   const release = fs.readFileSync(path.resolve(root, '../../.github/workflows/cyaccountingweb-release.yml'), 'utf8');
   const push = workflow.split('  push:\n')[1].split('\npermissions:')[0];
   assert.match(push, new RegExp(`branches:\\s*\\n\\s*- ${DEPLOYMENT_BRANCH}`));
@@ -130,7 +130,10 @@ test('workflow wiring keeps deployment explicit, serialized, guarded and documen
   const guard = deploy.indexOf('node scripts/verify-deployment.mjs source');
   assert.ok(guard > 0 && guard < deploy.indexOf('node scripts/provision-recovery-d1.mjs'));
   assert.match(deploy, /resolve-cyid-production-runtime\.mjs --require-account-portal/);
-  assert.match(deploy, /Verify production secure login entry/);
+  assert.doesNotMatch(workflow, /vars\.CF_(?!BACKUP_TOPOLOGY\b)|\bMask deployment resource identifiers\b/, 'deployment identifiers must not pass through GitHub variables');
+  const resolver = deploy.indexOf('.github/scripts/resolve-deploy-runtime.mjs --app cyaccountingweb');
+  assert.ok(resolver > 0 && resolver < deploy.indexOf('node scripts/provision-recovery-d1.mjs') && resolver < deploy.indexOf('node scripts/render-wrangler.mjs'), 'identifiers are resolved and masked before any step uses them');
+  assert.match(deploy, /Verify production CY Web login entry/);
   assert.match(deploy, /Verify production semantic frontend assets/);
   assert.match(workflow, /recovery_workspace:[\s\S]*?default: disabled[\s\S]*?- disabled[\s\S]*?- prepare/);
   assert.match(deploy, /RECOVERY_D1_MODE:.*github\.event_name == 'workflow_dispatch'.*inputs\.recovery_workspace.*'disabled'/);

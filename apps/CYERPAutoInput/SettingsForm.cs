@@ -16,6 +16,8 @@ internal sealed class SettingsForm : Form
     private PrinterPicker? _printers;
     private readonly TextBox _shopeeLabelScale = new();
     private readonly TextBox _sevenLabelScale = new();
+    private readonly TextBox _hiLifeLabelScale = new();
+    private readonly TextBox _pelicanLabelScale = new();
     private readonly TextBox _familyLabelScale = new();
     private readonly TextBox _familyLabelPages = new();
     private readonly TextBox _hctLabelScale = new();
@@ -111,6 +113,7 @@ internal sealed class SettingsForm : Form
         _tabs.TabPages.Add(GiftPage());
         _tabs.TabPages.Add(FreightPage());
         _tabs.TabPages.Add(DefaultsPage());
+        _tabs.TabPages.Add(NamingPage());
         root.Controls.Add(_tabs, 0, 1);
 
         var buttons = new FlowLayoutPanel
@@ -234,9 +237,11 @@ internal sealed class SettingsForm : Form
         page.Controls.Add(Section("蝦皮寄件單（Chrome 列印視窗的縮放）",
             ("寄件單縮放 %", _shopeeLabelScale, _settings.ShopeeLabelScale.ToString(System.Globalization.CultureInfo.InvariantCulture), 60),
             ("7-11 縮放 %", _sevenLabelScale, _settings.SevenLabelScale.ToString(System.Globalization.CultureInfo.InvariantCulture), 60),
+            ("萊爾富縮放 %", _hiLifeLabelScale, _settings.HiLifeLabelScale.ToString(System.Globalization.CultureInfo.InvariantCulture), 60),
             ("全家縮放 %", _familyLabelScale, _settings.FamilyLabelScale.ToString(System.Globalization.CultureInfo.InvariantCulture), 60),
             ("全家列印頁", _familyLabelPages, _settings.FamilyLabelPages, 60),
-            ("新竹縮放 %", _hctLabelScale, _settings.HctLabelScale.ToString(System.Globalization.CultureInfo.InvariantCulture), 60)));
+            ("新竹縮放 %", _hctLabelScale, _settings.HctLabelScale.ToString(System.Globalization.CultureInfo.InvariantCulture), 60),
+            ("宅配通縮放 %", _pelicanLabelScale, _settings.PelicanLabelScale.ToString(System.Globalization.CultureInfo.InvariantCulture), 60)));
         // 酷澎 宅配 寄件單 on the thermal printer (user, 2026-10-19: 22 %; 超商 print at 100 %).
         page.Controls.Add(Section("酷澎寄件單（熱感印表機，Chrome 列印視窗的縮放；超商固定 100%）",
             ("宅配縮放 %", _coupangHctLabelScale, _settings.CoupangHctLabelScale.ToString(System.Globalization.CultureInfo.InvariantCulture), 60)));
@@ -512,6 +517,35 @@ internal sealed class SettingsForm : Form
     /// 滿件贈送 (user, 2026-10-14): cards of 品號, 滿幾件, 送幾件 and the platforms; an imported
     /// order gets floor(件數 ÷ 滿幾件) × 送幾件 in that item's 贈/備品量.
     /// </summary>
+    /// <summary>
+    /// 品號命名 (user, 2026-11-11: the words in a platform's code are easily forgotten): how the
+    /// codes written in the platforms' back ends are entered into ERP. Read only; examples made up.
+    /// </summary>
+    private static TabPage NamingPage()
+    {
+        var page = Page("品號命名");
+        page.AutoScroll = true;
+        var flow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        void Heading(string text) => flow.Controls.Add(new Label
+        {
+            Text = text, AutoSize = true, Font = new Font("Microsoft JhengHei UI", 10.5F, FontStyle.Bold), Margin = new Padding(0, 10, 0, 2)
+        });
+        void Body(string text) => flow.Controls.Add(new Label { Text = text, AutoSize = true, MaximumSize = new Size(640, 0), Margin = new Padding(14, 0, 0, 2) });
+        Body("在蝦皮「商品選項貨號」、MO店+「原廠編號」、酷澎「公司商品代碼」照下面的寫法命名，程式輸入 ERP 時會自動處理（例子裡的品號都是假的）。");
+        Heading("1. 整箱：品號後面加「箱」");
+        Body("例：X00001箱 → ERP 品號 X00001、單位選「箱」，數量與單價照平台。沒有加「箱」的 X00001 就是單支（ERP 預設單位）。");
+        Heading("2. 贈品：品號後面加「贈」或「(贈)」");
+        Body("括號可加可不加，全形、半形都可以。例：X00001+X00002贈 或 X00001+X00002(贈) → X00001 照價賣；X00002 不收錢，數量放在「贈/備品量」。單獨寫 X00002(贈) 就是一列數量 0、單價 0，購買數量放在贈/備品量。");
+        Heading("3. 組合：多個品號用「+」連起來");
+        Body("例：X00001+X00002 賣 2 組 → X00001 2 個、X00002 2 個，單價由 ERP 帶原價；組合售價和原價的差額打在「促銷組合品號」（設定 › 平台匯入）；組合售價比原價高時，改依原價比例分配到各品號的單價。");
+        Heading("4. 一組幾個：品號後面加「x數字」");
+        Body("x、X、×、* 都可以。在組合裡：X00001+X00003x2 → 每組 X00001 1 個、X00003 2 個。單獨一個品號（蝦皮、MO店+、酷澎都適用，中間有空白也可以，如「X00003 *2」）：X00003x2 → 數量乘 2、單價除以 2。");
+        Heading("5. 可以一起用");
+        Body("例：X00001箱+X00002(贈)、X00004x3+X00005(贈)。");
+        page.Controls.Add(flow);
+        return page;
+    }
+
     private TabPage GiftPage()
     {
         var page = Page("滿件贈送");
@@ -643,6 +677,22 @@ internal sealed class SettingsForm : Form
             _shopeeLabelScale.Focus();
             return;
         }
+        if (!int.TryParse(_hiLifeLabelScale.Text.Trim(), out var hiLifeScale) || hiLifeScale is < 10 or > 200)
+        {
+            MessageBox.Show(this, "萊爾富縮放請填 10–200 的數字（Chrome 列印的縮放比例）。", "設定", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            _tabs.SelectedIndex = 3;
+            _hiLifeLabelScale.Focus();
+            return;
+        }
+        _settings.HiLifeLabelScale = hiLifeScale;
+        if (!int.TryParse(_pelicanLabelScale.Text.Trim(), out var pelicanScale) || pelicanScale is < 10 or > 200)
+        {
+            MessageBox.Show(this, "宅配通縮放請填 10–200 的數字（Chrome 列印的縮放比例）。", "設定", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            _tabs.SelectedIndex = 3;
+            _pelicanLabelScale.Focus();
+            return;
+        }
+        _settings.PelicanLabelScale = pelicanScale;
         if (!int.TryParse(_sevenLabelScale.Text.Trim(), out var sevenScale) || sevenScale is < 10 or > 200)
         {
             MessageBox.Show(this, "7-11 交貨便縮放請填 10–200 的數字（Chrome 列印的縮放比例）。", "設定", MessageBoxButtons.OK, MessageBoxIcon.Warning);

@@ -1,0 +1,155 @@
+/* The ledger toolbar owns the action; only desktop exposes this entry point. */
+#ledgerPeriodSearchButton,
+#ledgerPendingSearchButton { display: none; }
+html[data-viewport="desktop"] #ledgerPeriodSearchButton,
+html[data-viewport="desktop"] #ledgerPendingSearchButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+html[data-viewport="desktop"] #ledgerSearchForm {
+  grid-template-columns: minmax(0, 1fr) auto auto auto auto;
+}
+.pending-confirm-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  margin-inline: 5px;
+  padding: 0 7px;
+  min-height: 21px;
+  border: 1px solid #afc2d6;
+  border-radius: 5px;
+  background: #f0f5fb;
+  color: #254866;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.pending-confirm-button:hover { background: #dceaf7; border-color: #799cbf; }
+.pending-confirm-button:focus-visible { outline: 2px solid #39739d; outline-offset: 2px; }
+html:not([data-viewport="desktop"]) .pending-confirm-button { display: none; }
+
+.pending-confirmation-dialog,
+.ledger-period-search-dialog {
+  width: min(400px, calc(100vw - 32px));
+  max-width: 400px;
+  max-height: calc(100dvh - 48px);
+  padding: 0;
+  border-radius: 12px;
+  color: #202938;
+  background: #fff;
+}
+.ledger-period-search-dialog { overflow: visible; }
+.pending-confirmation-dialog { overflow: auto; }
+.ledger-period-search-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.pending-confirmation-dialog .modal-header,
+.ledger-period-search-dialog .modal-header {
+  align-items: center;
+  padding: 14px 16px;
+  border-bottom: 1px solid #e5eaf0;
+}
+.pending-confirmation-dialog h2,
+.ledger-period-search-dialog h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.pending-confirmation-context {
+  margin: 0;
+  padding: 12px 16px 0;
+  color: #4c5b70;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.pending-confirmation-form { display: grid; gap: 12px; padding-top: 12px; }
+.pending-confirmation-form label {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  padding-inline: 16px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #111;
+}
+.pending-confirmation-form :is(select, input) {
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 400;
+}
+.pending-confirmation-form .dialog-message {
+  margin: 0;
+  padding-inline: 16px;
+  overflow-wrap: anywhere;
+}
+.pending-confirmation-form .dialog-message:empty { display: none; }
+.ledger-period-search-form {
+  display: grid;
+  gap: 10px;
+  padding: 12px 16px 0;
+}
+.ledger-period-search-months {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+.ledger-period-search-months > label:last-child .cy-month-picker-popover {
+  left: auto;
+  right: 0;
+}
+.ledger-period-search-keyword {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+.ledger-period-search-form label { min-width: 0; margin: 0; }
+.ledger-period-search-form label > span { color: #364152; font-size: 13px; }
+.ledger-period-search-form input {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  font-size: 14px;
+}
+.ledger-period-search-keyword button { height: 36px; padding: 6px 14px; }
+.ledger-period-search-message {
+  margin: 0;
+  padding: 9px 16px;
+  color: #475569;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.pending-confirmation-form .modal-actions,
+.ledger-period-search-actions {
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 12px 16px;
+  border-top: 1px solid #e5eaf0;
+}
+/* Pagination belongs to the central ledger head, not to the condition dialog. */
+.ledger-period-search-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 7px 12px; border-top: 1px solid #e5eaf0; }
+.ledger-period-search-controls[hidden], .ledger-period-search-controls [hidden] { display: none !important; }
+.ledger-period-search-controls.ledger-month-search-only #ledgerPeriodSearchPage,
+.ledger-period-search-controls.ledger-month-search-only #ledgerPeriodSearchStatus,
+.ledger-period-search-controls.ledger-month-search-only button { display: none; }
+#ledgerSearchCount { flex: 0 0 auto; white-space: nowrap; }
+#ledgerPeriodSearchPage { margin-right: auto; color: #64748b; font-size: 12px; }
+#ledgerPeriodSearchStatus { color: #475569; font-size: 12px; }
+.ledger-period-search-controls button { min-height: 30px; padding: 4px 9px; font-size: 12px; }
+.ledger-period-search-actions button { min-height: 32px; padding: 5px 9px; font-size: 12px; }
+
+.ledger-period-query-label { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+html[data-viewport="desktop"] #monthSummary .ledger-period-query-label {
+  /* Search replaces the five financial totals, so use their full width. */
+  grid-column: 1 / -1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

@@ -2,6 +2,10 @@
 
 > Development only. Production deployment, production DNS/custom domain and paid-tier changes remain out of scope.
 
+> **2026-11-18：開發版 CYID 已不存在**（Worker 與 D1 於 2026-10-29 清除）。`cycloudidentity-deploy.yml` 只保留 PR 驗證工作（改名為 CYCloud Identity Development Validate），部署、預檢與 `CYID_D1_DATABASE_ID` 都已移除。以下內容為歷史紀錄。正式版部署仍用 secret `CYID_WORKER_NAME` 推得正式 Worker；該值現在可直接填正式名稱（`-prod`／`-production` 原樣使用），開發版名稱仍相容。
+>
+> **2026-11-23：** `cycloudidentity-deploy.yml`（Development Validate）與已退役的 `cycloudidentity-production.yml` 已刪除；PR 驗證（含本機 migration 與 bundle dry-run）併入 `cycloudidentity-check.yml`。正式部署 `cycloudidentity-production-deploy.yml` 不再讀 `CYID_WORKER_NAME`，改由 Cloudflare 查出帳號入口（CY Web）的 `IDENTITY` binding 指向的 Worker（REPO_POLICY 2.3.64）。CYACC、CYInvoice 仍使用 `CYID_WORKER_NAME` Secret，不可刪除。
+
 ## Latest checkpoint — Invoice development CYID activation, 2026-10-12
 
 After #38/#39 preparation, the user confirmed original Windows invoices/settings/credentials continuity and authorized continuation. Invoice #420 head70514413/treec8fb38c1 passed all checks; [actual activate-cyid #42](https://github.com/simonliu1118-byte/CYapps/actions/runs/38206372325), source8488ce3d/same tree, verified CYID_ENABLED=true, exact inherited settings and 100% reviewed business deployment. Original Invoice Workspace1/Device4/Token hashes/employee/history/FK/routes remain; migration skipped/private cleanup passed. Recovery UTC2026-10-12T05:05:10.603Z. Provider development0.3.7/contract1.0.4 unchanged. Original Windows live CYID Employee/Device validation, other roles/private transport/AA/AB/AC remain pending; no production/Release or direct Consumer Identity D1 access. The following #38/#39 evidence describes the earlier preparation stage.
@@ -22,7 +26,7 @@ The deployment workflow uses the existing repository Environment named `developm
 
 Existing-provider upgrade inputs:
 
-- `CYID_WORKER_NAME` is a shared development Environment Secret; `CYID_D1_DATABASE_ID` remains the Provider-owned original database variable. Consumer deployment reads the Provider DB binding metadata only for exclusion and never queries Identity D1.
+- `CYID_WORKER_NAME` is a shared development Environment Secret; `CYID_D1_DATABASE_ID` is a Provider-owned original database Environment Secret (it is no longer a GitHub variable, so it is masked in public logs). Consumer deployment reads the Provider DB binding metadata only for exclusion and never queries Identity D1.
 - Environment secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` allow the provider-owned deployment audit and Worker upgrade. They are not exposed to PR validation.
 
 Runtime vars, existing D1 metadata, rate limit namespaces/limits, service bindings and Secret names are read from the existing Worker. Existing Secret values are neither read nor replaced. The bootstrap/Email Secrets already configured on the Worker remain there; GitHub copies are not replayed during an upgrade. First provisioning and future schema migrations are separate reviewed work, outside this code-only upgrade path.

@@ -59,8 +59,11 @@ async function sharedSessionUser() {
 async function showBackupHealthWarning() {
   let health;
   try { health = (await api('/api/backup/health')).health; }
-  catch { health = { status: 'failed', issues: [{ code: 'BACKUP_HEALTH_UNAVAILABLE' }] }; }
-  if (health?.status !== 'failed') return;
+  catch (error) {
+    if (error?.message === 'AUTH_REQUIRED') return; // Shared Session owner handles expiry.
+    health = { status: 'failed', issues: [{ code: 'BACKUP_HEALTH_UNAVAILABLE' }] };
+  }
+  if (!['failed','warning'].includes(health?.status)) return;
   let dialog = document.querySelector('#backupHealthWarning');
   if (!dialog) {
     dialog = document.createElement('dialog');
@@ -77,9 +80,29 @@ async function showBackupHealthWarning() {
   }
   const providers = [...new Set((health.issues || []).map(item => item.provider === 'cloudflare_r2' ? 'R2'
     : item.provider === 'google_cloud_storage' ? 'GCS' : '').filter(Boolean))];
-  dialog.querySelector('#backupHealthWarningText').textContent = providers.length
+  const codes = (health.issues || []).map(item => item.code);
+  const unavailable = codes.includes('BACKUP_HEALTH_UNAVAILABLE')
+    || health.status !== 'failed' && codes.includes('VERIFICATION_STATE_UNAVAILABLE');
+  dialog.querySelector('#backupHealthWarningTitle').textContent = unavailable ? '備份檢查狀態無法讀取'
+    : codes.includes('EXTERNAL_CHECK_INCOMPLETE') ? '外部備份檢查未完成' : '備份異常警告';
+  let message = unavailable
+    ? '目前無法讀取備份檢查狀態，請稍後重新整理。這不代表備份失敗。'
+    : codes.includes('VERIFICATION_STATE_UNAVAILABLE')
+    ? '備份檢查工作區連續無法使用，外部與分時備援都無法完成驗證。請維運人員確認；目前帳本不會自動還原或切換。'
+    : codes.includes('EXTERNAL_CHECK_INCOMPLETE')
+    ? health.verified ? '外部檢查未完成；分時備援已完整驗證備份。此情況不寄出超管通知信。'
+      : `外部檢查未完成，分時備援將接續檢查${health.processedRows ? `（已核對 ${Number(health.processedRows).toLocaleString()} 筆）` : ''}。只在兩種檢查都異常時通知超管。`
+    : codes.includes('BOTH_CHECKS_FAILED')
+    ? '外部與分時備援檢查都未完成，請維運人員確認。此警告不等同於備份上傳失敗，目前帳本不會自動還原或切換。'
+    : codes.includes('BACKUP_HEALTH_INTERRUPTED')
+    ? `${providers.join('／') || '備份'}可還原性檢查中斷，將於下次排程接續檢查；目前帳本不會自動還原或切換。`
+    : codes.includes('BACKUP_HEALTH_OVERDUE')
+    ? '備份可還原性檢查已超過 36 小時未完成，請通知維運人員確認。此警告不等同於備份上傳失敗。'
+    : providers.length
     ? `${providers.join('／')} 備份自動檢查未通過，請通知維運人員檢查備份／復原狀態。目前帳本不會自動還原或切換。`
-    : '備份自動檢查未完成或結果已逾期，請通知維運人員確認。';
+    : '備份檢查未通過，請通知維運人員確認。';
+  if (health.checkedAt) message += `\n最近檢查：${new Date(health.checkedAt).toLocaleString('zh-TW', {timeZone:'Asia/Taipei',hour12:false})}。`;
+  dialog.querySelector('#backupHealthWarningText').textContent = message;
   dialog.querySelector('.backup-health-delivery').textContent = health.emailSent ? '已寄出超級管理員通知信。'
     : health.emailPending ? '通知信尚未寄達，系統將於下次排程重試。' : '';
   if (!dialog.open) dialog.showModal();
@@ -298,7 +321,13 @@ function setBackupRecoveryMessage(message, failed = false) {
 
 async function loadBackupStatus() {
   const run = document.querySelector('#backupRunNow');
+  const refresh = document.querySelector('#backupRefreshStatus');
   if (run) run.disabled = true;
+  if (refresh) {
+    refresh.disabled = true;
+    refresh.setAttribute('aria-busy', 'true');
+    refresh.textContent = '重新整理中…';
+  }
   setBackupMessage('');
 
   try {
@@ -310,6 +339,12 @@ async function loadBackupStatus() {
     const state = document.querySelector('#backupConnectionState');
     if (state) state.textContent = '狀態讀取失敗';
     return null;
+  } finally {
+    if (refresh) {
+      refresh.disabled = false;
+      refresh.removeAttribute('aria-busy');
+      refresh.textContent = '重新整理';
+    }
   }
 }
 
@@ -542,7 +577,7 @@ async function runBackupNow() {
       method: 'POST',
       headers: jsonHeaders(),
       body: '{}'
-    });
+    }, 90_000);
     setBackupMessage(`備份完成：${data.backup?.backupId || data.backup?.fileName || ''}`);
     await loadBackupStatus();
   } catch (error) {

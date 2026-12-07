@@ -50,7 +50,8 @@ public sealed class ShopeeBatchScreensTests
         Assert.Equal(["261012AB1C23D4", "261012XY9Z87W6"], ShopeeBatchScreens.Orders(boxes).Select(o => o.OrderSn));
         Assert.True(ShopeeBatchScreens.SupportedCarrier("蝦皮店到宅"));
         Assert.True(ShopeeBatchScreens.SupportedCarrier("7-ELEVEN"));
-        Assert.False(ShopeeBatchScreens.SupportedCarrier("萊爾富"));
+        Assert.True(ShopeeBatchScreens.SupportedCarrier("萊爾富"));
+        Assert.False(ShopeeBatchScreens.SupportedCarrier("OK超商"));
     }
 
     private static List<OcrBox> Detail(params OcrBox[] card) =>
@@ -157,7 +158,14 @@ public sealed class ShopeeBatchScreensTests
     {
         Assert.Equal(ShopeeBatchCarrier.SevenEleven, ShopeeBatchScreens.CarrierKind("7-ELEVEN"));
         Assert.Equal(ShopeeBatchCarrier.Shopee, ShopeeBatchScreens.CarrierKind("蝦皮店到店-隔日到貨"));
-        Assert.Equal(ShopeeBatchCarrier.Other, ShopeeBatchScreens.CarrierKind("萊爾富"));
+        Assert.Equal(ShopeeBatchCarrier.HiLife, ShopeeBatchScreens.CarrierKind("萊爾富"));
+        // 宅配通 (user's screenshots 2026-11-04): 安排取件 as 新竹, a label with room for the words.
+        Assert.Equal(ShopeeBatchCarrier.Pelican, ShopeeBatchScreens.CarrierKind("宅配通"));
+        Assert.True(ShopeeBatchScreens.IsPickup(ShopeeBatchCarrier.Pelican));
+        Assert.True(ShopeeBatchScreens.NoteRoom(ShopeeBatchCarrier.Pelican, "宅配通"));
+        var pickup = new List<OcrBox> { B("快遞取件詳情", 54, 50, 130, 26), B("577 309 561 253", 324, 108, 150, 26), B("列印寄件單", 546, 782, 112, 34) };
+        Assert.Equal("577309561253", ShopeeBatchScreens.DialogTracking(pickup));
+        Assert.Equal(ShopeeBatchCarrier.Other, ShopeeBatchScreens.CarrierKind("OK超商"));
 
         List<OcrBox> dialog = [B("查看寄件編號", 35, 35), B("G12 345 678 9O1", 244, 89), B("寄件編號將於2026/10/1523:59失效", 245, 119), B("列印寄件單", 545, 711)];
         Assert.Equal("G12345678901", ShopeeBatchScreens.DialogTracking(dialog));
@@ -454,4 +462,23 @@ public sealed class ShopeeBatchScreensTests
         Assert.InRange(fold.Top + fold.Height / 2, 85, 105);
         Assert.False(ShopeeBatchScreens.ChatPanelOpen([B("關注", 830, 991, 98, 36), B("聊聊", 1027, 991, 90, 36)]));
     }
+
+    [Fact]
+    public void PendingZeroIsRead()
+    {
+        Assert.Equal(0, ShopeeBatchScreens.PendingCount([B("訂單狀態", 245, 366), B("全部", 343, 366), B("待處理 (0)", 419, 366), B("已處理 (45)", 544, 366)]));
+        Assert.Equal(0, ShopeeBatchScreens.PendingCount([B("待處理", 418, 246), B("(0)", 464, 246, 33)]));
+    }
+
+    [Fact]
+    public void EmptyListNewWording()
+    {
+        Assert.True(ShopeeBatchScreens.NoOrders([B("沒有找到2024/11/28後的訂單·若需要查詢較舊的訂", 600, 700, 400)]));
+        Assert.True(ShopeeBatchScreens.NoOrders([B("找不到訂單", 600, 700)]));
+        Assert.False(ShopeeBatchScreens.NoOrders([B("待處理", 418, 246), B("已處理(31)", 500, 246)]));
+    }
+
+    [Fact]
+    public void AwbDownloadFailedIsSeen() =>
+        Assert.True(ShopeeBatchScreens.AwbDownloadFailed([B("預覽列印", 10, 10), B("下載文件失敗", 300, 200), B("關閉", 600, 400)]));
 }
