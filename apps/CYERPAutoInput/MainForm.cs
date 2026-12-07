@@ -1164,6 +1164,30 @@ internal sealed partial class MainForm : Form
         form.ShowDialog(this);
     }
 
+    /// <summary>
+    /// The orders left for a person also go to a .txt on the desktop (user, 2026-12-07: a list
+    /// closed by mistake is gone). Returns the headline, with where the file went.
+    /// </summary>
+    private string SaveFailureList(string title, string headline, IEnumerable<BatchSummarySection> sections, string? stopped)
+    {
+        var now = DateTime.Now;
+        var text = BatchSummary.FailureText(title, headline, BatchSummary.Rows(sections), stopped, now);
+        if (text is null) return headline;
+        try
+        {
+            var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            var path = Path.Combine(desktop, BatchSummary.FailureFileName(title, now));
+            File.WriteAllText(path, text, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+            _log.Info("summary", $"failure list saved on the desktop name={Path.GetFileName(path)}");
+            return headline + $"\r\n需要人工處理的清單已存到桌面：{Path.GetFileName(path)}";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            _log.Warn("summary", $"failure list not saved: {ex.Message}");
+            return headline + "\r\n（需要人工處理的清單沒能存到桌面，請用「複製」留存）";
+        }
+    }
+
     /// <summary>After the results are closed: paper prompts may come again.</summary>
     private void EndBatchHold()
     {
@@ -1499,10 +1523,10 @@ internal sealed partial class MainForm : Form
         try
         {
             await FinishBatchAsync(ShopeeBatchTitle);
-            using var summary = new BatchSummaryForm(ShopeeBatchTitle, headline,
+            List<BatchSummarySection> sections =
                 [new BatchSummarySection($"需要人工處理 {runner.Notes.Count} 筆：", runner.Notes.Select(n => $"訂單 {n.OrderSn}：{n.Message}").ToList()),
-                 new BatchSummarySection($"已用聊聊通知買家 {runner.Chats.Count} 筆（括號內為買家備註裡的關鍵字）：", runner.Chats.Select(c => $"訂單 {c}").ToList())],
-                stopped);
+                 new BatchSummarySection($"已用聊聊通知買家 {runner.Chats.Count} 筆（括號內為買家備註裡的關鍵字）：", runner.Chats.Select(c => $"訂單 {c}").ToList())];
+            using var summary = new BatchSummaryForm(ShopeeBatchTitle, SaveFailureList("蝦皮全自動", headline, sections, stopped), sections, stopped);
             summary.ShowDialog(this);
         }
         finally { EndBatchHold(); }
@@ -2428,7 +2452,7 @@ internal sealed partial class MainForm : Form
         try
         {
             await FinishBatchAsync($"{source}批次");
-            using var summary = new BatchSummaryForm($"{source}批次結果", $"已儲存 {done.Count} / {orders.Count} 張。",
+            List<BatchSummarySection> sections =
             [
                 new($"已完成 {done.Count} 張：", done),
                 new($"需回補物流單號 {noTracking.Count} 張（送貨地址(一) 空白）：", noTracking),
@@ -2437,7 +2461,9 @@ internal sealed partial class MainForm : Form
                 new($"重複略過 {duplicates.Count} 張（未輸入 ERP）：", duplicates),
                 new($"失敗 {failed.Count} 張（未儲存，已略過）：", failed),
                 new("其他事項：", notes ?? [])
-            ], stopped);
+            ];
+            var headline = SaveFailureList($"{source}批次", $"已儲存 {done.Count} / {orders.Count} 張。", sections, stopped);
+            using var summary = new BatchSummaryForm($"{source}批次結果", headline, sections, stopped);
             summary.ShowDialog(this);
         }
         finally { EndBatchHold(); }

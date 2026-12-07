@@ -27,7 +27,8 @@ internal sealed class BatchSummaryForm : Form
             Text = headline,
             Dock = DockStyle.Top,
             AutoSize = false,
-            Height = 40,
+            // A second line names the desktop file of the orders left for a person.
+            Height = headline.Contains('\n') ? 64 : 40,
             Font = new Font("Microsoft JhengHei UI", 12F, FontStyle.Bold),
             TextAlign = ContentAlignment.MiddleLeft
         };

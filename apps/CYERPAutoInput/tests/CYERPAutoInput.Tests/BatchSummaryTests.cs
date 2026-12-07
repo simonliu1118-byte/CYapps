@@ -35,4 +35,23 @@ public class BatchSummaryTests
         Assert.Contains("已完成\t90000000000001\tT01-1", text);
         Assert.EndsWith("停止於：訂單 90000000000002", text);
     }
+
+    [Fact]
+    public void FailureTextListsOnlyOrdersForAPerson()
+    {
+        var rows = BatchSummary.Rows([
+            new BatchSummarySection("已完成 1 張：", ["X0000001 → T01-001"]),
+            new BatchSummarySection("失敗 1 張（未儲存，已略過）：", ["X0000002：品號不存在（ERP 單據已放棄）"])
+        ]);
+        var text = BatchSummary.FailureText("MO店+批次", "已儲存 1 / 2 張。", rows, null, new DateTime(2026, 12, 7, 11, 5, 0));
+        Assert.NotNull(text);
+        Assert.Contains("X0000002", text);
+        Assert.Contains("品號不存在", text);
+        Assert.DoesNotContain("X0000001", text);
+        Assert.Equal("需人工處理_MO店+批次_20261207-110500.txt", BatchSummary.FailureFileName("MO店+批次", new DateTime(2026, 12, 7, 11, 5, 0)));
+    }
+
+    [Fact]
+    public void NothingForAPersonNoFile() =>
+        Assert.Null(BatchSummary.FailureText("x", "ok", BatchSummary.Rows([new BatchSummarySection("已完成 1 張：", ["X0000001 → T01-001"])]), null, DateTime.Now));
 }
