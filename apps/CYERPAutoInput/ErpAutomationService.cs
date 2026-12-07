@@ -813,6 +813,29 @@ internal sealed class ErpAutomationService
         throw new InvalidOperationException("按 F12 儲存後 6 秒內未確認 ERP 回到檢視狀態；請人工確認單據是否已儲存。");
     }
 
+    /// <summary>
+    /// Closes ERP's own message boxes before abandoning: the stock warning with Enter, any other
+    /// message box (TMessageForm) with Esc — its cancel button, which is 取消, 否 or the lone
+    /// 確定, never 是 — its text logged. Other ERP windows are left alone. Three at most.
+    /// </summary>
+    private async Task CloseErpMessagesAsync(nint root, CancellationToken cancellationToken)
+    {
+        for (var round = 0; round < 3; round++)
+        {
+            var peers = Win32Automation.FindVisibleProcessPeerWindows(root);
+            if (peers.Count == 0) return;
+            if (await AcknowledgeStockWarningIfShownAsync(root, 0, new DetailRow { ItemCode = "?" }, null, cancellationToken)) continue;
+            var message = peers.FirstOrDefault(p => NativeMethods.ClassName(p).Equals("TMessageForm", StringComparison.Ordinal));
+            if (message == 0) return;
+            var text = await PeerTextAsync(message, cancellationToken);
+            _log.Info("document", $"ERP message closed before abandoning text={_log.Value(text)}");
+            if (!Win32Automation.PrepareForeground(message, _log)) return;
+            InputSender.Press(NativeMethods.VK_ESCAPE);
+            if (!await WaitWindowClosedAsync(message, 1500, cancellationToken)) return;
+            await Delay(200, cancellationToken);
+        }
+    }
+
     /// <summary>What an ERP message window says (OCR of the window; empty when nothing is read).</summary>
     private async Task<string> PeerTextAsync(nint peer, CancellationToken cancellationToken)
     {
@@ -858,8 +881,9 @@ internal sealed class ErpAutomationService
         if (root == 0) throw new InvalidOperationException("找不到要放棄的那個 COPI08 視窗；未執行放棄，請人工處理。");
         if (!Win32Automation.PrepareForeground(root, _log))
             throw new InvalidOperationException("放棄前無法把 COPI08 帶到前景。");
-        // A stock warning left open is only closed (user, 2026-11-26); any other window is for a person.
-        await AcknowledgeStockWarningIfShownAsync(root, 0, new DetailRow { ItemCode = "?" }, null, cancellationToken);
+        // ERP's own messages left open are closed first (user LOGs 2026-11-29／12-07: the message
+        // after a 品號 ERP did not know kept the batch from abandoning and going on).
+        await CloseErpMessagesAsync(root, cancellationToken);
         if (Win32Automation.FindVisibleProcessPeerWindows(root).Count > 0)
             throw new InvalidOperationException("ERP 有其他視窗開著；未執行放棄，請人工處理。");
         if (DetectMode(root) != ErpMode.Input)
@@ -882,7 +906,7 @@ internal sealed class ErpAutomationService
             {
                 if (attempt > 1)
                 {
-                    await AcknowledgeStockWarningIfShownAsync(root, 0, new DetailRow { ItemCode = "?" }, null, cancellationToken);
+                    await CloseErpMessagesAsync(root, cancellationToken);
                     if (Win32Automation.FindVisibleProcessPeerWindows(root).Count > 0)
                         throw new InvalidOperationException("ERP 有其他視窗開著；未執行放棄，請人工處理。");
                     Win32Automation.PrepareForeground(root, _log);

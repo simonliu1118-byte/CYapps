@@ -794,6 +794,7 @@ internal sealed partial class MainForm : Form
             return false;
         if (!ConfirmRestartIfErpBusy(out var abandonFirst)) return false;
 
+        _lastRunError = null;
         await RunGuardedAsync(async token =>
         {
             if (abandonFirst) await AbandonCurrentErpDocumentAsync(token);
@@ -820,7 +821,7 @@ internal sealed partial class MainForm : Form
             }
             ShowRunSummaryIfNeeded(result, DocumentKeyText(result), notes);
             ClearFormIfSaved(result);
-        });
+        }, quiet: batch);
         return true;
     }
 
@@ -840,7 +841,10 @@ internal sealed partial class MainForm : Form
     /// Shared automation envelope: one run at a time, global Esc watcher, status and error
     /// reporting. A cancelled or failed run never presses ERP 取消 or 儲存.
     /// </summary>
-    private async Task RunGuardedAsync(Func<CancellationToken, Task> work)
+    /// <summary>The error a quiet run ended with (a batch order: noted instead of a message box).</summary>
+    private Exception? _lastRunError;
+
+    private async Task RunGuardedAsync(Func<CancellationToken, Task> work, bool quiet = false)
     {
         _automationCts = new CancellationTokenSource();
         _start.Enabled = false;
@@ -857,7 +861,9 @@ internal sealed partial class MainForm : Form
         catch (Exception ex)
         {
             _log.Error("automation", ex);
-            MessageBox.Show(this, ex.Message, "ERP 自動輸入失敗", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            // In a batch the order is skipped and noted (user, 2026-12-07); no box to wait on.
+            if (quiet) _lastRunError = ex;
+            else MessageBox.Show(this, ex.Message, "ERP 自動輸入失敗", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             SetStatus("ERP：輸入失敗，請查看本機 LOG");
         }
         finally
@@ -1412,6 +1418,7 @@ internal sealed partial class MainForm : Form
             _settings.DiscountItemCode, _settings.ShippingItemCode, _settings.PromotionItemCode, _settings.FreightTypes);
 
         _shopeeBatchRunning = true;
+        _shopeeFailures = new RepeatedFailures(RepeatedFailureLimit);
         _pickList = NewPickList();
         Session.Pin(AutomationSession.BatchTitle);
         Session.Begin(AutomationSession.BatchTitle);
@@ -1610,6 +1617,43 @@ internal sealed partial class MainForm : Form
         return pages.Count;
     }
 
+    /// <summary>Orders in a row failing for the same reason stop a batch (user, 2026-12-07: 3).</summary>
+    private const int RepeatedFailureLimit = 3;
+
+    private string _lastAbandonError = string.Empty;
+
+    /// <summary>
+    /// After an order failed in ERP: leaves ERP ready for the next one. Returns what to add to the
+    /// order's note (empty when nothing had to be abandoned), or null when ERP could not be left
+    /// safely (a document is still open): the batch stops then (user, 2026-12-07: skip the order
+    /// and go on; stop only when ERP itself is stuck).
+    /// </summary>
+    private async Task<string?> RecoverErpAfterFailureAsync(CancellationToken token)
+    {
+        var createdNumber = _automation.LastSalesOrderNumber;
+        // Failed before ERP opened a document (no COPI08 at all, or still browsing): nothing to abandon.
+        bool NothingOpen()
+        {
+            var copi = _automation.SelectCopi08(out var count);
+            return copi == 0 ? count == 0 : _automation.ProbeStatus().Mode == ErpMode.Browse;
+        }
+        if (createdNumber.Length == 0 && NothingOpen()) return string.Empty;
+        try
+        {
+            using (PhysicalMouseLock.Engage(_log)) await _automation.AbandonInputAsync(createdNumber, token);
+            return "（ERP 單據已放棄）";
+        }
+        catch (Exception abandonError) when (abandonError is not OperationCanceledException)
+        {
+            _log.Error("import", abandonError);
+            if (createdNumber.Length == 0 && NothingOpen()) return string.Empty;
+            _lastAbandonError = abandonError.Message;
+            return null;
+        }
+    }
+
+    private RepeatedFailures _shopeeFailures = new(RepeatedFailureLimit);
+
     private const string ShopeeBatchTitle = "全自動";
     private bool _shopeeBatchRunning;
 
@@ -1631,7 +1675,7 @@ internal sealed partial class MainForm : Form
             token.ThrowIfCancellationRequested();
             read = ok ? dialog.Result : null;
         }
-        const string NotEntered = "已出貨（寄件單已印），ERP 未輸入：";
+        var NotEntered = order.LabelProblem is null ? "已出貨（寄件單已印），ERP 未輸入：" : "已出貨（寄件單未印），ERP 未輸入：";
         if (read?.Order is not { } imported) return NotEntered + "訂單頁沒有讀進表單。";
         if (imported.OrderSn != order.OrderSn)
             return NotEntered + $"訂單頁讀到的訂單編號 {imported.OrderSn} 不是這筆。";
@@ -1645,7 +1689,20 @@ internal sealed partial class MainForm : Form
 
         var started = await StartAutomationAsync(fullAuto: true, batch: true);
         token.ThrowIfCancellationRequested();
+        if (started && _lastRunResult is null && _lastRunError is { } error)
+        {
+            // ERP input failed: the order is left out of ERP and noted, ERP made ready for the
+            // next (user, 2026-12-07: skip the order, do not stop); stopped only when ERP cannot be
+            // left safely, or the same reason comes three times in a row.
+            var recovered = await RecoverErpAfterFailureAsync(token);
+            if (recovered is null)
+                throw new ShopeeBatchStop($"ERP 輸入失敗（{error.Message}），且無法安全放棄這張 ERP 單據（{_lastAbandonError}），請人工處理。", true);
+            if (_shopeeFailures.Add(error.Message))
+                throw new ShopeeBatchStop($"連續 {RepeatedFailureLimit} 張 ERP 都因同一原因失敗：{error.Message}", true);
+            return NotEntered + error.Message + recovered;
+        }
         if (!started || _lastRunResult is not { } result) throw new ShopeeBatchStop("ERP 輸入沒有完成（請看前一個訊息或本機 LOG）。", true);
+        _shopeeFailures.Reset();
         var key = DocumentKeyText(result);
         if (result.HandedOff.Length > 0) throw new ShopeeBatchStop($"ERP 銷貨單 {key} 轉人工：{result.HandedOff}", true);
         if (!result.Saved) throw new ShopeeBatchStop($"ERP 銷貨單 {key} 未儲存：{result.SaveSkippedReason}", true);
@@ -2278,6 +2335,7 @@ internal sealed partial class MainForm : Form
         var done = new List<string>();
         var review = new List<string>();
         var failed = new List<string>();
+        var failures = new RepeatedFailures(RepeatedFailureLimit);
         var handOff = new List<string>();
         var duplicates = new List<string>();
         var noTracking = new List<string>();
@@ -2324,37 +2382,26 @@ internal sealed partial class MainForm : Form
                 catch (Exception ex)
                 {
                     _log.Error("import", ex);
-                    var createdNumber = _automation.LastSalesOrderNumber;
-                    if (createdNumber.Length == 0 && _automation.SelectCopi08(out _) != 0 &&
-                        _automation.ProbeStatus().Mode == ErpMode.Browse)
+                    var recovered = await RecoverErpAfterFailureAsync(token);
+                    if (recovered is not null)
                     {
-                        failed.Add($"{order.OrderSn}：{ex.Message}");
-                        continue; // failed before ERP opened a document; nothing to abandon
-                    }
-                    try
-                    {
-                        using (PhysicalMouseLock.Engage(_log)) await _automation.AbandonInputAsync(createdNumber, token);
-                        failed.Add($"{order.OrderSn}：{ex.Message}（ERP 單據已放棄）");
+                        failed.Add($"{order.OrderSn}：{ex.Message}{recovered}");
+                        if (failures.Add(ex.Message))
+                        {
+                            stoppedAt = $"連續 {RepeatedFailureLimit} 張都因同一原因失敗（{ex.Message}），已停止；請先排除這個問題";
+                            return;
+                        }
                         continue;
                     }
-                    catch (Exception abandonError) when (abandonError is not OperationCanceledException)
-                    {
-                        _log.Error("import", abandonError);
-                        // No document was made (it failed before 新增, ERP never left 檢視; user LOG
-                        // 2026-11-13): nothing to abandon, the order is only failed.
-                        if (createdNumber.Length == 0 && _automation.SelectCopi08(out _) != 0 && _automation.ProbeStatus().Mode != ErpMode.Input)
-                        {
-                            failed.Add($"{order.OrderSn}：{ex.Message}");
-                            continue;
-                        }
-                        // Left to a person, who may finish and save it: the next import of this
-                        // order warns before entering it again (user, 2026-11-09).
-                        try { ledger.Record(order.LedgerKey, LedgerStatus.Unfinished, createdNumber.Length > 0 ? $"{order.Header.GetValueOrDefault("order_type", string.Empty)}-{createdNumber}".TrimStart('-') : string.Empty); }
-                        catch (Exception ledgerError) when (ledgerError is IOException or UnauthorizedAccessException) { _log.Error("ledger", ledgerError); }
-                        stoppedAt = $"訂單 {order.OrderSn}：{ex.Message}；無法安全放棄這張 ERP 單據（{abandonError.Message}），請人工處理";
-                        return;
-                    }
+                    // Left to a person, who may finish and save it: the next import of this
+                    // order warns before entering it again (user, 2026-11-09).
+                    var createdNumber = _automation.LastSalesOrderNumber;
+                    try { ledger.Record(order.LedgerKey, LedgerStatus.Unfinished, createdNumber.Length > 0 ? $"{order.Header.GetValueOrDefault("order_type", string.Empty)}-{createdNumber}".TrimStart('-') : string.Empty); }
+                    catch (Exception ledgerError) when (ledgerError is IOException or UnauthorizedAccessException) { _log.Error("ledger", ledgerError); }
+                    stoppedAt = $"訂單 {order.OrderSn}：{ex.Message}；無法安全放棄這張 ERP 單據（{_lastAbandonError}），請人工處理";
+                    return;
                 }
+                failures.Reset();
                 var ledgerProblem = RecordOutcome(order, result);
                 if (ledgerProblem.Length > 0) review.Add(ledgerProblem);
                 if (!result.Saved)

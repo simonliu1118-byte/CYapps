@@ -45,6 +45,8 @@ internal sealed class ShopeeBatchOrder
     public ShopeeBatchCarrier Kind { get; set; }
     public string Tracking { get; set; } = string.Empty;
     public bool Shipped { get; set; }
+    /// <summary>The label could not be printed after the retries (the order goes on to ERP).</summary>
+    public string? LabelProblem { get; set; }
 }
 
 /// <summary>
@@ -177,6 +179,8 @@ internal sealed partial class ShopeeBatchRunner
             status($"全自動：訂單 {order.OrderSn} 輸入 ERP…");
             var note = await enterErp(order);
             _inputs++; // the page scan and ERP moved and clicked
+            if (order.LabelProblem is { } label)
+                Notes.Add(new ShopeeBatchNote(order.OrderSn, $"寄件單試了 3 次都沒印出（{label}）；請到蝦皮訂單頁重新列印寄件單。"));
             if (note is not null) Notes.Add(new ShopeeBatchNote(order.OrderSn, note));
             Done.Add(order.OrderSn);
             Current = null;
@@ -736,22 +740,89 @@ internal sealed partial class ShopeeBatchRunner
     /// <summary>The 寄件編號 dialog open: 列印寄件單, the label printed by its carrier's way, its tab closed, the dialog closed.</summary>
     private async Task PrintFromDialogAsync(ShopeeBatchOrder order)
     {
-        await ClickPrintLabelAsync(order);
-        switch (order.Kind)
+        // The order is shipped: a label that does not come is tried again from the dialog, twice
+        // (user, 2026-12-07: retry by itself, list it only when it still fails); then the order
+        // goes on to ERP with a note to print its label by hand.
+        const int Retries = 2;
+        for (var attempt = 0; ; attempt++)
         {
-            case ShopeeBatchCarrier.SevenEleven: await PrintSevenSlipAsync(order); break;
-            case ShopeeBatchCarrier.FamilyMart: await PrintFamilySlipAsync(order); break;
-            case ShopeeBatchCarrier.HiLife: await PrintHiLifeSlipAsync(order); break;
-            default: await PrintShopeeLabelAsync(order); break;
+            try
+            {
+                await ClickPrintLabelAsync(order);
+                switch (order.Kind)
+                {
+                    case ShopeeBatchCarrier.SevenEleven: await PrintSevenSlipAsync(order); break;
+                    case ShopeeBatchCarrier.FamilyMart: await PrintFamilySlipAsync(order); break;
+                    case ShopeeBatchCarrier.HiLife: await PrintHiLifeSlipAsync(order); break;
+                    default: await PrintShopeeLabelAsync(order); break;
+                }
+                var (printed, _) = await WaitAsync("列印視窗關閉", 30, s => ShopeeBatchScreens.IsPrintDialog(s.Boxes) ? null : s, shipped: true);
+                printed.Dispose();
+                _log.Info("shopee-batch", "label printed");
+                break;
+            }
+            catch (ShopeeBatchStop stop) when (!_token.IsCancellationRequested)
+            {
+                _log.Warn("shopee-batch", $"label attempt {attempt + 1} failed: {stop.Message}");
+                if (!await BackToTrackingDialogAsync())
+                {
+                    order.LabelProblem = stop.Message;
+                    _log.Warn("shopee-batch", "label left for a person: the 查看寄件編號 dialog is not back");
+                    await LeaveToOrderPageAsync();
+                    return;
+                }
+                if (attempt >= Retries)
+                {
+                    order.LabelProblem = stop.Message;
+                    break;
+                }
+            }
         }
-        var (printed, _) = await WaitAsync("列印視窗關閉", 30, s => ShopeeBatchScreens.IsPrintDialog(s.Boxes) ? null : s, shipped: true);
-        printed.Dispose();
-        _log.Info("shopee-batch", "label printed");
-
         // Close the label's tab: back to the order with its 查看寄件編號 dialog, then close it.
-        Keys("Ctrl+W (寄件單)", NativeMethods.VK_CONTROL, 0x57 /* W */);
-        await Task.Delay(500, _token);
+        if (order.LabelProblem is null)
+        {
+            Keys("Ctrl+W (寄件單)", NativeMethods.VK_CONTROL, 0x57 /* W */);
+            await Task.Delay(500, _token);
+        }
         await CloseTrackingDialogAsync();
+    }
+
+    /// <summary>
+    /// After a label attempt failed: Chrome's print dialog closed, tabs other than the order's
+    /// closed, until the order with its 查看寄件編號 dialog shows. False when it does not.
+    /// </summary>
+    private async Task<bool> BackToTrackingDialogAsync()
+    {
+        for (var step = 0; step < 4; step++)
+        {
+            using var screen = await ReadAsync();
+            if (ShopeeBatchScreens.IsPrintDialog(screen.Boxes))
+            {
+                Keys("Esc (列印視窗)", NativeMethods.VK_ESCAPE);
+                await Task.Delay(800, _token);
+                continue;
+            }
+            if (ShopeeBatchScreens.TrackingDialogTitle(screen.Boxes) is not null) return true;
+            if (ShopeeBatchScreens.IsOrderDetail(screen.Boxes)) return false;
+            // The label's tab (預覽列印, 下載文件失敗, a blank page): closed.
+            Keys("Ctrl+W (寄件單)", NativeMethods.VK_CONTROL, 0x57 /* W */);
+            await Task.Delay(700, _token);
+        }
+        return false;
+    }
+
+    /// <summary>The order's page in front (its dialog closed when it is there), for the ERP step.</summary>
+    private async Task LeaveToOrderPageAsync()
+    {
+        for (var step = 0; step < 4; step++)
+        {
+            using var screen = await ReadAsync();
+            if (ShopeeBatchScreens.TrackingDialogTitle(screen.Boxes) is not null) { await CloseTrackingDialogAsync(); return; }
+            if (ShopeeBatchScreens.IsOrderDetail(screen.Boxes)) return;
+            Keys("Ctrl+W", NativeMethods.VK_CONTROL, 0x57 /* W */);
+            await Task.Delay(700, _token);
+        }
+        throw new ShopeeBatchStop("寄件單沒印出，也回不到訂單頁。", true);
     }
 
     /// <summary>
