@@ -59,7 +59,18 @@ internal static partial class ShopeeBatchScreens
         return null;
     }
 
-    public static bool NoOrders(IReadOnlyList<OcrBox> boxes) => Has(boxes, "找不到訂單");
+    /// <summary>
+    /// The empty list: 「找不到訂單」, or since late 2026-11 「沒有找到2024/11/28後的訂單…」
+    /// (user LOGs 2026-11-27～12-06: every batch stopped at its end waiting for 「找不到訂單」).
+    /// </summary>
+    /// <summary>Shopee's 預覽列印 tab gave up: 「下載文件失敗」 (user LOG 2026-11-30).</summary>
+    public static bool AwbDownloadFailed(IReadOnlyList<OcrBox> boxes) => Has(boxes, "下載文件失敗");
+
+    public static bool NoOrders(IReadOnlyList<OcrBox> boxes) =>
+        Has(boxes, "找不到訂單") || boxes.Any(b => NoOrdersSince().IsMatch(C(b)));
+
+    [GeneratedRegex("沒有找到.{0,16}的訂單")]
+    private static partial Regex NoOrdersSince();
 
     public static OcrBox? TodayChip(IReadOnlyList<OcrBox> boxes) =>
         boxes.FirstOrDefault(b => C(b).StartsWith("建議今天內出貨", StringComparison.Ordinal));

@@ -141,8 +141,21 @@ internal sealed partial class ShopeeBatchRunner
             {
                 // The header (店+管理系統, 登出) shows before the menu does (user LOG 2026-10-20: 18
                 // lines read 2 seconds after opening, 「訂單」 not there yet): the menu is waited for.
-                var (shown, menuTop) = await WaitAsync("MO店+ 後台上方的「訂單」選單", 30,
-                    s => s.Boxes.Where(b => b.Text.Trim() == "訂單").OrderBy(b => b.Top).FirstOrDefault());
+                // User LOG 2026-12-04: the first page of the day gave Chrome no page text and the
+                // menu was not seen in 30 s; the page is reloaded once and waited for again.
+                static OcrBox? Menu(Screen s) => s.Boxes.Where(b => b.Text.Trim() == "訂單").OrderBy(b => b.Top).FirstOrDefault();
+                var (early, earlyTop) = await WaitOrNullAsync(25, Menu);
+                Screen shown;
+                OcrBox menuTop;
+                if (early is not null && earlyTop is not null) (shown, menuTop) = (early, earlyTop);
+                else
+                {
+                    early?.Dispose();
+                    _log.Warn("mo-batch", "「訂單」 menu not seen in 25 s; F5");
+                    Keys("F5", NativeMethods.VK_F5);
+                    await Task.Delay(1500, _token);
+                    (shown, menuTop) = await WaitAsync("MO店+ 後台上方的「訂單」選單", 30, Menu);
+                }
                 using (shown) Click(shown, menuTop, "訂單");
                 await Task.Delay(1200, _token);
                 continue;

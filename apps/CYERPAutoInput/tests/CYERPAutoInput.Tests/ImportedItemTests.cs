@@ -86,4 +86,15 @@ public class ImportedItemTests
         Assert.Equal(("X00201", "箱", "2", "2700"), (box.ItemCode, box.Unit, box.Quantity, box.UnitPrice));
         Assert.Equal("", new ImportedItem("X00201", "1", "95").WithBoxUnit().Unit);
     }
+
+    [Fact]
+    public void SingleCodeWithSetCountIsSplit()
+    {
+        var problems = new List<string>();
+        var items = Bundles.Expand([new("X00260-1x2", "1", "300"), new("X00033 *2", "3", "199"), new("X00001", "2", "50")], "P900", problems);
+        Assert.Empty(problems);
+        Assert.Equal(("X00260-1", "2", "150"), (items[0].ItemCode, items[0].Quantity, items[0].UnitPrice));
+        Assert.Equal(("X00033", "6", "99.5"), (items[1].ItemCode, items[1].Quantity, items[1].UnitPrice));
+        Assert.Equal(("X00001", "2", "50"), (items[2].ItemCode, items[2].Quantity, items[2].UnitPrice));
+    }
 }
