@@ -59,7 +59,7 @@ internal sealed partial class MainForm
         var targets = imported.Where(o => o.HandoffReason.Length == 0 && source.ContainsKey(o.OrderSn) && !zero.Contains(o.OrderSn)).Select(o => o.OrderSn).Distinct().ToList();
         if (targets.Count == 0) return outcome;
 
-        var folder = Path.Combine(MoPrintedDocuments.TempRoot, "invoice-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture));
+        var folder = MoPrintedDocuments.NewBatch("發票");
         Directory.CreateDirectory(folder);
         outcome.Exe = exe;
         outcome.File = file;
@@ -538,9 +538,7 @@ internal sealed partial class MainForm
         if (!ErpWindowReady()) return;
         if (!MoImportReady(title)) return;
         var password = LocalSecret.Unprotect(_settings.MoPasswordProtected);
-        var folders = Directory.Exists(MoPrintedDocuments.TempRoot)
-            ? Directory.GetDirectories(MoPrintedDocuments.TempRoot, "mo-*").OrderByDescending(f => f, StringComparer.Ordinal).ToList()
-            : [];
+        var folders = MoPrintedDocuments.MoBatchFolders();
         foreach (var folder in folders)
         {
             var exports = Directory.GetFiles(folder).Where(f => f.EndsWith(".xls", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase)).ToList();
@@ -570,7 +568,7 @@ internal sealed partial class MainForm
     /// </summary>
     private async Task ImportMoOrderFromShippedExportAsync(string title, string orderSn, string password)
     {
-        var folder = Path.Combine(MoPrintedDocuments.TempRoot, "mo-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture) + "-f8");
+        var folder = MoPrintedDocuments.NewBatch("MO", "-f8");
         _shopeeBatchRunning = true;
         Session.Pin(AutomationSession.BatchTitle);
         Session.Begin(AutomationSession.BatchTitle);
@@ -710,7 +708,7 @@ internal sealed partial class MainForm
             return;
 
         MoPrintedDocuments.Prune(_log);
-        var folder = Path.Combine(MoPrintedDocuments.TempRoot, "coupang-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture));
+        var folder = MoPrintedDocuments.NewBatch("酷澎");
         _shopeeBatchRunning = true;
         Session.Pin(AutomationSession.BatchTitle);
         Session.Begin(AutomationSession.BatchTitle);

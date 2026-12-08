@@ -1055,13 +1055,12 @@ internal sealed partial class ShopeeBatchRunner
     /// </summary>
     private async Task SaveBlackCatLabelAsync(ShopeeBatchOrder order)
     {
-        var folder = Path.Combine(AppContext.BaseDirectory, "Temp", "blackcat-" + order.OrderSn + "-" + DateTime.Now.ToString("HHmmss", System.Globalization.CultureInfo.InvariantCulture));
-        Directory.CreateDirectory(folder);
+        var folder = MoPrintedDocuments.NewWork("blackcat");
         var pdf = await SavePrintToPdfAsync(folder);
         _log.Info("shopee-batch", "black cat label saved as PDF");
         if (PrintBlackCat is null) throw new ShopeeBatchStop($"黑貓寄件單已存成 PDF 但沒有列印（{folder}）。", true);
         await PrintBlackCat(order, pdf);
-        try { Directory.Delete(folder, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        MoPrintedDocuments.KeepAndClear(pdf, $"黑貓寄件單-{order.OrderSn}", folder);
     }
 
     /// <summary>The label as drawn (the PDF viewer's page, else the page under the header), read with OCR at twice the size.</summary>
@@ -1170,8 +1169,7 @@ internal sealed partial class ShopeeBatchRunner
     private async Task PrintPdfWithNoteAsync(ShopeeBatchOrder order, int scale, bool landscape = false)
     {
         var printer = SlipPrinter.Installed(_printer) ?? throw new ShopeeBatchStop($"找不到名稱符合「{_printer}」的印表機，未列印。", true);
-        var folder = Path.Combine(AppContext.BaseDirectory, "Temp", "note-slip-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture));
-        Directory.CreateDirectory(folder);
+        var folder = MoPrintedDocuments.NewWork("note-slip");
         await PrintDialogAsync(scale, pages: null, target: PdfPrinter);
         var pdf = await SavedPdfAsync(folder);
         var label = SlipPrinter.Label(printer, 100, 150);
@@ -1185,7 +1183,7 @@ internal sealed partial class ShopeeBatchRunner
         using (drawn.Image) slip = SlipPrinter.BlackWhite(drawn.Image);
         _log.Info("shopee-batch", $"store slip from PDF {slip.Width}x{slip.Height} dots at {label.Dpi} dpi");
         PrintCutSlip(printer, slip, order.OrderSn, family: false, minPoints: SlipNote.FamilyMinPoints, landscape: landscape);
-        try { Directory.Delete(folder, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        MoPrintedDocuments.KeepAndClear(pdf, $"蝦皮寄件單-{order.OrderSn}", folder);
     }
 
     /// <summary>
@@ -1285,7 +1283,7 @@ internal sealed partial class ShopeeBatchRunner
     private async Task<(GrayImage? Slip, string Printer, string Info)> CutFamilySlipAsync(string? tracking)
     {
         // The program's own Temp folder beside the exe (user, 2026-10-14: not in AppData).
-        var folder = Path.Combine(AppContext.BaseDirectory, "Temp", "slip-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture));
+        var folder = Path.Combine(MoPrintedDocuments.TempRoot, "work", "family-" + DateTime.Now.ToString("HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture));
         try
         {
             var printer = SlipPrinter.Installed(_printer);

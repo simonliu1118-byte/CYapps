@@ -372,8 +372,7 @@ internal sealed partial class ShopeeBatchRunner
     {
         if (trackings.Count == 0) throw new ShopeeBatchStop("讀不到寄件單號，沒有列印寄件單，請人工列印。", true);
         var printer = SlipPrinter.Installed(_printer) ?? throw new ShopeeBatchStop($"找不到名稱符合「{_printer}」的印表機，未列印。", true);
-        var folder = Path.Combine(AppContext.BaseDirectory, "Temp", "coupang-slip-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture));
-        Directory.CreateDirectory(folder);
+        var folder = MoPrintedDocuments.NewWork("coupang-slip");
         var pdf = await SavePrintToPdfAsync(folder);
         var label = SlipPrinter.Label(printer, 100, 150);
         // Drawn at twice the printer's resolution at least: the cut is then scaled down by a whole number.
@@ -397,7 +396,7 @@ internal sealed partial class ShopeeBatchRunner
             throw new ShopeeBatchStop($"全家寄取貨單 PDF 裡切不出寄件編號 {string.Join("、", left)} 的寄取貨單，未列印，請人工列印（PDF 在 {folder}）。", true);
         foreach (var slip in slips) PrintCutSlip(printer, slip, "酷澎");
         _log.Info("coupang-batch", $"family slips printed cut count={slips.Count} dpi={label.Dpi}");
-        try { Directory.Delete(folder, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        MoPrintedDocuments.KeepAndClear(pdf, "酷澎全家寄件單", folder);
         // Saving may leave the slip's tab open: closed when it is the one in front.
         await Task.Delay(1500, _token);
         using var after = await ReadAsync();

@@ -1259,7 +1259,7 @@ internal sealed partial class MainForm : Form
                     _log.Error("all-platforms", ex);
                     Collect([], $"{name}全自動發生錯誤：{ex.Message}");
                 }
-                if (EscPressed) run.Escaped = true;
+                // Each platform marks an Esc itself (the session's Esc flag can be an earlier run's).
             }
             run.Platform = string.Empty;
             if (run.Escaped)
@@ -2036,7 +2036,7 @@ internal sealed partial class MainForm : Form
             MoOrderImport.ReadTracking(Read(path))?.Keys.ToHashSet(StringComparer.Ordinal) ?? throw new ShopeeBatchStop("未出貨匯出檔讀不到訂單編號。");
 
         MoPrintedDocuments.Prune(_log);
-        var folder = Path.Combine(MoPrintedDocuments.TempRoot, "mo-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture));
+        var folder = MoPrintedDocuments.NewBatch("MO");
         _shopeeBatchRunning = true;
         Session.Pin(AutomationSession.BatchTitle);
         Session.Begin(AutomationSession.BatchTitle);
