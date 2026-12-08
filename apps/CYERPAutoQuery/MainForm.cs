@@ -890,6 +890,19 @@ internal sealed partial class MainForm : Form
                 });
                 return (result.Found, ErpAgentProtocol.RestockBody(job, result, version));
             }
+            case ErpAgentJob.ItemSyncType:
+            {
+                var report = WebProgress(job.Id, cancellationToken);
+                report("STOCK", 0, 1);
+                var result = await RunAutomationAsync(cancellationToken,
+                    (progress, ct) => _service.SyncItemsAsync(job.Codes, job.CodeFrom, job.CodeTo, progress, ct), r =>
+                    {
+                        SetStatus($"ERP：{job.Display} 完成，{r.Items.Count} 個品號（{r.Elapsed.TotalSeconds:0} 秒）");
+                        return r.Items.Count > 0 ? AutomationOutcome.Done : AutomationOutcome.NotFound;
+                    });
+                report("STOCK", 1, 1);
+                return (result.Items.Count > 0, ErpAgentProtocol.ItemSyncBody(job, result, version));
+            }
             case ErpAgentJob.ReceivableQueryType:
             {
                 var query = job.Receivable();

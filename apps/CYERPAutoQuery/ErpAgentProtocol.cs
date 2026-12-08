@@ -57,18 +57,20 @@ internal sealed record ErpAgentJob(string Id, string ItemNo, bool IncludeHistory
     public const string OrderQueryType = "ORDER";
     /// <summary>進貨輔助: every customer's 銷貨／銷退 by 品號 and day, with 庫存 (user 2026-10-20).</summary>
     public const string RestockQueryType = "RESTOCK";
+    /// <summary>商品主檔同步 (CY Web, user 2026-12-09): many 品號's 單頭 from INVI02 資料瀏覽 轉出全部.</summary>
+    public const string ItemSyncType = "ITEM_SYNC";
     public const string StocktakeSyncType = "STOCKTAKE_SYNC";
     public const string StocktakeWriteType = "STOCKTAKE_WRITE";
     /// <summary>Every query type this Agent runs; sent with each claim so CY Web only hands those out.</summary>
     public static readonly IReadOnlyList<string> SupportedTypes =
-        [ItemQuery, NameSearch, CustomerQuery, CustomerSearch, SupplierQuery, SupplierSearch, PurchaseQueryType, SalesQueryType, ReceivableQueryType, OrderQueryType, RestockQueryType, StocktakeSyncType, StocktakeWriteType];
+        [ItemQuery, NameSearch, CustomerQuery, CustomerSearch, SupplierQuery, SupplierSearch, PurchaseQueryType, SalesQueryType, ReceivableQueryType, OrderQueryType, RestockQueryType, StocktakeSyncType, StocktakeWriteType, ItemSyncType];
 
     public string QueryType { get; init; } = ItemQuery;
     public string? Keyword { get; init; }
     public bool IsNameSearch => QueryType == NameSearch;
     /// <summary>A customer, supplier, 銷貨銷退 or 未收款 job (not the item queries).</summary>
     public bool IsBusiness => QueryType is CustomerQuery or CustomerSearch or SupplierQuery or SupplierSearch
-        or PurchaseQueryType or SalesQueryType or ReceivableQueryType or OrderQueryType or RestockQueryType;
+        or PurchaseQueryType or SalesQueryType or ReceivableQueryType or OrderQueryType or RestockQueryType or ItemSyncType;
 
     /// <summary>CUSTOMER_*／SUPPLIER_*: whose form is queried.</summary>
     public ErpParty Party => QueryType is SupplierQuery or SupplierSearch ? ErpParty.Supplier : ErpParty.Customer;
@@ -89,6 +91,10 @@ internal sealed record ErpAgentJob(string Id, string ItemNo, bool IncludeHistory
     public string? Code { get; init; }
     /// <summary>ORDER: the 銷貨單／銷退單 number, echoed back unchanged.</summary>
     public string? OrderNo { get; init; }
+    /// <summary>ITEM_SYNC: the 品號 asked for (at most <see cref="ItemCodeConditions.MaxBatch"/>), or else the range CodeFrom～CodeTo.</summary>
+    public IReadOnlyList<string> Codes { get; init; } = [];
+    public string? CodeFrom { get; init; }
+    public string? CodeTo { get; init; }
     /// <summary>STOCKTAKE_WRITE: the 盤點底稿編號; STOCKTAKE_SYNC: skipSheets／onlySheet.</summary>
     public string? SheetNo { get; init; }
     public IReadOnlyList<string> SkipSheets { get; init; } = [];
@@ -108,6 +114,7 @@ internal sealed record ErpAgentJob(string Id, string ItemNo, bool IncludeHistory
         ReceivableQueryType => Scope == "ALL" ? "全部未收款" : $"{(Scope == "CUSTOMER" ? "客戶" : "業務員")} {Code} 未收款",
         OrderQueryType => $"單號 {OrderNo}",
         RestockQueryType => $"進貨輔助（{DateFrom}～{DateTo}）",
+        ItemSyncType => Codes.Count > 0 ? $"商品同步 {Codes.Count} 個品號" : $"商品同步 {CodeFrom}～{CodeTo}",
         StocktakeSyncType => OnlySheet is null ? "盤點更新" : $"盤點更新 {OnlySheet}",
         StocktakeWriteType => $"盤點寫回 {SheetNo}",
         _ => ItemNo
@@ -257,6 +264,8 @@ internal static partial class ErpAgentProtocol
                 {
                     QueryType = type, DateFrom = OptionalString(job["dateFrom"]), DateTo = OptionalString(job["dateTo"])
                 };
+            case ErpAgentJob.ItemSyncType:
+                return ParseItemSyncClaim(job, id!);
             case ErpAgentJob.ItemQuery:
                 break;
             default:
@@ -270,6 +279,27 @@ internal static partial class ErpAgentProtocol
         // 標準進價 only when CY Web says the member may see it.
         var includeCost = job["includeCost"] is JsonValue c && c.TryGetValue<bool>(out var cost) && cost;
         return new ErpAgentJob(id, itemNo, includeHistory, OptionalString(job["historyFrom"]), OptionalString(job["historyTo"])) { IncludeCost = includeCost };
+    }
+
+    /// <summary>
+    /// ITEM_SYNC claim: <c>codes</c> (1..100 品號) or <c>codeFrom</c>＋<c>codeTo</c> (a 品號 range, CY Web keeps a
+    /// segment to about 500), and <c>includeCost</c>.
+    /// </summary>
+    private static ErpAgentJob ParseItemSyncClaim(JsonObject job, string id)
+    {
+        var includeCost = job["includeCost"] is JsonValue c && c.TryGetValue<bool>(out var cost) && cost;
+        if (job["codes"] is JsonArray list)
+        {
+            var codes = list.Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s.Trim() : "").ToList();
+            if (codes.Count is 0 or > ItemCodeConditions.MaxBatch || !codes.All(ItemCodeConditions.IsUsable))
+                throw new InvalidDataException($"商品同步的 codes 須為 1～{ItemCodeConditions.MaxBatch} 個品號。");
+            return new ErpAgentJob(id, string.Empty) { QueryType = ErpAgentJob.ItemSyncType, Codes = codes.Distinct(StringComparer.OrdinalIgnoreCase).ToList(), IncludeCost = includeCost };
+        }
+        var from = OptionalString(job["codeFrom"])?.Trim() ?? "";
+        var to = OptionalString(job["codeTo"])?.Trim() ?? "";
+        if (!ItemCodeConditions.IsUsable(from) || !ItemCodeConditions.IsUsable(to) || string.CompareOrdinal(from, to) > 0)
+            throw new InvalidDataException("商品同步要有 codes，或 codeFrom≦codeTo 的品號範圍。");
+        return new ErpAgentJob(id, string.Empty) { QueryType = ErpAgentJob.ItemSyncType, CodeFrom = from, CodeTo = to, IncludeCost = includeCost };
     }
 
     private static string? OptionalString(JsonNode? node) =>
@@ -293,13 +323,33 @@ internal static partial class ErpAgentProtocol
         return body.ToJsonString(JsonOptions);
     }
 
+    /// <summary>
+    /// ITEM_SYNC: one entry per 品號 in 品號 order with the <see cref="ItemFieldCatalog.Header"/> fields (cost
+    /// fields only with includeCost); the request echoed. truncated: ERP's 總資料筆數限制 was reached, so the
+    /// range holds more 品號 after the last one sent.
+    /// </summary>
+    public static string ItemSyncBody(ErpAgentJob job, ItemSearchResult result, string agentVersion)
+    {
+        var found = result.Items.Count > 0;
+        var body = CompleteObject(found ? "FOUND" : "NOT_FOUND", [], [], null, (long)result.Elapsed.TotalMilliseconds, agentVersion);
+        if (job.Codes.Count > 0) body["codes"] = new JsonArray(job.Codes.Select(c => (JsonNode)c).ToArray());
+        else { body["codeFrom"] = job.CodeFrom; body["codeTo"] = job.CodeTo; }
+        body["items"] = new JsonArray(result.Items.Select(row => (JsonNode)new JsonObject
+        {
+            ["fields"] = Fields(job.IncludeCost ? row : row.Where(f => !CostFields.Contains(f.Name)).ToList())
+        }).ToArray());
+        body["total"] = result.Items.Count;
+        body["truncated"] = result.Truncated;
+        return body.ToJsonString(JsonOptions);
+    }
+
     /// <summary>History rows sent at most (newest kept); the rest is counted in total.</summary>
     public const int MaxHistoryRows = 2000;
     /// <summary>Batches sent at most, the same bound as 庫別.</summary>
     public const int MaxBatchRows = 100;
 
     /// <summary>Item fields only sent when the CY Web member may see them (user, 2026-10-17: 標準進價).</summary>
-    public static readonly IReadOnlySet<string> CostFields = new HashSet<string>(["標準進價"]);
+    public static readonly IReadOnlySet<string> CostFields = ItemFieldCatalog.CostLabels;
 
     public static string FoundBody(ItemQueryResult result, string agentVersion, bool includeCost)
     {

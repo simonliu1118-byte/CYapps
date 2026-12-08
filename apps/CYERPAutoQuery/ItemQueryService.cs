@@ -1528,6 +1528,22 @@ internal sealed partial class ItemQueryService
             $"codes={codes.Count}", $"輸入進階設定品號條件（{codes.Count} 個）", sheets => ItemCodeConditions.Parse(sheets, codes),
             progress, cancellationToken)).Items);
 
+    /// <summary>
+    /// 商品主檔同步 (ITEM_SYNC, user 2026-12-09): the listed 品號, or a 品號 range, from INVI02 資料瀏覽 轉出全部
+    /// with every <see cref="ItemFieldCatalog.Header"/> field. A range that reaches ERP's 總資料筆數限制 is
+    /// marked truncated; CY Web continues after the last 品號.
+    /// </summary>
+    public Task<ItemSearchResult> SyncItemsAsync(IReadOnlyList<string> codes, string? from, string? to, IProgress<string> progress, CancellationToken cancellationToken) =>
+        GuardErpMessagesAsync(async () =>
+        {
+            var (items, limit, elapsed) = codes.Count > 0
+                ? await ListByConditionAsync(ErpForm.Invi02, ItemCodeConditions.Condition(codes), $"sync codes={codes.Count}",
+                    $"輸入進階設定品號條件（{codes.Count} 個）", sheets => ItemCodeConditions.Parse(sheets, codes, ItemFieldCatalog.Header), progress, cancellationToken)
+                : await ListByConditionAsync(ErpForm.Invi02, ItemCodeConditions.Range(from!, to!), $"sync range={_log.Value(from!)}~{_log.Value(to!)}",
+                    $"輸入進階設定品號範圍 {from}～{to}", sheets => ItemCodeConditions.ParseRange(sheets, from!, to!), progress, cancellationToken);
+            return new ItemSearchResult(codes.Count > 0 ? string.Join(",", codes) : $"{from}~{to}", items, codes.Count > 0 ? null : limit, elapsed);
+        });
+
     /// <summary>The 進階設定 condition box's character limit (EM_GETLIMITTEXT) once read, or null when it did not answer.</summary>
     public int? ConditionLimit { get; private set; }
 

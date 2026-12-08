@@ -129,6 +129,11 @@ internal static class ItemCodeConditions
     public static bool IsUsable(string code) =>
         code.Length is > 0 and <= ItemCodeRules.MaxLength && code.All(c => c is > ' ' and < '\x7f' && c != '\'');
 
+    /// <summary>A 品號 range in ERP's own form (商品主檔同步 segments).</summary>
+    public static string Range(string from, string to) =>
+        IsUsable(from) && IsUsable(to) ? $"({CodeColumn} >= N'{from}' AND {CodeColumn} <= N'{to}')"
+            : throw new ArgumentException("品號範圍不能放進查詢條件。");
+
     public static string Condition(IEnumerable<string> codes) =>
         string.Join("\r\n  OR ", codes.Select(c => IsUsable(c) ? $"({CodeColumn} = N'{c}')" : throw new ArgumentException($"品號「{c}」不能放進查詢條件。")));
 
@@ -144,18 +149,29 @@ internal static class ItemCodeConditions
     }
 
     /// <summary>The 資料瀏覽 export: one 單頭 row per code; a code that was not asked for means the condition was not applied.</summary>
-    public static IReadOnlyList<IReadOnlyList<ErpField>> Parse(IReadOnlyList<(string Name, List<string[]> Rows)> sheets, IReadOnlyCollection<string> codes)
+    public static IReadOnlyList<IReadOnlyList<ErpField>> Parse(IReadOnlyList<(string Name, List<string[]> Rows)> sheets, IReadOnlyCollection<string> codes,
+        IReadOnlyList<CatalogField>? catalog = null) =>
+        Parse(sheets, catalog ?? ItemFieldCatalog.SearchList, code => codes.Any(c => ItemCodeRules.SameCode(code, c)));
+
+    /// <summary>The same for a 品號 range: every row's 品號 must lie in it.</summary>
+    public static IReadOnlyList<IReadOnlyList<ErpField>> ParseRange(IReadOnlyList<(string Name, List<string[]> Rows)> sheets, string from, string to) =>
+        Parse(sheets, ItemFieldCatalog.Header, code => string.Compare(code, from, StringComparison.OrdinalIgnoreCase) >= 0 &&
+                                                       string.Compare(code, to, StringComparison.OrdinalIgnoreCase) <= 0);
+
+    private static IReadOnlyList<IReadOnlyList<ErpField>> Parse(IReadOnlyList<(string Name, List<string[]> Rows)> sheets,
+        IReadOnlyList<CatalogField> catalog, Func<string, bool> asked)
     {
         if (sheets.Count == 0) throw new InvalidDataException("ERP 匯出的 Excel 沒有工作表。");
         var header = sheets.FirstOrDefault(s => s.Name == Invi02Export.HeaderSheet);
         if (header.Rows is null) header = sheets[0];
         var items = Invi02Export.Table(header.Rows, "品號", "單頭")
-            .Select(row => ItemFieldCatalog.Select(row, ItemFieldCatalog.SearchList, "單頭資料"))
+            .Select(row => ItemFieldCatalog.Select(row, catalog, "單頭資料"))
+            .OrderBy(row => ItemSearchResult.Value(row, "品號"), StringComparer.OrdinalIgnoreCase)
             .ToList();
         foreach (var item in items)
         {
             var code = ItemSearchResult.Value(item, "品號");
-            if (!codes.Any(c => ItemCodeRules.SameCode(code, c)))
+            if (!asked(code))
                 throw new InvalidDataException($"ERP 列出的品號「{code}」不在這次查詢的品號裡，查詢條件可能沒有套用，結果不採用。");
         }
         return items;
