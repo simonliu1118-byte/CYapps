@@ -75,6 +75,11 @@ internal sealed class ImportedOrder
     public string InvoiceNo { get; set; } = string.Empty;
     /// <summary>Display total (代收貨款 for MO店+); empty when the source has none.</summary>
     public string Total { get; init; } = string.Empty;
+    /// <summary>
+    /// A 0 元 order (user, 2026-12-08: no invoice for it): never sent to CYInvoice, and entered
+    /// into ERP without an invoice number.
+    /// </summary>
+    public bool ZeroInvoice { get; init; }
 
     /// <summary>Key of this order in the duplicate ledger (source + platform order number).</summary>
     public string LedgerKey => $"{Source}:{OrderSn}";

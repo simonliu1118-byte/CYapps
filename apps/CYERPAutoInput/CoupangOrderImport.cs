@@ -181,7 +181,8 @@ internal static class CoupangOrderImport
             TrackingNumber = order.TrackingNumber,
             InvoiceEditable = true,
             BuyerTaxId = order.BuyerTaxId,
-            Total = Number(order.InvoiceTotal)
+            Total = Number(order.InvoiceTotal),
+            ZeroInvoice = order.InvoiceTotal <= 0
         };
     }
 

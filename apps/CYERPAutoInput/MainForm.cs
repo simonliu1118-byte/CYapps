@@ -2032,7 +2032,7 @@ internal sealed partial class MainForm : Form
             return;
         }
         var clean = invoice is not null && _settings.AutoSave && orders.Count > 0 && files.Errors.Count == 0 &&
-                    orders.All(o => o.HandoffReason.Length == 0 && o.InvoiceNo.Trim().Length > 0 && o.ValidationError().Length == 0 &&
+                    orders.All(o => o.HandoffReason.Length == 0 && (o.InvoiceNo.Trim().Length > 0 || o.ZeroInvoice) && o.ValidationError().Length == 0 &&
                                     !o.MissingInvoiceName && ledger.Find(o.LedgerKey) is null);
         var entered = false;
         if (clean)

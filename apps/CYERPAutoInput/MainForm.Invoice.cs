@@ -52,7 +52,11 @@ internal sealed partial class MainForm
         // An order a person takes over is not issued automatically (handoff).
         foreach (var o in imported.Where(o => o.HandoffReason.Length > 0))
             outcome.Notes.Add($"訂單 {o.OrderSn} 轉人工（{o.HandoffReason}），發票沒有交給 CYInvoice，請手動處理。");
-        var targets = imported.Where(o => o.HandoffReason.Length == 0 && source.ContainsKey(o.OrderSn)).Select(o => o.OrderSn).Distinct().ToList();
+        // A 0 元 order has no invoice (user LOG 2026-12-08: two 0 元 orders in the query made
+        // CYInvoice turn the whole query down, and the other three got no invoice either).
+        var zero = imported.Where(o => o.HandoffReason.Length == 0 && source.TryGetValue(o.OrderSn, out var e) && e.Total <= 0).Select(o => o.OrderSn).Distinct().ToList();
+        if (zero.Count > 0) _log.Info("cyinvoice", $"zero-total orders not sent count={zero.Count}");
+        var targets = imported.Where(o => o.HandoffReason.Length == 0 && source.ContainsKey(o.OrderSn) && !zero.Contains(o.OrderSn)).Select(o => o.OrderSn).Distinct().ToList();
         if (targets.Count == 0) return outcome;
 
         var folder = Path.Combine(MoPrintedDocuments.TempRoot, "invoice-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture));
@@ -63,6 +67,30 @@ internal sealed partial class MainForm
 
         SetStatus($"CYInvoice：查詢 {targets.Count} 筆訂單的發票…");
         var (query, queryError) = await RunCyInvoiceAsync(exe, "query", folder, file, targets, source: cySource);
+        // One order CYInvoice cannot take turns the whole query down: then each order is asked
+        // alone, so the others still get theirs (user LOG 2026-12-08).
+        if (query is null && targets.Count > 1)
+        {
+            _log.Warn("cyinvoice", $"query of {targets.Count} failed ({queryError}); asking order by order");
+            var answered = new List<CyInvoiceOrder>();
+            CyInvoiceResult? first = null;
+            var refused = new List<string>();
+            foreach (var id in targets.ToList())
+            {
+                var (one, oneError) = await RunCyInvoiceAsync(exe, "query", folder, file, [id], source: cySource);
+                if (one is null || first is not null && one.Environment != first.Environment)
+                {
+                    refused.Add(id);
+                    outcome.Notes.Add($"訂單 {id}：CYInvoice 查詢不接受（{oneError ?? "環境不同"}），發票請手動處理。");
+                    continue;
+                }
+                first ??= one;
+                answered.AddRange(one.Orders);
+            }
+            foreach (var id in refused) targets.Remove(id);
+            if (first is not null) query = first with { Orders = answered };
+            if (targets.Count == 0) return outcome;
+        }
         if (query is null)
         {
             outcome.Notes.Add($"CYInvoice 查詢沒有結果：{queryError}。發票請手動填（請求與紀錄在 {folder}）。");
@@ -836,7 +864,7 @@ internal sealed partial class MainForm
         }
         var notes = new List<string>([.. runNotes, .. invoice.Notes]);
         var clean = production && _settings.AutoSave && orders.Count > 0 && parsed.Errors.Count == 0 &&
-                    orders.All(o => o.HandoffReason.Length == 0 && o.InvoiceNo.Trim().Length > 0 && o.ValidationError().Length == 0 &&
+                    orders.All(o => o.HandoffReason.Length == 0 && (o.InvoiceNo.Trim().Length > 0 || o.ZeroInvoice) && o.ValidationError().Length == 0 &&
                                     !o.MissingInvoiceName && ledger.Find(o.LedgerKey) is null);
         if (clean)
         {
