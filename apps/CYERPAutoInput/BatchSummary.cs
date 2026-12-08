@@ -3,11 +3,18 @@ using System.Text.RegularExpressions;
 namespace CYERPAutoInput;
 
 /// <summary>One part of a batch's closing list: a heading and its lines (left out when empty).</summary>
-internal sealed record BatchSummarySection(string Heading, IReadOnlyList<string> Items);
+internal sealed record BatchSummarySection(string Heading, IReadOnlyList<string> Items)
+{
+    /// <summary>The platform, in 全自動印單's one list for 蝦皮, MO店+ and 酷澎 (user, 2026-12-07).</summary>
+    public string Source { get; init; } = string.Empty;
+}
 
 /// <summary>One row of the closing list's table: what happened, the order, the rest.</summary>
-internal sealed record BatchSummaryRow(string Status, string OrderSn, string Detail)
+internal sealed record BatchSummaryRow(string Status, string OrderSn, string Detail, string Source = "")
 {
+    /// <summary>The status as shown: with the platform when the list has several.</summary>
+    public string Label => Source.Length > 0 ? $"{Source}｜{Status}" : Status;
+
     /// <summary>Done rows start with 已 (已完成, 已用聊聊通知…); every other row needs a person.</summary>
     public bool NeedsPerson => !Status.StartsWith("已", StringComparison.Ordinal);
 }
@@ -40,8 +47,8 @@ internal static class BatchSummary
                 var text = item.Replace("\r\n", " ").Replace('\n', ' ').Trim();
                 var m = Line.Match(text);
                 rows.Add(m.Success
-                    ? new BatchSummaryRow(status, m.Groups["sn"].Value, m.Groups["rest"].Value.Trim())
-                    : new BatchSummaryRow(status, string.Empty, text));
+                    ? new BatchSummaryRow(status, m.Groups["sn"].Value, m.Groups["rest"].Value.Trim(), section.Source)
+                    : new BatchSummaryRow(status, string.Empty, text, section.Source));
             }
         }
         return rows;
@@ -51,7 +58,7 @@ internal static class BatchSummary
     public static string Tsv(string headline, IEnumerable<BatchSummaryRow> rows, string? stoppedAt) =>
         string.Join(Environment.NewLine,
             new[] { headline, "狀態\t訂單編號\t說明" }
-                .Concat(rows.Select(r => $"{r.Status}\t{r.OrderSn}\t{r.Detail}"))
+                .Concat(rows.Select(r => $"{r.Label}\t{r.OrderSn}\t{r.Detail}"))
                 .Concat(stoppedAt is null ? [] : [string.Empty, stoppedAt]));
 
     /// <summary>
@@ -73,7 +80,7 @@ internal static class BatchSummary
         };
         foreach (var row in open)
         {
-            lines.Add($"【{row.Status}】{(row.OrderSn.Length > 0 ? "訂單 " + row.OrderSn : string.Empty)}");
+            lines.Add($"【{row.Label}】{(row.OrderSn.Length > 0 ? "訂單 " + row.OrderSn : string.Empty)}");
             lines.Add("    " + row.Detail);
             lines.Add(string.Empty);
         }

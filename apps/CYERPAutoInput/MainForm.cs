@@ -251,6 +251,7 @@ internal sealed partial class MainForm : Form
         actions.Controls.Add(ImportButton("蝦皮"));
         actions.Controls.Add(ImportButton("MO店+"));
         actions.Controls.Add(ImportButton("酷澎商城"));
+        actions.Controls.Add(ImportButton("全自動印單"));
 
         var rightTools = new FlowLayoutPanel
         {
@@ -975,9 +976,8 @@ internal sealed partial class MainForm : Form
             if (result.Saved && _pickList is not null && thermal)
                 _packingRows.Add(new PackingRow(result.DocumentKey, _loadedOrder?.Source ?? string.Empty,
                     _loadedOrder?.OrderSn ?? string.Empty, _loadedOrder?.TrackingNumber.Trim() ?? string.Empty));
-            if (result.Saved && _pickList is { } pick)
-                pick.Add(_lastSheetLines ?? snapshot.Details.Where(d => d.HasAnyData)
-                    .Select(d => new ShipSheetLine(d.ItemCode, string.Empty, d.Quantity, d.Unit, d.UnitPrice, string.Empty) { GiftQuantity = d.GiftQuantity }).ToList());
+            if (result.Saved || _pickList is not null)
+                RecordPick(PickList.Lines(_lastSheetLines ?? SnapshotLines(snapshot)), result.Saved);
             outcome = result.HandedOff.Length > 0 || result.Warnings.Count > 0 || result.SaveSkippedReason.Length > 0 || result.PrintProblem.Length > 0
                 ? AutomationOutcome.NeedsAttention
                 : AutomationOutcome.Done;
@@ -985,6 +985,12 @@ internal sealed partial class MainForm : Form
         catch (OperationCanceledException)
         {
             outcome = AutomationOutcome.Cancelled; // Esc
+            throw;
+        }
+        catch (Exception) when (_pickList is not null)
+        {
+            // A batch order ERP did not take still goes out: its goods are picked too (user, 2026-12-07).
+            RecordPick(PickList.Lines(SnapshotLines(snapshot)), entered: false);
             throw;
         }
         finally
@@ -1128,6 +1134,59 @@ internal sealed partial class MainForm : Form
             _log.Warn("ship-sheet", $"logo not loaded: {ex.GetType().Name}");
             return null;
         }
+    }
+
+    private static List<ShipSheetLine> SnapshotLines(FormSnapshot snapshot) =>
+        snapshot.Details.Where(d => d.HasAnyData)
+            .Select(d => new ShipSheetLine(d.ItemCode, string.Empty, d.Quantity, d.Unit, d.UnitPrice, string.Empty) { GiftQuantity = d.GiftQuantity })
+            .ToList();
+
+    /// <summary>
+    /// An order's goods into the run's 撿貨總表 (a 全自動／批次 is running) and into 今日撿貨總表
+    /// (every order; those a person entered are shown there per the setting).
+    /// </summary>
+    private void RecordPick(IReadOnlyList<PickRecordLine> lines, bool entered)
+    {
+        var source = _loadedOrder?.Source is { Length: > 0 } s ? s : "手動";
+        var batch = _fullAuto;
+        _pickList?.Add(lines, source, entered);
+        try
+        {
+            var today = TodayPicks.Load(TodayPicks.DefaultPath, DateTime.Today);
+            today.Record(new PickRecord(source, _loadedOrder?.OrderSn ?? string.Empty, batch, entered, lines));
+            today.Save(TodayPicks.DefaultPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log.Warn("pick-list", $"today's list not saved: {ex.Message}");
+        }
+    }
+
+    /// <summary>今日撿貨總表 (user, 2026-12-07): the day's orders at any time; 列印 or 取消 as after a run.</summary>
+    private void ShowTodayPickList()
+    {
+        var today = TodayPicks.Load(TodayPicks.DefaultPath, DateTime.Today);
+        var list = today.ToPickList([_settings.DiscountItemCode, _settings.ShippingItemCode, _settings.PromotionItemCode], _settings.PickTodayManual);
+        if (list.Items.Count == 0)
+        {
+            MessageBox.Show(this, _settings.PickTodayManual ? "今天還沒有輸入任何訂單。" : "今天還沒有全自動／批次輸入的訂單（設定為不含人工輸入的單）。",
+                "今日撿貨總表", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        var printer = SlipPrinter.Installed(_settings.A4Printer) ?? string.Empty;
+        using var form = new PickListForm(list, "今日", printer, _log);
+        form.ShowDialog(this);
+    }
+
+    /// <summary>A 全自動 is running: its orders count in 今日撿貨總表 whatever the setting says about a person's.</summary>
+    private bool _fullAuto;
+
+    private async Task AsFullAutoAsync(Func<Task> run)
+    {
+        if (_fullAuto) return;
+        _fullAuto = true;
+        try { await run(); }
+        finally { _fullAuto = false; }
     }
 
     private PickList NewPickList()
@@ -1416,10 +1475,11 @@ internal sealed partial class MainForm : Form
         }.Where(x => x is not null).ToList();
         if (missing.Count > 0)
         {
-            MessageBox.Show(this, $"請先在「設定」填入{string.Join("、", missing)}。", ShopeeBatchTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            Tell(ShopeeBatchTitle, $"請先在「設定」填入{string.Join("、", missing)}。", MessageBoxIcon.Information);
             return;
         }
-        if (resume)
+        if (_combined is not null) { }
+        else if (resume)
         {
             if (MessageBox.Show(this,
                     "測試：接續 Chrome 前景這張蝦皮訂單已打開的寄件編號視窗（快遞取件詳情／查看寄件編號）：\n\n" +
@@ -1443,7 +1503,7 @@ internal sealed partial class MainForm : Form
 
         _shopeeBatchRunning = true;
         _shopeeFailures = new RepeatedFailures(RepeatedFailureLimit);
-        _pickList = NewPickList();
+        if (_combined is null) _pickList = NewPickList();
         Session.Pin(AutomationSession.BatchTitle);
         Session.Begin(AutomationSession.BatchTitle);
         var token = Session.EscapeToken;
@@ -1518,14 +1578,21 @@ internal sealed partial class MainForm : Form
         SetStatus(outcome == AutomationOutcome.Done
             ? $"全自動完成：{runner.Done.Count} 筆，需人工處理 {runner.Notes.Count} 筆"
             : $"全自動已停止：已完成 {runner.Done.Count} 筆");
+        List<BatchSummarySection> sections =
+            [new BatchSummarySection($"需要人工處理 {runner.Notes.Count} 筆：", runner.Notes.Select(n => $"訂單 {n.OrderSn}：{n.Message}").ToList()),
+             new BatchSummarySection($"已用聊聊通知買家 {runner.Chats.Count} 筆（括號內為買家備註裡的關鍵字）：", runner.Chats.Select(c => $"訂單 {c}").ToList())];
+        // 全自動印單: into the one list at the end; Esc stops the whole run.
+        if (_combined is { } all)
+        {
+            Collect([new BatchSummarySection($"已完成 {runner.Done.Count} 筆：", runner.Done.Select(o => $"訂單 {o}").ToList()), .. sections], stopped);
+            if (outcome == AutomationOutcome.Cancelled) all.Escaped = true;
+            return;
+        }
         // Esc is the person's own stop: no sound for it.
         if (outcome != AutomationOutcome.Cancelled) Alarm(needsPerson: outcome != AutomationOutcome.Done || runner.Notes.Count > 0);
         try
         {
             await FinishBatchAsync(ShopeeBatchTitle);
-            List<BatchSummarySection> sections =
-                [new BatchSummarySection($"需要人工處理 {runner.Notes.Count} 筆：", runner.Notes.Select(n => $"訂單 {n.OrderSn}：{n.Message}").ToList()),
-                 new BatchSummarySection($"已用聊聊通知買家 {runner.Chats.Count} 筆（括號內為買家備註裡的關鍵字）：", runner.Chats.Select(c => $"訂單 {c}").ToList())];
             using var summary = new BatchSummaryForm(ShopeeBatchTitle, SaveFailureList("蝦皮全自動", headline, sections, stopped), sections, stopped);
             summary.ShowDialog(this);
         }
@@ -2660,7 +2727,7 @@ internal sealed partial class MainForm : Form
             // Screenshots (OCR) are the main way for now; the official export stays available.
             var menu = new ContextMenuStrip { Font = new Font("Microsoft JhengHei UI", 9.5F) };
             // 全自動 / 自動擷取＋匯入 (user, 2026-10-15; both 蝦皮 tests passed and were removed).
-            menu.Items.Add("全自動（安排出貨＋寄件單＋ERP）", null, async (_, _) => await RunShopeeBatchAsync());
+            menu.Items.Add("全自動（安排出貨＋寄件單＋ERP）", null, async (_, _) => await AsFullAutoAsync(() => RunShopeeBatchAsync()));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add($"自動擷取輸入 ({BrowserHotkey.KeyName})", null, async (_, _) => await ImportShopeeScreenshotsAsync());
             menu.Items.Add("匯入訂單匯出檔（.xlsx）", null, async (_, _) => await ImportShopeeAsync());
@@ -2672,7 +2739,7 @@ internal sealed partial class MainForm : Form
         {
             var menu = new ContextMenuStrip { Font = new Font("Microsoft JhengHei UI", 9.5F) };
             // 全自動 / 匯入＋重印 (user, 2026-10-15); the import is the former 測試：發票 (user, 2026-10-19).
-            menu.Items.Add("全自動（匯出＋批次出貨＋發票＋列印＋ERP）", null, async (_, _) => await RunMoBatchAsync());
+            menu.Items.Add("全自動（匯出＋批次出貨＋發票＋列印＋ERP）", null, async (_, _) => await AsFullAutoAsync(RunMoBatchAsync));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("匯入訂單匯出檔（兩個 .xls → 發票 → 預覽 → ERP）", null, async (_, _) => await ImportMoAsync());
             menu.Items.Add("重新列印寄件單", null, async (_, _) => await ReprintMoAsync());
@@ -2685,12 +2752,21 @@ internal sealed partial class MainForm : Form
         {
             // 全自動 / 匯入 (user, 2026-10-19: 全自動 from the Wing screenshots).
             var menu = new ContextMenuStrip { Font = new Font("Microsoft JhengHei UI", 9.5F) };
-            menu.Items.Add("全自動（確認訂單＋安排配送＋寄件單＋發票＋ERP）", null, async (_, _) => await RunCoupangBatchAsync());
+            menu.Items.Add("全自動（確認訂單＋安排配送＋寄件單＋發票＋ERP）", null, async (_, _) => await AsFullAutoAsync(RunCoupangBatchAsync));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("匯入訂單匯出檔（.xlsx → 發票 → 列印 → ERP）", null, async (_, _) => await ImportCoupangAsync());
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("列印寄件單（Wing 先打開寄件詳情）", null, async (_, _) => await PrintCoupangSlipAsync());
 
+            button.Click += (_, _) => menu.Show(button, new Point(0, button.Height));
+        }
+        else if (text == "全自動印單")
+        {
+            // 蝦皮 → MO店+ → 酷澎 in one run, and the day's 撿貨總表 (user, 2026-12-07).
+            var menu = new ContextMenuStrip { Font = new Font("Microsoft JhengHei UI", 9.5F) };
+            menu.Items.Add("全自動印單（蝦皮 → MO店+ → 酷澎）", null, async (_, _) => await AsFullAutoAsync(RunAllPlatformsAsync));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("今日撿貨總表", null, (_, _) => ShowTodayPickList());
             button.Click += (_, _) => menu.Show(button, new Point(0, button.Height));
         }
         return button;
