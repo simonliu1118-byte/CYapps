@@ -23,6 +23,16 @@ public class Invi02ExportTests
         ("AM", "生效日期", "46182", false), ("BG", "主供應商", "S001", true), ("BH", "主供應商名稱", "假供應商", true),
         ("BW", "標準進價", "50", false), ("CE", "售價定價二", "85", false), ("CF", "售價定價三", "80", false),
         ("CG", "售價定價四", "0", false), ("CH", "售價定價五", "0", false), ("CI", "售價定價六", "0", false),
+        ("M", "料件分類一名稱", "假會計", true), ("N", " POS介面", "P1", true), ("O", "料件分類二名稱", "假POS", true),
+        ("AI", "庫存管理", "Y", true), ("AO", "複檢天數", "0", false), ("AQ", "品號屬性", "P:採購件", true),
+        ("BD", "應稅否", "Y", true), ("BE", "採購人員", "E01", true), ("BF", "採購人員名稱", "假採購", true),
+        ("BI", "補貨政策", "N", true), ("BM", "最低補量", "0", false), ("BN", "補貨倍量", "0", false),
+        ("BP", "領料碼", "1", true), ("BU", "檢驗方式", "0", true), ("BX", "關稅率", "0", false),
+        ("BY", "最近進價幣別-原幣別", "NTD", true), ("BZ", "最近進價-原幣單價", "48", false), ("CA", "貨物稅率", "0", false),
+        ("CB", " NTD", "48", false), ("CC", "零售價", "120", false), ("CD", "零售價含稅", "126", false),
+        ("CJ", "單位標準材料成本@", "1", false), ("CK", "單位標準人工成本@", "0", false), ("CL", "單位標準製造費用@", "0", false),
+        ("CM", "單位標準加工費用@", "0", false), ("CN", "標準成本合計@", "1", false), ("CO", "本階人工@", "0", false),
+        ("CP", "本階製費@", "0", false), ("CQ", "本階加工@", "0", false), ("CR", "本階成本合計@", "0", false),
     ];
 
     internal static byte[] FakeExport(bool withDetail, string code = "T0001", int headerRows = 1, string? dropHeaderColumn = null)
@@ -51,13 +61,13 @@ public class Invi02ExportTests
         }
         string Wh(int r, string id, string name, string qty, string lastIn) =>
             $"<row r=\"{r}\">{Cell("A", r, id, true)}{Cell("B", r, name, true)}{Cell("C", r, "1:存貨倉", true)}{Cell("D", r, "A-01", true)}" +
-            $"{Cell("E", r, "5", false)}{Cell("G", r, "10", false)}{Cell("H", r, qty, false)}{Cell("I", r, "123.45", false)}" +
+            $"{Cell("E", r, "5", false)}{Cell("F", r, "3", false)}{Cell("G", r, "10", false)}{Cell("H", r, qty, false)}{Cell("I", r, "123.45", false)}" +
             $"{Cell("J", r, "46182", false)}" + (lastIn.Length > 0 ? Cell("K", r, lastIn, false) : "") + $"{Cell("L", r, "46309", false)}</row>";
         var detail = new[]
         {
             $"<row r=\"1\">{Cell("E", 1, "品號資料建立作業", true)}</row>",
             $"<row r=\"3\">{Cell("A", 3, "庫別", true)}{Cell("B", 3, "庫別名稱", true)}{Cell("C", 3, "庫性", true)}{Cell("D", 3, "儲位", true)}" +
-            $"{Cell("E", 3, "安全存量", true)}{Cell("G", 3, "經濟批量", true)}{Cell("H", 3, "庫存數量", true)}{Cell("I", 3, "庫存金額", true)}" +
+            $"{Cell("E", 3, "安全存量", true)}{Cell("F", 3, "補貨點", true)}{Cell("G", 3, "經濟批量", true)}{Cell("H", 3, "庫存數量", true)}{Cell("I", 3, "庫存金額", true)}" +
             $"{Cell("J", 3, "上次盤點日", true)}{Cell("K", 3, "最近入庫日", true)}{Cell("L", 3, "最近出庫日", true)}</row>",
             Wh(4, "W01", "測試倉", "12", "46303"),
             Wh(5, "W02", "第二倉", "0", "")

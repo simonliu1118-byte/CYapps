@@ -13,15 +13,21 @@ public class ErpAgentProtocolTests
 {
     // Contract field names (chihyuan-web shared/erp-item-query.ts ERP_ITEM_FIELDS /
     // ERP_WAREHOUSE_FIELDS). CY Web rejects any other name.
+    // V1.4.0 (商品主檔同步, user 2026-12-09): CY Web must accept these before this Agent is released.
     private static readonly string[] ContractItemFields =
     [
-        "品號", "品名", "規格", "單位", "庫存數量", "商品分類", "商品分類名稱",
-        "商品描述", "條碼編號", "批號管理", "有效天數", "主供應商",
-        "主供應商名稱", "標準進價", "標準售價", "售價定價一", "售價定價二",
-        "售價定價三", "售價定價四", "售價定價五", "售價定價六",
+        "品號", "品名", "規格", "單位", "庫存數量", "標準售價",
+        "售價定價一", "售價定價二", "售價定價三", "售價定價四", "售價定價五", "售價定價六",
+        "會計分類", "會計分類名稱", "POS分類", "POS分類名稱", "商品分類", "商品分類名稱",
+        "商品描述", "條碼編號", "庫存管理", "批號管理", "有效天數", "複檢天數", "品號屬性", "應稅否",
+        "採購人員", "採購人員名稱", "主供應商", "主供應商名稱", "補貨政策", "最低補量", "補貨倍量",
+        "領料碼", "檢驗方式", "零售價", "零售價含稅", "關稅率", "貨物稅率",
+        "標準進價", "最近進價幣別", "最近進價原幣單價", "最近進價本國幣",
+        "單位標準材料成本", "單位標準人工成本", "單位標準製造費用", "單位標準加工費用", "標準成本合計",
+        "本階人工", "本階製費", "本階加工", "本階成本合計",
     ];
     private static readonly string[] ContractWarehouseFields =
-        ["庫別", "庫別名稱", "儲位", "安全存量", "經濟批量", "上次盤點日", "最近入庫日", "最近出庫日"];
+        ["庫別", "庫別名稱", "庫性", "儲位", "安全存量", "補貨點", "經濟批量", "上次盤點日", "最近入庫日", "最近出庫日"];
 
     [Fact]
     public void CatalogMatchesTheWebContract()
