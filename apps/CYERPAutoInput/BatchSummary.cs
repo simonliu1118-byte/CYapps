@@ -3,11 +3,18 @@ using System.Text.RegularExpressions;
 namespace CYERPAutoInput;
 
 /// <summary>One part of a batch's closing list: a heading and its lines (left out when empty).</summary>
-internal sealed record BatchSummarySection(string Heading, IReadOnlyList<string> Items);
+internal sealed record BatchSummarySection(string Heading, IReadOnlyList<string> Items)
+{
+    /// <summary>The platform, in 全自動印單's one list for 蝦皮, MO店+ and 酷澎 (user, 2026-12-07).</summary>
+    public string Source { get; init; } = string.Empty;
+}
 
 /// <summary>One row of the closing list's table: what happened, the order, the rest.</summary>
-internal sealed record BatchSummaryRow(string Status, string OrderSn, string Detail)
+internal sealed record BatchSummaryRow(string Status, string OrderSn, string Detail, string Source = "")
 {
+    /// <summary>The status as shown: with the platform when the list has several.</summary>
+    public string Label => Source.Length > 0 ? $"{Source}｜{Status}" : Status;
+
     /// <summary>Done rows start with 已 (已完成, 已用聊聊通知…); every other row needs a person.</summary>
     public bool NeedsPerson => !Status.StartsWith("已", StringComparison.Ordinal);
 }
@@ -40,8 +47,8 @@ internal static class BatchSummary
                 var text = item.Replace("\r\n", " ").Replace('\n', ' ').Trim();
                 var m = Line.Match(text);
                 rows.Add(m.Success
-                    ? new BatchSummaryRow(status, m.Groups["sn"].Value, m.Groups["rest"].Value.Trim())
-                    : new BatchSummaryRow(status, string.Empty, text));
+                    ? new BatchSummaryRow(status, m.Groups["sn"].Value, m.Groups["rest"].Value.Trim(), section.Source)
+                    : new BatchSummaryRow(status, string.Empty, text, section.Source));
             }
         }
         return rows;
@@ -51,6 +58,41 @@ internal static class BatchSummary
     public static string Tsv(string headline, IEnumerable<BatchSummaryRow> rows, string? stoppedAt) =>
         string.Join(Environment.NewLine,
             new[] { headline, "狀態\t訂單編號\t說明" }
-                .Concat(rows.Select(r => $"{r.Status}\t{r.OrderSn}\t{r.Detail}"))
+                .Concat(rows.Select(r => $"{r.Label}\t{r.OrderSn}\t{r.Detail}"))
                 .Concat(stoppedAt is null ? [] : [string.Empty, stoppedAt]));
+
+    /// <summary>
+    /// The orders left for a person, as a text file's content (user, 2026-12-07: a list on screen
+    /// alone is lost when closed by mistake; a .txt goes on the desktop). Null when nothing needs
+    /// a person and nothing stopped.
+    /// </summary>
+    public static string? FailureText(string title, string headline, IEnumerable<BatchSummaryRow> rows, string? stoppedAt, DateTime at)
+    {
+        var open = rows.Where(r => r.NeedsPerson).ToList();
+        if (open.Count == 0 && string.IsNullOrWhiteSpace(stoppedAt)) return null;
+        var lines = new List<string>
+        {
+            $"{title}：需要人工處理的訂單",
+            $"時間：{at:yyyy-MM-dd HH:mm}",
+            headline,
+            $"需要人工處理 {open.Count} 張",
+            string.Empty
+        };
+        foreach (var row in open)
+        {
+            lines.Add($"【{row.Label}】{(row.OrderSn.Length > 0 ? "訂單 " + row.OrderSn : string.Empty)}");
+            lines.Add("    " + row.Detail);
+            lines.Add(string.Empty);
+        }
+        if (!string.IsNullOrWhiteSpace(stoppedAt))
+        {
+            lines.Add("中途停止：");
+            lines.AddRange(stoppedAt.Replace("\r\n", "\n").Split('\n').Select(l => "    " + l.Trim()));
+        }
+        return string.Join(Environment.NewLine, lines) + Environment.NewLine;
+    }
+
+    /// <summary>The file name on the desktop: the title and the time, so runs never overwrite each other.</summary>
+    public static string FailureFileName(string title, DateTime at) =>
+        $"需人工處理_{Regex.Replace(title, @"[\\/:*?""<>|\s]", string.Empty)}_{at:yyyyMMdd-HHmmss}.txt";
 }

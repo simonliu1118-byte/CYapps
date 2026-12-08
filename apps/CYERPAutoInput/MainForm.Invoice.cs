@@ -52,10 +52,14 @@ internal sealed partial class MainForm
         // An order a person takes over is not issued automatically (handoff).
         foreach (var o in imported.Where(o => o.HandoffReason.Length > 0))
             outcome.Notes.Add($"訂單 {o.OrderSn} 轉人工（{o.HandoffReason}），發票沒有交給 CYInvoice，請手動處理。");
-        var targets = imported.Where(o => o.HandoffReason.Length == 0 && source.ContainsKey(o.OrderSn)).Select(o => o.OrderSn).Distinct().ToList();
+        // A 0 元 order has no invoice (user LOG 2026-12-08: two 0 元 orders in the query made
+        // CYInvoice turn the whole query down, and the other three got no invoice either).
+        var zero = imported.Where(o => o.HandoffReason.Length == 0 && source.TryGetValue(o.OrderSn, out var e) && e.Total <= 0).Select(o => o.OrderSn).Distinct().ToList();
+        if (zero.Count > 0) _log.Info("cyinvoice", $"zero-total orders not sent count={zero.Count}");
+        var targets = imported.Where(o => o.HandoffReason.Length == 0 && source.ContainsKey(o.OrderSn) && !zero.Contains(o.OrderSn)).Select(o => o.OrderSn).Distinct().ToList();
         if (targets.Count == 0) return outcome;
 
-        var folder = Path.Combine(MoPrintedDocuments.TempRoot, "invoice-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture));
+        var folder = MoPrintedDocuments.NewBatch("發票");
         Directory.CreateDirectory(folder);
         outcome.Exe = exe;
         outcome.File = file;
@@ -63,6 +67,30 @@ internal sealed partial class MainForm
 
         SetStatus($"CYInvoice：查詢 {targets.Count} 筆訂單的發票…");
         var (query, queryError) = await RunCyInvoiceAsync(exe, "query", folder, file, targets, source: cySource);
+        // One order CYInvoice cannot take turns the whole query down: then each order is asked
+        // alone, so the others still get theirs (user LOG 2026-12-08).
+        if (query is null && targets.Count > 1)
+        {
+            _log.Warn("cyinvoice", $"query of {targets.Count} failed ({queryError}); asking order by order");
+            var answered = new List<CyInvoiceOrder>();
+            CyInvoiceResult? first = null;
+            var refused = new List<string>();
+            foreach (var id in targets.ToList())
+            {
+                var (one, oneError) = await RunCyInvoiceAsync(exe, "query", folder, file, [id], source: cySource);
+                if (one is null || first is not null && one.Environment != first.Environment)
+                {
+                    refused.Add(id);
+                    outcome.Notes.Add($"訂單 {id}：CYInvoice 查詢不接受（{oneError ?? "環境不同"}），發票請手動處理。");
+                    continue;
+                }
+                first ??= one;
+                answered.AddRange(one.Orders);
+            }
+            foreach (var id in refused) targets.Remove(id);
+            if (first is not null) query = first with { Orders = answered };
+            if (targets.Count == 0) return outcome;
+        }
         if (query is null)
         {
             outcome.Notes.Add($"CYInvoice 查詢沒有結果：{queryError}。發票請手動填（請求與紀錄在 {folder}）。");
@@ -510,9 +538,7 @@ internal sealed partial class MainForm
         if (!ErpWindowReady()) return;
         if (!MoImportReady(title)) return;
         var password = LocalSecret.Unprotect(_settings.MoPasswordProtected);
-        var folders = Directory.Exists(MoPrintedDocuments.TempRoot)
-            ? Directory.GetDirectories(MoPrintedDocuments.TempRoot, "mo-*").OrderByDescending(f => f, StringComparer.Ordinal).ToList()
-            : [];
+        var folders = MoPrintedDocuments.MoBatchFolders();
         foreach (var folder in folders)
         {
             var exports = Directory.GetFiles(folder).Where(f => f.EndsWith(".xls", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase)).ToList();
@@ -542,7 +568,7 @@ internal sealed partial class MainForm
     /// </summary>
     private async Task ImportMoOrderFromShippedExportAsync(string title, string orderSn, string password)
     {
-        var folder = Path.Combine(MoPrintedDocuments.TempRoot, "mo-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture) + "-f8");
+        var folder = MoPrintedDocuments.NewBatch("MO", "-f8");
         _shopeeBatchRunning = true;
         Session.Pin(AutomationSession.BatchTitle);
         Session.Begin(AutomationSession.BatchTitle);
@@ -667,10 +693,10 @@ internal sealed partial class MainForm
         }.Where(x => x is not null).ToList();
         if (missing.Count > 0)
         {
-            MessageBox.Show(this, $"請先在「設定」填入{string.Join("、", missing)}。", title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            Tell(title, $"請先在「設定」填入{string.Join("、", missing)}。", MessageBoxIcon.Information);
             return;
         }
-        if (MessageBox.Show(this,
+        if (_combined is null && MessageBox.Show(this,
                 "程式會開自己的 Chrome 視窗到酷澎 Wing「我的訂單」（請先在 Chrome 登入 Wing）：\n\n" +
                 "1. 訂單確認：全選 → 確認訂單 → 核對訂單編號 → 確認\n" +
                 "2. 配送準備：依配送通路選配送方式 → 全選 → 批次安排配送 → 核對取貨地址 → 提交 → 列印寄件單（熱感機，宅配 " + _settings.CoupangHctLabelScale + "%、超商 100%）\n" +
@@ -682,7 +708,7 @@ internal sealed partial class MainForm
             return;
 
         MoPrintedDocuments.Prune(_log);
-        var folder = Path.Combine(MoPrintedDocuments.TempRoot, "coupang-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture));
+        var folder = MoPrintedDocuments.NewBatch("酷澎");
         _shopeeBatchRunning = true;
         Session.Pin(AutomationSession.BatchTitle);
         Session.Begin(AutomationSession.BatchTitle);
@@ -705,6 +731,12 @@ internal sealed partial class MainForm
         if (stopped is not null)
         {
             _log.Warn("coupang-batch", $"stopped: {stopped}");
+            if (_combined is { } all)
+            {
+                if (stopped == "已按 Esc 停止。") all.Escaped = true;
+                Collect([], $"酷澎全自動停止：{stopped}" + (shipped ? " 已確認或安排配送的訂單請到 Wing 確認；可在配送指示下載 Excel 後用「匯入訂單匯出檔」接續。" : string.Empty));
+                return;
+            }
             Alarm(needsPerson: true);
             MessageBox.Show(this, $"酷澎全自動停止：{stopped}" + (shipped ? "\n\n已確認或安排配送的訂單請到 Wing 確認；寄件單與打單可在配送指示下載 Excel 後用「匯入訂單匯出檔」接續。" : string.Empty),
                 title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -712,6 +744,12 @@ internal sealed partial class MainForm
         }
         if (result!.Excel is not { } file)
         {
+            if (_combined is not null)
+            {
+                // Nothing new on Wing is no problem; notes (if any) are listed.
+                if (result.Notes.Count > 0) Tell(title, string.Join(" ", result.Notes), MessageBoxIcon.Information);
+                return;
+            }
             MessageBox.Show(this, $"已確認 {result.Accepted.Count} 筆、安排配送 {result.Arranged.Count} 筆；{string.Join(" ", result.Notes)}", title, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
@@ -775,8 +813,8 @@ internal sealed partial class MainForm
         catch (Exception ex) when (ex is IOException or InvalidDataException or System.Xml.XmlException or UnauthorizedAccessException)
         {
             _log.Warn("coupang-batch", $"export read failed: {ex.GetType().Name}");
-            Alarm(needsPerson: true);
-            MessageBox.Show(this, $"下載的 Excel 讀不到：{ex.Message}\n檔案在：{file}", title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (_combined is null) Alarm(needsPerson: true);
+            Tell(title, $"下載的 Excel 讀不到：{ex.Message}\n檔案在：{file}", MessageBoxIcon.Warning);
             return;
         }
         _log.Info("coupang-batch", $"export parsed orders={parsed.Orders.Count} errors={parsed.Errors.Count}");
@@ -796,7 +834,7 @@ internal sealed partial class MainForm
         if (parsed.Orders.Count == 0 && parsed.Errors.Count == 0)
         {
             Session.End(AutomationOutcome.Done);
-            MessageBox.Show(this, "下載的 Excel 沒有訂單。", title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (_combined is null) MessageBox.Show(this, "下載的 Excel 沒有訂單。", title, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         var mapping = new CoupangMapping(_settings.CoupangOrderType, _settings.CoupangCustomerCode, _settings.CoupangNotePrefix,
@@ -816,7 +854,7 @@ internal sealed partial class MainForm
         if (orders.Count == 0 && parsed.Errors.Count == 0)
         {
             Session.End(AutomationOutcome.Done);
-            MessageBox.Show(this, string.Join("\n", runNotes), title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (_combined is null) MessageBox.Show(this, string.Join("\n", runNotes), title, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         var keep = orders.Select(o => o.OrderSn).ToHashSet(StringComparer.Ordinal);
@@ -831,18 +869,35 @@ internal sealed partial class MainForm
         if (EscPressed)
         {
             CancelPaperInvoices("已按 Esc 停止");
-            MessageBox.Show(this, $"已按 Esc 停止：發票已處理，尚未輸入 ERP。檔案在：{file}", title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (_combined is { } all) all.Escaped = true;
+            Tell(title, $"已按 Esc 停止：發票已處理，尚未輸入 ERP。檔案在：{file}", MessageBoxIcon.Information);
             return;
         }
         var notes = new List<string>([.. runNotes, .. invoice.Notes]);
         var clean = production && _settings.AutoSave && orders.Count > 0 && parsed.Errors.Count == 0 &&
-                    orders.All(o => o.HandoffReason.Length == 0 && o.InvoiceNo.Trim().Length > 0 && o.ValidationError().Length == 0 &&
-                                    !o.MissingInvoiceName && ledger.Find(o.LedgerKey) is null);
+                    orders.All(o => NotReady(o, ledger) is null);
+        // 全自動印單: the ready orders go in, the others (and the rows the export could not read)
+        // are listed; nothing waits on the preview (user, 2026-12-07).
+        if (!clean && _combined is not null)
+        {
+            var ready = production && _settings.AutoSave ? orders.Where(o => NotReady(o, ledger) is null).ToList() : [];
+            foreach (var o in orders.Except(ready))
+                Tell(title, $"訂單 {o.OrderSn}：{(production ? NotReady(o, ledger) ?? "自動儲存沒有開" : "CYInvoice 不是正式環境")}；已安排配送，未輸入 ERP，請用「酷澎 › 匯入訂單匯出檔」接續。", MessageBoxIcon.Warning);
+            foreach (var error in parsed.Errors) Tell(title, $"{error}（未輸入 ERP）", MessageBoxIcon.Warning);
+            if (ready.Count > 0)
+            {
+                _paperHold++;
+                try { await RunImportBatchAsync(CoupangOrderImport.Source, ready, ledger, notes); }
+                finally { _paperHold--; }
+            }
+            else if (notes.Count > 0) Collect([new BatchSummarySection("其他事項：", notes)], null);
+            return;
+        }
         if (clean)
         {
             _log.Info("coupang-batch", $"all {orders.Count} orders ready; no preview");
             _paperHold++;
-            try { if (await RunImportBatchAsync(CoupangOrderImport.Source, orders, ledger, notes)) return; }
+            try { if (await RunImportBatchAsync(CoupangOrderImport.Source, orders, ledger, notes) || _combined is not null) return; }
             finally { _paperHold--; }
         }
         SetStatus($"{title}：請在預覽確認");

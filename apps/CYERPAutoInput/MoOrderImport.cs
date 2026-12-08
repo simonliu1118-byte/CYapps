@@ -276,7 +276,8 @@ internal static class MoOrderImport
             BuyerTaxId = order.BuyerTaxId,
             InvoiceDate = order.InvoiceDate,
             InvoiceNo = order.InvoiceNo,
-            Total = Number(order.InvoiceTotal)
+            Total = Number(order.InvoiceTotal),
+            ZeroInvoice = order.InvoiceTotal <= 0
         };
     }
 

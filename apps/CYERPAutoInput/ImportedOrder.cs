@@ -75,6 +75,11 @@ internal sealed class ImportedOrder
     public string InvoiceNo { get; set; } = string.Empty;
     /// <summary>Display total (代收貨款 for MO店+); empty when the source has none.</summary>
     public string Total { get; init; } = string.Empty;
+    /// <summary>
+    /// A 0 元 order (user, 2026-12-08: no invoice for it): never sent to CYInvoice, and entered
+    /// into ERP without an invoice number.
+    /// </summary>
+    public bool ZeroInvoice { get; init; }
 
     /// <summary>Key of this order in the duplicate ledger (source + platform order number).</summary>
     public string LedgerKey => $"{Source}:{OrderSn}";
@@ -317,4 +322,25 @@ internal static class BundlePrices
         }
         return prices;
     }
+}
+
+/// <summary>
+/// Orders failing one after another for the same reason (user, 2026-12-07: skip a failing order,
+/// but stop after three in a row for one reason — ERP not logged in, 新增 not opening). Pure.
+/// </summary>
+internal sealed class RepeatedFailures(int limit)
+{
+    private string _reason = string.Empty;
+    private int _count;
+
+    /// <summary>Counts a failure; true when <paramref name="reason"/> has now come <c>limit</c> times in a row.</summary>
+    public bool Add(string reason)
+    {
+        _count = reason == _reason ? _count + 1 : 1;
+        _reason = reason;
+        return _count >= limit;
+    }
+
+    /// <summary>An order went through.</summary>
+    public void Reset() { _reason = string.Empty; _count = 0; }
 }

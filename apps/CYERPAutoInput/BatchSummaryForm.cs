@@ -27,7 +27,8 @@ internal sealed class BatchSummaryForm : Form
             Text = headline,
             Dock = DockStyle.Top,
             AutoSize = false,
-            Height = 40,
+            // A second line names the desktop file of the orders left for a person.
+            Height = headline.Contains('\n') ? 64 : 40,
             Font = new Font("Microsoft JhengHei UI", 12F, FontStyle.Bold),
             TextAlign = ContentAlignment.MiddleLeft
         };
@@ -41,12 +42,12 @@ internal sealed class BatchSummaryForm : Form
             Dock = DockStyle.Fill,
             BorderStyle = BorderStyle.FixedSingle
         };
-        list.Columns.Add("狀態", 150);
+        list.Columns.Add("狀態", 200);
         list.Columns.Add("訂單編號", 170);
         list.Columns.Add("說明", 520);
         foreach (var row in rows)
         {
-            var item = new ListViewItem([row.Status, row.OrderSn, row.Detail]) { ToolTipText = row.Detail };
+            var item = new ListViewItem([row.Label, row.OrderSn, row.Detail]) { ToolTipText = row.Detail };
             if (row.NeedsPerson) item.ForeColor = CyVisualTheme.Warning;
             list.Items.Add(item);
         }

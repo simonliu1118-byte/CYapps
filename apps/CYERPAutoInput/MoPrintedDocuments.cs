@@ -23,6 +23,74 @@ internal static class MoPrintedDocuments
 
     public static string TempRoot => Path.Combine(AppContext.BaseDirectory, "Temp");
 
+    // Temp's layout since V1.2.17 (user, 2026-12-07: a folder for every slip, each with one file):
+    //   Temp\yyyyMMdd\               the day's kept files: 寄件單 PDFs named by kind, time and order,
+    //   Temp\yyyyMMdd\MO-HHmmss\     and a folder per batch (MO店+, 酷澎, 發票) whose files belong together;
+    //   Temp\work\                   a slip's working folder while it is printed, emptied as it goes;
+    //   Temp\update-V…               a downloaded update.
+    // The day folders go after KeepDays days; folders of the old layout keep their old rules.
+
+    /// <summary>The day's folder (made when missing).</summary>
+    public static string Day(DateTime? at = null)
+    {
+        var folder = Path.Combine(TempRoot, (at ?? DateTime.Now).ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture));
+        Directory.CreateDirectory(folder);
+        return folder;
+    }
+
+    /// <summary>A batch's folder in the day's folder: 「MO-093517」 (not made here).</summary>
+    public static string NewBatch(string kind, string suffix = "") =>
+        Path.Combine(Day(), $"{kind}-{DateTime.Now.ToString("HHmmss", System.Globalization.CultureInfo.InvariantCulture)}{suffix}");
+
+    /// <summary>
+    /// A slip's working folder under Temp\work (made here); working folders an earlier slip could
+    /// not delete (a PDF still held) are deleted now.
+    /// </summary>
+    public static string NewWork(string kind)
+    {
+        var root = Path.Combine(TempRoot, "work");
+        Directory.CreateDirectory(root);
+        foreach (var old in Directory.GetDirectories(root).Where(d => Directory.GetCreationTime(d) < DateTime.Now.AddMinutes(-10)))
+            try { Directory.Delete(old, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        var folder = Path.Combine(root, $"{kind}-{DateTime.Now.ToString("HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture)}");
+        Directory.CreateDirectory(folder);
+        return folder;
+    }
+
+    /// <summary>
+    /// A working file kept in the day's folder under a name that says what it is (「蝦皮寄件單-093517-2612…pdf」),
+    /// then its working folder deleted. A copy that fails is only logged by the caller.
+    /// </summary>
+    public static string? KeepAndClear(string? file, string name, string workFolder)
+    {
+        string? kept = null;
+        try
+        {
+            if (file is not null && File.Exists(file))
+            {
+                var safe = string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+                kept = Path.Combine(Day(), $"{safe}-{DateTime.Now.ToString("HHmmss", System.Globalization.CultureInfo.InvariantCulture)}{Path.GetExtension(file)}");
+                File.Copy(file, kept, overwrite: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { kept = null; }
+        try { Directory.Delete(workFolder, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        return kept;
+    }
+
+    /// <summary>MO店+ batch folders, newest first: the old layout's Temp\mo-… and the new day folders' MO-….</summary>
+    public static List<string> MoBatchFolders()
+    {
+        if (!Directory.Exists(TempRoot)) return [];
+        return Directory.GetDirectories(TempRoot, "mo-*")
+            .Concat(Directory.GetDirectories(TempRoot).Where(IsDayFolder).SelectMany(d => Directory.GetDirectories(d, "MO-*")))
+            .OrderByDescending(Directory.GetCreationTime)
+            .ToList();
+    }
+
+    private static bool IsDayFolder(string path) =>
+        Path.GetFileName(path) is { Length: 8 } name && name.All(char.IsAsciiDigit);
+
     public static void Save(string folder, IReadOnlyList<MoPrintedDocument> documents)
     {
         if (documents.Count == 0) return;
@@ -35,7 +103,7 @@ internal static class MoPrintedDocuments
     {
         var all = new List<MoPrintedDocument>();
         if (!Directory.Exists(TempRoot)) return all;
-        foreach (var folder in Directory.GetDirectories(TempRoot, "mo-*"))
+        foreach (var folder in MoBatchFolders())
         {
             var path = Path.Combine(folder, ListName);
             if (!File.Exists(path)) continue;
@@ -102,6 +170,25 @@ internal static class MoPrintedDocuments
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.Warn("temp", $"old folder left: {Path.GetFileName(folder)} {ex.Message}"); }
             }
+        // The new layout: a day folder goes whole after KeepDays days; Temp\work's leftovers after a day.
+        foreach (var day in Directory.GetDirectories(TempRoot).Where(IsDayFolder))
+        {
+            if (!DateTime.TryParseExact(Path.GetFileName(day), "yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var date) ||
+                date > now.Date.AddDays(-KeepDays)) continue;
+            try
+            {
+                var size = new DirectoryInfo(day).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length);
+                Directory.Delete(day, recursive: true);
+                freed += size;
+                removed++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.Warn("temp", $"old day folder left: {Path.GetFileName(day)} {ex.Message}"); }
+        }
+        var work = Path.Combine(TempRoot, "work");
+        if (Directory.Exists(work))
+            foreach (var folder in Directory.GetDirectories(work).Where(d => Directory.GetCreationTime(d) < now.AddDays(-1)))
+                try { Directory.Delete(folder, recursive: true); removed++; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.Warn("temp", $"old work folder left: {ex.Message}"); }
         var export = Path.Combine(TempRoot, "erp-export");
         if (Directory.Exists(export))
             foreach (var file in Directory.GetFiles(export).Where(f => File.GetLastWriteTime(f) < now.AddDays(-KeepDays)))

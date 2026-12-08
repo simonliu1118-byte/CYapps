@@ -103,4 +103,12 @@ public sealed class CyInvoiceLinkTests
         }
         finally { File.Delete(path); }
     }
+
+    [Fact]
+    public void ZeroOrderNeedsNoInvoice()
+    {
+        var mapping = new MoMapping("230", "C1", "MO", "D", "S", new Dictionary<string, string>());
+        Assert.False(MoOrderImport.ToImported(Order(), mapping).ZeroInvoice);
+        Assert.True(MoOrderImport.ToImported(Order() with { InvoiceTotal = 0 }, mapping).ZeroInvoice);
+    }
 }
