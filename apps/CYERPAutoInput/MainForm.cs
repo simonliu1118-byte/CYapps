@@ -251,6 +251,7 @@ internal sealed partial class MainForm : Form
         actions.Controls.Add(ImportButton("蝦皮"));
         actions.Controls.Add(ImportButton("MO店+"));
         actions.Controls.Add(ImportButton("酷澎商城"));
+        actions.Controls.Add(ImportButton("全自動印單"));
 
         var rightTools = new FlowLayoutPanel
         {
@@ -975,9 +976,8 @@ internal sealed partial class MainForm : Form
             if (result.Saved && _pickList is not null && thermal)
                 _packingRows.Add(new PackingRow(result.DocumentKey, _loadedOrder?.Source ?? string.Empty,
                     _loadedOrder?.OrderSn ?? string.Empty, _loadedOrder?.TrackingNumber.Trim() ?? string.Empty));
-            if (result.Saved && _pickList is { } pick)
-                pick.Add(_lastSheetLines ?? snapshot.Details.Where(d => d.HasAnyData)
-                    .Select(d => new ShipSheetLine(d.ItemCode, string.Empty, d.Quantity, d.Unit, d.UnitPrice, string.Empty) { GiftQuantity = d.GiftQuantity }).ToList());
+            if (result.Saved || _pickList is not null)
+                RecordPick(PickList.Lines(_lastSheetLines ?? SnapshotLines(snapshot)), result.Saved);
             outcome = result.HandedOff.Length > 0 || result.Warnings.Count > 0 || result.SaveSkippedReason.Length > 0 || result.PrintProblem.Length > 0
                 ? AutomationOutcome.NeedsAttention
                 : AutomationOutcome.Done;
@@ -985,6 +985,12 @@ internal sealed partial class MainForm : Form
         catch (OperationCanceledException)
         {
             outcome = AutomationOutcome.Cancelled; // Esc
+            throw;
+        }
+        catch (Exception) when (_pickList is not null)
+        {
+            // A batch order ERP did not take still goes out: its goods are picked too (user, 2026-12-07).
+            RecordPick(PickList.Lines(SnapshotLines(snapshot)), entered: false);
             throw;
         }
         finally
@@ -1128,6 +1134,179 @@ internal sealed partial class MainForm : Form
             _log.Warn("ship-sheet", $"logo not loaded: {ex.GetType().Name}");
             return null;
         }
+    }
+
+    private static List<ShipSheetLine> SnapshotLines(FormSnapshot snapshot) =>
+        snapshot.Details.Where(d => d.HasAnyData)
+            .Select(d => new ShipSheetLine(d.ItemCode, string.Empty, d.Quantity, d.Unit, d.UnitPrice, string.Empty) { GiftQuantity = d.GiftQuantity })
+            .ToList();
+
+    /// <summary>
+    /// An order's goods into the run's 撿貨總表 (a 全自動／批次 is running) and into 今日撿貨總表
+    /// (every order; those a person entered are shown there per the setting).
+    /// </summary>
+    private void RecordPick(IReadOnlyList<PickRecordLine> lines, bool entered)
+    {
+        var source = _loadedOrder?.Source is { Length: > 0 } s ? s : "手動";
+        var batch = _fullAuto;
+        _pickList?.Add(lines, source, entered);
+        try
+        {
+            var today = TodayPicks.Load(TodayPicks.DefaultPath, DateTime.Today);
+            today.Record(new PickRecord(source, _loadedOrder?.OrderSn ?? string.Empty, batch, entered, lines));
+            today.Save(TodayPicks.DefaultPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log.Warn("pick-list", $"today's list not saved: {ex.Message}");
+        }
+    }
+
+    /// <summary>今日撿貨總表 (user, 2026-12-07): the day's orders at any time; 列印 or 取消 as after a run.</summary>
+    private void ShowTodayPickList()
+    {
+        var today = TodayPicks.Load(TodayPicks.DefaultPath, DateTime.Today);
+        var list = today.ToPickList([_settings.DiscountItemCode, _settings.ShippingItemCode, _settings.PromotionItemCode], _settings.PickTodayManual);
+        if (list.Items.Count == 0)
+        {
+            MessageBox.Show(this, _settings.PickTodayManual ? "今天還沒有輸入任何訂單。" : "今天還沒有全自動／批次輸入的訂單（設定為不含人工輸入的單）。",
+                "今日撿貨總表", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        var printer = SlipPrinter.Installed(_settings.A4Printer) ?? string.Empty;
+        using var form = new PickListForm(list, "今日", printer, _log);
+        form.ShowDialog(this);
+    }
+
+    /// <summary>
+    /// 全自動印單 (user, 2026-12-07): 蝦皮 → MO店+ → 酷澎 in one run. While it runs each platform's
+    /// end (paper, 撿貨總表, results) waits for the run's own, its messages go into the one list, the
+    /// A4 printing waits for the end, and an order with a problem is skipped and listed.
+    /// </summary>
+    private sealed class CombinedRun
+    {
+        public readonly List<BatchSummarySection> Sections = [];
+        /// <summary>A4 printing left for the end (MO店+ 新竹寄件單／到廠取貨總表), each with its paper prompt.</summary>
+        public readonly List<Func<Task>> AtEnd = [];
+        public string Platform = string.Empty;
+        /// <summary>Esc: the run stops after the platform at hand.</summary>
+        public bool Escaped;
+    }
+
+    private CombinedRun? _combined;
+
+    /// <summary>In 全自動印單 a message goes to the list at the end; otherwise it is shown.</summary>
+    private void Tell(string title, string text, MessageBoxIcon icon)
+    {
+        if (_combined is { } run)
+        {
+            run.Sections.Add(new BatchSummarySection("需人工處理：", [text.Replace("\r\n", " ").Replace('\n', ' ')]) { Source = run.Platform });
+            _log.Info("all-platforms", $"noted for the end platform={run.Platform} chars={text.Length}");
+            return;
+        }
+        MessageBox.Show(this, text, title, MessageBoxButtons.OK, icon);
+    }
+
+    /// <summary>A platform's results into 全自動印單's list.</summary>
+    private void Collect(IEnumerable<BatchSummarySection> sections, string? stopped)
+    {
+        var run = _combined!;
+        foreach (var section in sections) run.Sections.Add(section with { Source = run.Platform });
+        if (stopped is not null) run.Sections.Add(new BatchSummarySection("中途停止：", [stopped.Replace("\r\n", " ")]) { Source = run.Platform });
+    }
+
+    /// <summary>
+    /// 全自動印單: 蝦皮, MO店+ and 酷澎 one after another, each as its own 全自動 does it; at the end
+    /// the A4 documents, the paper invoices, the 理貨表, one 撿貨總表 (列印 or 取消), one list of
+    /// results, and the orders left for a person in a .txt on the desktop.
+    /// </summary>
+    private async Task RunAllPlatformsAsync()
+    {
+        const string title = "全自動印單";
+        if (Busy) return;
+        if (!ErpWindowReady()) return;
+        if (MessageBox.Show(this,
+                "全自動印單會依序執行：\n\n" +
+                "1. 蝦皮全自動（安排出貨＋寄件單＋ERP）\n" +
+                "2. MO店+ 全自動（批次出貨＋標籤＋發票＋ERP）\n" +
+                "3. 酷澎全自動（確認訂單＋安排配送＋寄件單＋發票＋ERP）\n\n" +
+                "熱感紙寄件單邊做邊印；A4 的新竹寄件單、到廠取貨總表、紙本發票留到最後一起印（會請你放紙）。\n" +
+                "有問題的訂單會跳過、繼續下一張，最後列出清單並存一份 txt 到桌面；撿貨總表最後顯示，按「列印」才印。\n\n" +
+                "過程中請勿操作電腦，按 Esc 可停止。要開始嗎？",
+                title, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            return;
+
+        var run = _combined = new CombinedRun();
+        _pickList = NewPickList();
+        _log.Info("all-platforms", "started");
+        try
+        {
+            (string Name, Func<Task> Step)[] steps =
+            [
+                ("蝦皮", () => RunShopeeBatchAsync()),
+                ("MO店+", RunMoBatchAsync),
+                ("酷澎", RunCoupangBatchAsync)
+            ];
+            foreach (var (name, step) in steps)
+            {
+                if (run.Escaped) break;
+                run.Platform = name;
+                SetStatus($"全自動印單：{name}…");
+                _log.Info("all-platforms", $"platform {name}");
+                try { await step(); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    _log.Error("all-platforms", ex);
+                    Collect([], $"{name}全自動發生錯誤：{ex.Message}");
+                }
+                if (EscPressed) run.Escaped = true;
+            }
+            run.Platform = string.Empty;
+            if (run.Escaped)
+            {
+                run.Sections.Add(new BatchSummarySection("中途停止：", ["已按 Esc 停止全自動印單；之後的平台沒有執行。"]));
+                CancelPaperInvoices("已按 Esc 停止");
+            }
+            else
+            {
+                // The A4 documents, each after its paper prompt.
+                foreach (var print in run.AtEnd) await print();
+            }
+            _log.Info("all-platforms", $"ended escaped={run.Escaped} sections={run.Sections.Count}");
+            var needs = BatchSummary.Rows(run.Sections).Count(r => r.NeedsPerson);
+            Alarm(needsPerson: needs > 0);
+            await FinishBatchAsync(title);
+            var done = BatchSummary.Rows(run.Sections).Count(r => r.Status.StartsWith("已完成", StringComparison.Ordinal) && r.OrderSn.Length > 0);
+            var headline = run.Escaped ? $"已按 Esc 停止：已完成 {done} 張，需人工處理 {needs} 項。" : $"全自動印單完成：已完成 {done} 張，需人工處理 {needs} 項。";
+            using var summary = new BatchSummaryForm(title, SaveFailureList(title, headline, run.Sections, null), run.Sections);
+            summary.ShowDialog(this);
+        }
+        finally
+        {
+            _combined = null;
+            _pickList = null;
+            EndBatchHold();
+        }
+    }
+
+    /// <summary>Why an imported order cannot go into ERP without a look; null when it can.</summary>
+    private static string? NotReady(ImportedOrder o, OrderLedger ledger) =>
+        o.HandoffReason.Length > 0 ? $"轉人工（{o.HandoffReason}）"
+        : o.InvoiceNo.Trim().Length == 0 && !o.ZeroInvoice ? "沒有發票號碼"
+        : o.ValidationError() is { Length: > 0 } invalid ? invalid
+        : o.MissingInvoiceName ? "有統編但查不到客戶全名"
+        : ledger.Find(o.LedgerKey) is { } seen ? $"這張訂單{seen.Describe()}"
+        : null;
+
+    /// <summary>A 全自動 is running: its orders count in 今日撿貨總表 whatever the setting says about a person's.</summary>
+    private bool _fullAuto;
+
+    private async Task AsFullAutoAsync(Func<Task> run)
+    {
+        if (_fullAuto) return;
+        _fullAuto = true;
+        try { await run(); }
+        finally { _fullAuto = false; }
     }
 
     private PickList NewPickList()
@@ -1416,10 +1595,11 @@ internal sealed partial class MainForm : Form
         }.Where(x => x is not null).ToList();
         if (missing.Count > 0)
         {
-            MessageBox.Show(this, $"請先在「設定」填入{string.Join("、", missing)}。", ShopeeBatchTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            Tell(ShopeeBatchTitle, $"請先在「設定」填入{string.Join("、", missing)}。", MessageBoxIcon.Information);
             return;
         }
-        if (resume)
+        if (_combined is not null) { }
+        else if (resume)
         {
             if (MessageBox.Show(this,
                     "測試：接續 Chrome 前景這張蝦皮訂單已打開的寄件編號視窗（快遞取件詳情／查看寄件編號）：\n\n" +
@@ -1443,7 +1623,7 @@ internal sealed partial class MainForm : Form
 
         _shopeeBatchRunning = true;
         _shopeeFailures = new RepeatedFailures(RepeatedFailureLimit);
-        _pickList = NewPickList();
+        if (_combined is null) _pickList = NewPickList();
         Session.Pin(AutomationSession.BatchTitle);
         Session.Begin(AutomationSession.BatchTitle);
         var token = Session.EscapeToken;
@@ -1518,14 +1698,21 @@ internal sealed partial class MainForm : Form
         SetStatus(outcome == AutomationOutcome.Done
             ? $"全自動完成：{runner.Done.Count} 筆，需人工處理 {runner.Notes.Count} 筆"
             : $"全自動已停止：已完成 {runner.Done.Count} 筆");
+        List<BatchSummarySection> sections =
+            [new BatchSummarySection($"需要人工處理 {runner.Notes.Count} 筆：", runner.Notes.Select(n => $"訂單 {n.OrderSn}：{n.Message}").ToList()),
+             new BatchSummarySection($"已用聊聊通知買家 {runner.Chats.Count} 筆（括號內為買家備註裡的關鍵字）：", runner.Chats.Select(c => $"訂單 {c}").ToList())];
+        // 全自動印單: into the one list at the end; Esc stops the whole run.
+        if (_combined is { } all)
+        {
+            Collect([new BatchSummarySection($"已完成 {runner.Done.Count} 筆：", runner.Done.Select(o => $"訂單 {o}").ToList()), .. sections], stopped);
+            if (outcome == AutomationOutcome.Cancelled) all.Escaped = true;
+            return;
+        }
         // Esc is the person's own stop: no sound for it.
         if (outcome != AutomationOutcome.Cancelled) Alarm(needsPerson: outcome != AutomationOutcome.Done || runner.Notes.Count > 0);
         try
         {
             await FinishBatchAsync(ShopeeBatchTitle);
-            List<BatchSummarySection> sections =
-                [new BatchSummarySection($"需要人工處理 {runner.Notes.Count} 筆：", runner.Notes.Select(n => $"訂單 {n.OrderSn}：{n.Message}").ToList()),
-                 new BatchSummarySection($"已用聊聊通知買家 {runner.Chats.Count} 筆（括號內為買家備註裡的關鍵字）：", runner.Chats.Select(c => $"訂單 {c}").ToList())];
             using var summary = new BatchSummaryForm(ShopeeBatchTitle, SaveFailureList("蝦皮全自動", headline, sections, stopped), sections, stopped);
             summary.ShowDialog(this);
         }
@@ -1815,17 +2002,17 @@ internal sealed partial class MainForm : Form
         }.Where(x => x is not null).ToList();
         if (missing.Count > 0)
         {
-            MessageBox.Show(this, $"請先在「設定」填入{string.Join("、", missing)}。", title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            Tell(title, $"請先在「設定」填入{string.Join("、", missing)}。", MessageBoxIcon.Information);
             return;
         }
         var thermal = SlipPrinter.Installed(_settings.ShopeeLabelPrinter);
         var a4 = SlipPrinter.Installed(_settings.A4Printer);
         if (thermal is null || a4 is null)
         {
-            MessageBox.Show(this, $"這台電腦找不到{(thermal is null ? "熱感紙" : "A4 ")}印表機「{(thermal is null ? _settings.ShopeeLabelPrinter : _settings.A4Printer)}」，請到「設定 › 印表機」重新勾選。", title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            Tell(title, $"這台電腦找不到{(thermal is null ? "熱感紙" : "A4 ")}印表機「{(thermal is null ? _settings.ShopeeLabelPrinter : _settings.A4Printer)}」，請到「設定 › 印表機」重新勾選。", MessageBoxIcon.Warning);
             return;
         }
-        if (MessageBox.Show(this,
+        if (_combined is null && MessageBox.Show(this,
                 "MO店+ 全自動會開一個新的 Chrome 視窗（MO店+ 後台需已登入），然後：\n\n" +
                 "1. 我的訂單 › 未出貨：匯出報表（開發票用）\n" +
                 "2. 批次出貨：新竹貨運、7-11店出、全家店出各自全選 → 批次出貨（併箱）→ 確認出貨，存下標籤（新竹另存出貨總表）\n" +
@@ -1882,6 +2069,12 @@ internal sealed partial class MainForm : Form
         }
         if (stopped is not null || result is null)
         {
+            if (_combined is { } all)
+            {
+                if (stopped == "已按 Esc 停止。") all.Escaped = true;
+                Collect([], $"MO店+ 全自動停止：{stopped} 已出貨的訂單請到 MO店+ 後台確認，再用「匯入訂單匯出檔」接續（檔案在 {folder}）。");
+                return;
+            }
             Alarm(needsPerson: true);
             MessageBox.Show(this, $"MO店+ 全自動停止：{stopped}\n\n已存下的檔案在：{folder}\n已出貨的訂單請到 MO店+ 後台確認，再用「匯入訂單匯出檔」接續。", title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
@@ -1890,6 +2083,12 @@ internal sealed partial class MainForm : Form
         {
             Session.End(AutomationOutcome.Done);
             TryDelete(folder);
+            if (_combined is not null)
+            {
+                // Nothing to ship is no problem; what the run left (other ship methods) is listed.
+                if (result.Notes.Count > 0) Tell(title, string.Join(" ", result.Notes), MessageBoxIcon.Information);
+                return;
+            }
             MessageBox.Show(this, string.Join("\n", result.Notes.DefaultIfEmpty("沒有要處理的訂單。")), title, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
@@ -1921,13 +2120,26 @@ internal sealed partial class MainForm : Form
         MoInvoiceOutcome? invoice = null;
         async Task<bool> PrintAllAsync()
         {
-            var go = true;
             foreach (var (kind, file) in result.Labels.Where(l => l.Kind != MoShipKind.Hct))
             {
                 var name = kind == MoShipKind.Family ? MoPrintedDocument.Family : MoPrintedDocument.Seven;
                 SetStatus($"MO店+ 全自動：列印{name}…");
                 await Print(name, file, async () => $"{(await PrintMoSlipsAsync(file, thermal, password, kind)).Printed} 張");
             }
+            // 全自動印單: the A4 documents wait for the end of the whole run (user, 2026-12-07),
+            // printed there with the other A4 ones; the thermal ones are printed now.
+            if (_combined is { } all)
+            {
+                MoPrintedDocuments.Save(folder, documents);
+                if (result.Labels.Any(l => l.Kind == MoShipKind.Hct) || result.Summaries.Count > 0)
+                    all.AtEnd.Add(async () => { all.Platform = "MO店+"; await PrintA4DocsAsync(); all.Platform = string.Empty; });
+                return true;
+            }
+            return await PrintA4DocsAsync();
+        }
+        async Task<bool> PrintA4DocsAsync()
+        {
+            var go = true;
             foreach (var (_, file) in result.Labels.Where(l => l.Kind == MoShipKind.Hct))
             {
                 if (!go) break;
@@ -1969,17 +2181,19 @@ internal sealed partial class MainForm : Form
                     if (!documents.Any(d => d.File == file)) documents.Add(new MoPrintedDocument(kind, file, DateTime.Now, "未印"));
                 MoPrintedDocuments.Save(folder, documents);
                 _log.Info("mo-batch", "stopped on the paper prompt");
-                MessageBox.Show(this, $"已在放紙提醒按停止。已出貨 {result.Shipped} 筆；檔案在：{folder}\n沒印的寄件單可用「重新列印寄件單」或到 MO店+ 後台列印，再用「匯入訂單匯出檔」接續打單。",
-                    title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Tell(title, _combined is null
+                        ? $"已在放紙提醒按停止。已出貨 {result.Shipped} 筆；檔案在：{folder}\n沒印的寄件單可用「重新列印寄件單」或到 MO店+ 後台列印，再用「匯入訂單匯出檔」接續打單。"
+                        : "MO店+ 新竹寄件單／到廠取貨總表在放紙提醒按了停止，沒有印出；請用「MO店+ › 重新列印寄件單」補印。",
+                    MessageBoxIcon.Warning);
                 return false;
             }
             // Paper invoices whose PDF is already there go in the same printing step; the rest
             // come in the background when ready, never holding up ERP (user, 2026-10-15).
-            await PrintReadyPaperAsync(printed);
+            // 全自動印單 prints them at its end.
+            if (_combined is null) await PrintReadyPaperAsync(printed);
             MoPrintedDocuments.Save(folder, documents);
             _log.Info("mo-batch", $"printed {string.Join("; ", printed)}");
-            if (voidNotes.Count > 0)
-                MessageBox.Show(this, string.Join("\n", voidNotes), title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (voidNotes.Count > 0) Tell(title, string.Join("\n", voidNotes), MessageBoxIcon.Warning);
             return true;
         }
 
@@ -1994,6 +2208,11 @@ internal sealed partial class MainForm : Form
         // together.
         if (!files.Accept())
         {
+            if (_combined is not null)
+            {
+                Tell(title, $"已出貨 {result.Shipped} 筆、標籤已印，但兩個匯出檔對不起來，發票與 ERP 沒有處理；請用「MO店+ › 匯入訂單匯出檔」接續（檔案在 {folder}）。", MessageBoxIcon.Warning);
+                return;
+            }
             _log.Info("mo-batch", "exports do not fit together; import window shown");
             Alarm(needsPerson: true);
             if (files.ShowDialog(this) != DialogResult.OK) return;
@@ -2014,7 +2233,7 @@ internal sealed partial class MainForm : Form
             // A test CYInvoice's invoices never go into ERP; the labels are printed by now.
             if (invoice is { IsProduction: false, Environment.Length: > 0 })
             {
-                MessageBox.Show(this, "CYInvoice 是測試環境：寄件單已列印，發票不輸入 ERP（測試到此為止）。", title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Tell(title, "CYInvoice 是測試環境：寄件單已列印，發票不輸入 ERP（測試到此為止）。", MessageBoxIcon.Information);
                 return false;
             }
             return true;
@@ -2028,14 +2247,30 @@ internal sealed partial class MainForm : Form
         if (EscPressed)
         {
             CancelPaperInvoices("已按 Esc 停止");
-            MessageBox.Show(this, $"已按 Esc 停止：已出貨 {result.Shipped} 筆，尚未列印、尚未輸入 ERP。檔案在：{folder}\n請用「匯入訂單匯出檔」接續。", title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (_combined is { } all) all.Escaped = true;
+            Tell(title, $"已按 Esc 停止：已出貨 {result.Shipped} 筆，尚未列印、尚未輸入 ERP。檔案在：{folder}\n請用「匯入訂單匯出檔」接續。", MessageBoxIcon.Information);
             return;
         }
         var clean = invoice is not null && _settings.AutoSave && orders.Count > 0 && files.Errors.Count == 0 &&
-                    orders.All(o => o.HandoffReason.Length == 0 && (o.InvoiceNo.Trim().Length > 0 || o.ZeroInvoice) && o.ValidationError().Length == 0 &&
-                                    !o.MissingInvoiceName && ledger.Find(o.LedgerKey) is null);
+                    orders.All(o => NotReady(o, ledger) is null);
         var entered = false;
-        if (clean)
+        // 全自動印單: the orders that are ready go in, the others are listed (user, 2026-12-07:
+        // skip the order with a problem, go on with the rest).
+        if (!clean && _combined is not null && invoice is not null && _settings.AutoSave && files.Errors.Count == 0 && orders.Count > 0)
+        {
+            var ready = orders.Where(o => NotReady(o, ledger) is null).ToList();
+            foreach (var o in orders.Except(ready))
+                Tell(title, $"訂單 {o.OrderSn}：{NotReady(o, ledger)}；已出貨、標籤已印，未輸入 ERP，請用「MO店+ › 匯入訂單匯出檔」接續。", MessageBoxIcon.Warning);
+            entered = true;
+            if (ready.Count > 0 && await BeforeErp())
+            {
+                _paperHold++;
+                try { await RunImportBatchAsync(MoOrderImport.Source, ready, ledger, [.. invoice.Notes, .. files.Notes, .. result.Notes]); }
+                finally { _paperHold--; }
+            }
+            else if (ready.Count == 0) await BeforeErp();
+        }
+        else if (clean)
         {
             _log.Info("mo-batch", $"all {orders.Count} orders ready; no preview");
             SetStatus("MO店+ 全自動：列印並輸入 ERP…");
@@ -2047,7 +2282,13 @@ internal sealed partial class MainForm : Form
                 finally { _paperHold--; }
             }
         }
-        if (!entered)
+        if (!entered && _combined is not null)
+        {
+            // 全自動印單 does not stop for the preview: the batch is left for a person, listed.
+            Tell(title, $"已出貨 {result.Shipped} 筆、標籤已印；有訂單需要先確認（發票、資料或曾經輸入），這批沒有輸入 ERP。請用「MO店+ › 匯入訂單匯出檔」開預覽接續（檔案在 {folder}）。" +
+                (invoice?.Notes.Count > 0 ? " " + string.Join(" ", invoice.Notes) : string.Empty), MessageBoxIcon.Warning);
+        }
+        else if (!entered)
         {
             result.Notes.Insert(0, $"已出貨 {result.Shipped} 筆；" + (invoice is null ? "在預覽補好發票資料後按開始，" : "在預覽確認後按開始，") + "會先列印寄件單再輸入 ERP。");
             SetStatus("MO店+ 全自動：請在預覽確認");
@@ -2322,7 +2563,9 @@ internal sealed partial class MainForm : Form
             .Where(o => o.HandoffReason.Length == 0 && ledger.Find(o.LedgerKey) is { Status: not LedgerStatus.Saved })
             .ToList();
         var skipEarlier = false;
-        if (earlier.Count > 0)
+        // 全自動印單 asks nobody: those are left out and listed (user, 2026-12-07: skip, go on).
+        if (earlier.Count > 0 && _combined is not null) skipEarlier = true;
+        else if (earlier.Count > 0)
         {
             var answer = MessageBox.Show(this,
                 $"以下 {earlier.Count} 張曾經輸入，但不是由本程式儲存（可能已人工儲存）：\n" +
@@ -2344,7 +2587,16 @@ internal sealed partial class MainForm : Form
             LoadOrder(order);
             if (CreateSnapshot(out var validationError) is null) invalid.Add($"{order.OrderSn}：{validationError}");
         }
-        if (invalid.Count > 0)
+        var skippedInvalid = new List<string>();
+        if (invalid.Count > 0 && _combined is not null)
+        {
+            // 全自動印單: the incomplete ones are skipped and listed; the rest go on.
+            ResetForm();
+            skippedInvalid.AddRange(invalid);
+            var bad = invalid.Select(i => i[..i.IndexOf('：')]).ToHashSet(StringComparer.Ordinal);
+            orders = orders.Where(o => !bad.Contains(o.OrderSn)).ToList();
+        }
+        else if (invalid.Count > 0)
         {
             ResetForm();
             MessageBox.Show(this, $"以下 {invalid.Count} 張資料不完整，請在匯入視窗補齊後再開始：\n\n" +
@@ -2355,10 +2607,10 @@ internal sealed partial class MainForm : Form
         }
         if (!ConfirmRestartIfErpBusy(out var abandonFirst)) return false;
 
-        _pickList = NewPickList();
+        if (_combined is null) _pickList = NewPickList();
         var done = new List<string>();
         var review = new List<string>();
-        var failed = new List<string>();
+        var failed = new List<string>(skippedInvalid.Select(i => i + "（資料不完整，未輸入 ERP）"));
         var failures = new RepeatedFailures(RepeatedFailureLimit);
         var handOff = new List<string>();
         var duplicates = new List<string>();
@@ -2449,19 +2701,25 @@ internal sealed partial class MainForm : Form
             if (rest.Count > 0) stopped += $"\r\n未處理 {rest.Count} 張：{string.Join("、", rest)}（處理完 ERP 上這張單後再重新匯入）";
         }
         SetStatus($"{source}批次結束：已儲存 {done.Count}/{orders.Count} 張");
+        List<BatchSummarySection> sections =
+        [
+            new($"已完成 {done.Count} 張：", done),
+            new($"需回補物流單號 {noTracking.Count} 張（送貨地址(一) 空白）：", noTracking),
+            new("需人工確認：", review),
+            new($"需人工處理 {handOff.Count} 張（未輸入 ERP）：", handOff),
+            new($"重複略過 {duplicates.Count} 張（未輸入 ERP）：", duplicates),
+            new($"失敗 {failed.Count} 張（未儲存，已略過）：", failed),
+            new("其他事項：", notes ?? [])
+        ];
+        if (_combined is { } all)
+        {
+            Collect(sections, stopped);
+            if (stoppedAt?.Contains("Esc", StringComparison.Ordinal) == true) all.Escaped = true;
+            return true;
+        }
         try
         {
             await FinishBatchAsync($"{source}批次");
-            List<BatchSummarySection> sections =
-            [
-                new($"已完成 {done.Count} 張：", done),
-                new($"需回補物流單號 {noTracking.Count} 張（送貨地址(一) 空白）：", noTracking),
-                new("需人工確認：", review),
-                new($"需人工處理 {handOff.Count} 張（未輸入 ERP）：", handOff),
-                new($"重複略過 {duplicates.Count} 張（未輸入 ERP）：", duplicates),
-                new($"失敗 {failed.Count} 張（未儲存，已略過）：", failed),
-                new("其他事項：", notes ?? [])
-            ];
             var headline = SaveFailureList($"{source}批次", $"已儲存 {done.Count} / {orders.Count} 張。", sections, stopped);
             using var summary = new BatchSummaryForm($"{source}批次結果", headline, sections, stopped);
             summary.ShowDialog(this);
@@ -2660,7 +2918,7 @@ internal sealed partial class MainForm : Form
             // Screenshots (OCR) are the main way for now; the official export stays available.
             var menu = new ContextMenuStrip { Font = new Font("Microsoft JhengHei UI", 9.5F) };
             // 全自動 / 自動擷取＋匯入 (user, 2026-10-15; both 蝦皮 tests passed and were removed).
-            menu.Items.Add("全自動（安排出貨＋寄件單＋ERP）", null, async (_, _) => await RunShopeeBatchAsync());
+            menu.Items.Add("全自動（安排出貨＋寄件單＋ERP）", null, async (_, _) => await AsFullAutoAsync(() => RunShopeeBatchAsync()));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add($"自動擷取輸入 ({BrowserHotkey.KeyName})", null, async (_, _) => await ImportShopeeScreenshotsAsync());
             menu.Items.Add("匯入訂單匯出檔（.xlsx）", null, async (_, _) => await ImportShopeeAsync());
@@ -2672,7 +2930,7 @@ internal sealed partial class MainForm : Form
         {
             var menu = new ContextMenuStrip { Font = new Font("Microsoft JhengHei UI", 9.5F) };
             // 全自動 / 匯入＋重印 (user, 2026-10-15); the import is the former 測試：發票 (user, 2026-10-19).
-            menu.Items.Add("全自動（匯出＋批次出貨＋發票＋列印＋ERP）", null, async (_, _) => await RunMoBatchAsync());
+            menu.Items.Add("全自動（匯出＋批次出貨＋發票＋列印＋ERP）", null, async (_, _) => await AsFullAutoAsync(RunMoBatchAsync));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("匯入訂單匯出檔（兩個 .xls → 發票 → 預覽 → ERP）", null, async (_, _) => await ImportMoAsync());
             menu.Items.Add("重新列印寄件單", null, async (_, _) => await ReprintMoAsync());
@@ -2685,12 +2943,21 @@ internal sealed partial class MainForm : Form
         {
             // 全自動 / 匯入 (user, 2026-10-19: 全自動 from the Wing screenshots).
             var menu = new ContextMenuStrip { Font = new Font("Microsoft JhengHei UI", 9.5F) };
-            menu.Items.Add("全自動（確認訂單＋安排配送＋寄件單＋發票＋ERP）", null, async (_, _) => await RunCoupangBatchAsync());
+            menu.Items.Add("全自動（確認訂單＋安排配送＋寄件單＋發票＋ERP）", null, async (_, _) => await AsFullAutoAsync(RunCoupangBatchAsync));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("匯入訂單匯出檔（.xlsx → 發票 → 列印 → ERP）", null, async (_, _) => await ImportCoupangAsync());
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("列印寄件單（Wing 先打開寄件詳情）", null, async (_, _) => await PrintCoupangSlipAsync());
 
+            button.Click += (_, _) => menu.Show(button, new Point(0, button.Height));
+        }
+        else if (text == "全自動印單")
+        {
+            // 蝦皮 → MO店+ → 酷澎 in one run, and the day's 撿貨總表 (user, 2026-12-07).
+            var menu = new ContextMenuStrip { Font = new Font("Microsoft JhengHei UI", 9.5F) };
+            menu.Items.Add("全自動印單（蝦皮 → MO店+ → 酷澎）", null, async (_, _) => await AsFullAutoAsync(RunAllPlatformsAsync));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("今日撿貨總表", null, (_, _) => ShowTodayPickList());
             button.Click += (_, _) => menu.Show(button, new Point(0, button.Height));
         }
         return button;

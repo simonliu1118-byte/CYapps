@@ -8,6 +8,7 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox _autoSave = new();
     private readonly CheckBox _autoPrint = new();
     private readonly CheckBox _clearAfterSave = new();
+    private readonly CheckBox _pickTodayManual = new();
     private readonly CheckBox _firstRowWarehouse = new();
     private readonly TextBox _firstRowWarehouseCode = new();
     private readonly TextBox _shopeeOrderType = new();
@@ -155,6 +156,7 @@ internal sealed class SettingsForm : Form
         _autoPrint.Enabled = _autoSave.Checked;
         _autoSave.CheckedChanged += (_, _) => _autoPrint.Enabled = _autoSave.Checked;
         flow.Controls.Add(Option(_clearAfterSave, "儲存單據後自動清除表單", _settings.ClearAfterSave));
+        flow.Controls.Add(Option(_pickTodayManual, "今日撿貨總表也算人工輸入的單（F8、匯入、開始輸入）", _settings.PickTodayManual));
         // user, 2026-10-26: every thermal slip with the note, 蝦皮's 超商 ones too (宅配 has no room).
         flow.Controls.Add(Option(_slipNoteAllThermal, "熱感紙寄件單都印「寄件單下方文字」", _settings.SlipNoteAllThermal));
         flow.Controls.Add(new Label
@@ -784,6 +786,7 @@ internal sealed class SettingsForm : Form
         _settings.AutoSave = _autoSave.Checked;
         _settings.AutoPrint = _autoPrint.Checked;
         _settings.ClearAfterSave = _clearAfterSave.Checked;
+        _settings.PickTodayManual = _pickTodayManual.Checked;
         foreach (DataGridViewRow row in _grid.Rows)
         {
             if (row.Tag is not string key) continue;

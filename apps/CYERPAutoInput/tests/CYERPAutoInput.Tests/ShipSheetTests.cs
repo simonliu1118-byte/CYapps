@@ -64,7 +64,8 @@ public sealed class ShipSheetTests
         list.Add([new ShipSheetLine("A00023", "志遠拔罐器組(紅盒)", "1", "組", "649", "649"), new ShipSheetLine("Z901", "優惠券", "1", "PCS", "-20", "-20")]);
         list.Add([new ShipSheetLine("A00023", "", "2", "", "649", "1298") { GiftQuantity = "1" }, new ShipSheetLine("A00001", "1號杯", "0", "個", "0", "0") { GiftQuantity = "3" }]);
         Assert.Equal(2, list.Orders);
-        Assert.Equal([new PickItem("A00001", "1號杯", 3, "個"), new PickItem("A00023", "志遠拔罐器組(紅盒)", 4, "組")], list.Items);
+        Assert.Equal([("A00001", "1號杯", 3m, "個"), ("A00023", "志遠拔罐器組(紅盒)", 4m, "組")],
+            list.Items.Select(i => (i.Code, i.Name, i.Quantity, i.Unit)));
     }
 
     [Fact]

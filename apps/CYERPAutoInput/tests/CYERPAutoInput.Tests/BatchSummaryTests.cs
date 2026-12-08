@@ -54,4 +54,14 @@ public class BatchSummaryTests
     [Fact]
     public void NothingForAPersonNoFile() =>
         Assert.Null(BatchSummary.FailureText("x", "ok", BatchSummary.Rows([new BatchSummarySection("已完成 1 張：", ["X0000001 → T01-001"])]), null, DateTime.Now));
+
+    [Fact]
+    public void CombinedRowsCarryTheirPlatform()
+    {
+        var rows = BatchSummary.Rows([new BatchSummarySection("失敗 1 張（未儲存，已略過）：", ["X0000002：品號不存在"]) { Source = "MO店+" }]);
+        var row = Assert.Single(rows);
+        Assert.Equal("MO店+｜失敗", row.Label);
+        Assert.True(row.NeedsPerson);
+        Assert.Contains("MO店+｜失敗", BatchSummary.FailureText("全自動印單", "x", rows, null, DateTime.Now));
+    }
 }
