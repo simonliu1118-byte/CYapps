@@ -22,7 +22,7 @@ internal sealed class PickListForm : Form
         _heading = Heading(list, title);
         Text = "撿貨總表";
         StartPosition = FormStartPosition.CenterParent;
-        Size = new Size(720, 640);
+        Size = new Size(860, 640);
         MinimizeBox = false;
         Font = new Font("Microsoft JhengHei UI", 10F);
         var grid = new DataGridView
@@ -34,11 +34,13 @@ internal sealed class PickListForm : Form
         grid.Columns.Add("Code", "品號");
         grid.Columns.Add("Name", "品名");
         grid.Columns.Add("Quantity", "數量");
-        grid.Columns["Code"]!.FillWeight = 22;
-        grid.Columns["Name"]!.FillWeight = 58;
-        grid.Columns["Quantity"]!.FillWeight = 20;
+        grid.Columns.Add("Source", "來源");
+        grid.Columns["Code"]!.FillWeight = 18;
+        grid.Columns["Name"]!.FillWeight = 42;
+        grid.Columns["Quantity"]!.FillWeight = 14;
+        grid.Columns["Source"]!.FillWeight = 26;
         grid.Columns["Quantity"]!.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
-        foreach (var item in _items) grid.Rows.Add(item.Code, item.Name, Quantity(item));
+        foreach (var item in _items) grid.Rows.Add(item.Code, item.Name, Quantity(item), item.SourceText);
         var top = new Label { Dock = DockStyle.Top, Height = 34, Padding = new Padding(8, 8, 8, 0), Text = _heading };
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
         // 列印 prints on the A4 printer and closes; 取消 closes without printing (user, 2026-11-04).
@@ -54,7 +56,8 @@ internal sealed class PickListForm : Form
     }
 
     public static string Heading(PickList list, string title) =>
-        $"{title} 撿貨總表　{DateTime.Now:yyyy/MM/dd HH:mm}　{list.Orders} 張單、{list.Items.Count} 個品號";
+        $"{title} 撿貨總表　{DateTime.Now:yyyy/MM/dd HH:mm}　{list.Orders} 張單、{list.Items.Count} 個品號" +
+        (list.Items.Any(i => i.NotEntered > 0) ? "　（含 ERP 未輸入的單）" : string.Empty);
 
     private static string Quantity(PickItem item) => $"{ShipSheet.Show(item.Quantity)} {item.Unit}".TrimEnd();
 
@@ -102,25 +105,29 @@ internal sealed class PickListForm : Form
             g.DrawString(heading, title, Brushes.Black, left, top);
             g.DrawString($"第 {pages} 頁", font, Brushes.Black, new RectangleF(left, top, right - left, 8), new StringFormat { Alignment = StringAlignment.Far });
             var y = top + 9;
-            float codeW = 32, quantityW = 28;
+            float codeW = 30, quantityW = 24, sourceW = 50;
             var rowH = font.GetHeight(g) + 2.4f;
             var nowrap = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center };
             var rightAligned = new StringFormat(nowrap) { Alignment = StringAlignment.Far };
-            void Row(string code, string name, string quantity, Font f)
+            // 品號 | 品名 | 數量 | 來源 (user, 2026-12-07: which platform each came from).
+            var quantityX = right - sourceW - quantityW;
+            void Row(string code, string name, string quantity, string source, Font f)
             {
                 g.DrawRectangle(pen, left, y, right - left, rowH);
                 g.DrawLine(pen, left + codeW, y, left + codeW, y + rowH);
-                g.DrawLine(pen, right - quantityW, y, right - quantityW, y + rowH);
+                g.DrawLine(pen, quantityX, y, quantityX, y + rowH);
+                g.DrawLine(pen, right - sourceW, y, right - sourceW, y + rowH);
                 g.DrawString(code, f, Brushes.Black, new RectangleF(left + 1.5f, y, codeW - 3, rowH), nowrap);
-                g.DrawString(name, f, Brushes.Black, new RectangleF(left + codeW + 1.5f, y, right - quantityW - left - codeW - 3, rowH), nowrap);
-                g.DrawString(quantity, f, Brushes.Black, new RectangleF(right - quantityW + 1.5f, y, quantityW - 3, rowH), rightAligned);
+                g.DrawString(name, f, Brushes.Black, new RectangleF(left + codeW + 1.5f, y, quantityX - left - codeW - 3, rowH), nowrap);
+                g.DrawString(quantity, f, Brushes.Black, new RectangleF(quantityX + 1.5f, y, quantityW - 3, rowH), rightAligned);
+                g.DrawString(source, f, Brushes.Black, new RectangleF(right - sourceW + 1.5f, y, sourceW - 3, rowH), nowrap);
                 y += rowH;
             }
-            Row("品號", "品名", "數量", bold);
+            Row("品號", "品名", "數量", "來源", bold);
             while (next < items.Count && y + rowH <= bottom)
             {
                 var item = items[next++];
-                Row(item.Code, item.Name, Quantity(item), font);
+                Row(item.Code, item.Name, Quantity(item), item.SourceText, font);
             }
             e.HasMorePages = next < items.Count;
         };

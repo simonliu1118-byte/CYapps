@@ -53,6 +53,8 @@ internal sealed class UserSettings
     /// from ERP's own 轉出至 Excel of the saved 銷貨單, for every platform.
     /// </summary>
     public bool ThermalSheet { get; set; }
+    /// <summary>今日撿貨總表 also counts the orders a person entered (F8, 匯入, 開始輸入); user, 2026-12-07.</summary>
+    public bool PickTodayManual { get; set; } = true;
     /// <summary>出貨明細註記, the words printed at its foot, per platform (user, 2026-10-26).</summary>
     public string ShipNoteShopee { get; set; } = string.Empty;
     public string ShipNoteMo { get; set; } = string.Empty;
