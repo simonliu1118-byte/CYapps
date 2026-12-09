@@ -35,7 +35,10 @@ public class ItemSyncTests
     public void RangeExportIsCheckedSortedAndCostsOnlyWhenAllowed()
     {
         Assert.Equal("(INVMB.MB001 <= N'zzz')", ItemCodeConditions.UpTo("zzz"));
-        var items = ItemCodeConditions.ParseRange(Export("A00002", "A00001"));
+        var exported = ItemCodeConditions.ParseRange(Export("A00002", "A00001"));
+        Assert.Equal(["A00002", "A00001"], exported.Select(i => ItemSearchResult.Value(i, "品號")));   // ERP's order kept
+        Assert.Equal("(INVMB.MB001 > N'A00494' AND INVMB.MB001 <= N'zzz')", ItemCodeConditions.After("A00494", "zzz"));
+        var items = ItemCodeConditions.Page(exported, "0", "zzz").Items;
         Assert.Equal(["A00001", "A00002"], items.Select(i => ItemSearchResult.Value(i, "品號")));
         Assert.Equal("12.5", ItemSearchResult.Value(items[0], "最近進價本國幣"));
         Assert.Single(ItemCodeConditions.ParseRange(Export("-B00001")));  // ERP's own order decides the range

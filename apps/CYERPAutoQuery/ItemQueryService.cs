@@ -1555,8 +1555,21 @@ internal sealed partial class ItemQueryService
             // since the last sync are not missed; later pages use the kept export.
             if (_syncExport is not { } kept || kept.To != to || from == FirstSyncCode || DateTime.UtcNow - kept.At > TimeSpan.FromMinutes(30))
             {
-                var (rows, _, _) = await ListByConditionAsync(ErpForm.Invi02, ItemCodeConditions.UpTo(to!), $"sync to={_log.Value(to!)}",
-                    $"輸入進階設定品號範圍（至 {to}）", ItemCodeConditions.ParseRange, progress, cancellationToken);
+                // ERP's 總資料筆數限制 (500) caps 轉出全部 too (user's export 2026-12-09: A00000～A00494, 500 rows), so a
+                // full batch is followed by the next one after its last 品號, in ERP's own order, until one is short.
+                var rows = new List<IReadOnlyList<ErpField>>();
+                string? last = null;
+                for (var round = 1; ; round++)
+                {
+                    var condition = last is null ? ItemCodeConditions.UpTo(to!) : ItemCodeConditions.After(last, to!);
+                    var (batch, limit, _) = await ListByConditionAsync(ErpForm.Invi02, condition, $"sync batch={round} after={_log.Value(last ?? "")}",
+                        $"輸入進階設定品號範圍（第 {round} 批）", ItemCodeConditions.ParseRange, progress, cancellationToken);
+                    rows.AddRange(batch);
+                    var next = batch.Count > 0 ? ItemSearchResult.Value(batch[^1], "品號") : null;
+                    _log.Info("search", $"sync batch={round} rows={batch.Count} limit={limit?.ToString() ?? "?"} total={rows.Count}");
+                    if (batch.Count < (limit ?? 500) || next is null || next == last) break;
+                    last = next;
+                }
                 _syncExport = kept = (to!, DateTime.UtcNow, rows);
             }
             else _log.Info("search", $"sync page from kept export rows={kept.Rows.Count}");

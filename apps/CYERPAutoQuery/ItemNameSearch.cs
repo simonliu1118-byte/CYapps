@@ -158,11 +158,18 @@ internal static class ItemCodeConditions
         Parse(sheets, catalog ?? ItemFieldCatalog.SearchList, code => codes.Any(c => ItemCodeRules.SameCode(code, c)));
 
     /// <summary>
-    /// The same for a 品號 range. The rows are not checked against the range: ERP's database orders 品號 its
-    /// own way (it may skip symbols such as 「-」), so a row ERP put in the range may look outside it here.
+    /// The same for a 品號 range, in ERP's own order (its last row is where the next batch starts). The rows are
+    /// not checked against the range: ERP's database orders 品號 its own way (it may skip symbols such as 「-」),
+    /// so a row ERP put in the range may look outside it here.
     /// </summary>
     public static IReadOnlyList<IReadOnlyList<ErpField>> ParseRange(IReadOnlyList<(string Name, List<string[]> Rows)> sheets) =>
-        Parse(sheets, ItemFieldCatalog.Header, _ => true);
+        Parse(sheets, ItemFieldCatalog.Header, _ => true, sort: false);
+
+    /// <summary>The 品號 after <paramref name="last"/> up to <paramref name="to"/>, in ERP's own form: the next batch of a range.</summary>
+    public static string After(string last, string to) =>
+        last.Length is > 0 and <= 80 && !last.Contains('\'') && IsUsable(to)
+            ? $"({CodeColumn} > N'{last}' AND {CodeColumn} <= N'{to}')"
+            : throw new ArgumentException($"品號「{last}」不能放進查詢條件。");
 
     /// <summary>CY Web's 品號 order (JS toUpperCase then code points).</summary>
     public static int Compare(string a, string b) => string.CompareOrdinal(a.ToUpperInvariant(), b.ToUpperInvariant());
@@ -186,15 +193,14 @@ internal static class ItemCodeConditions
     }
 
     private static IReadOnlyList<IReadOnlyList<ErpField>> Parse(IReadOnlyList<(string Name, List<string[]> Rows)> sheets,
-        IReadOnlyList<CatalogField> catalog, Func<string, bool> asked)
+        IReadOnlyList<CatalogField> catalog, Func<string, bool> asked, bool sort = true)
     {
         if (sheets.Count == 0) throw new InvalidDataException("ERP 匯出的 Excel 沒有工作表。");
         var header = sheets.FirstOrDefault(s => s.Name == Invi02Export.HeaderSheet);
         if (header.Rows is null) header = sheets[0];
-        var items = Invi02Export.Table(header.Rows, "品號", "單頭")
-            .Select(row => ItemFieldCatalog.Select(row, catalog, "單頭資料"))
-            .OrderBy(row => ItemSearchResult.Value(row, "品號"), StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var rows = Invi02Export.Table(header.Rows, "品號", "單頭")
+            .Select(row => ItemFieldCatalog.Select(row, catalog, "單頭資料"));
+        var items = (sort ? rows.OrderBy(row => ItemSearchResult.Value(row, "品號"), StringComparer.OrdinalIgnoreCase) : rows).ToList();
         foreach (var item in items)
         {
             var code = ItemSearchResult.Value(item, "品號");
