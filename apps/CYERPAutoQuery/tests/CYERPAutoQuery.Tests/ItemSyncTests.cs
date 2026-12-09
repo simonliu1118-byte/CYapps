@@ -34,19 +34,37 @@ public class ItemSyncTests
     [Fact]
     public void RangeExportIsCheckedSortedAndCostsOnlyWhenAllowed()
     {
-        Assert.Equal("(INVMB.MB001 >= N'A00001' AND INVMB.MB001 <= N'A00500')", ItemCodeConditions.Range("A00001", "A00500"));
+        Assert.Equal("(INVMB.MB001 <= N'zzz')", ItemCodeConditions.UpTo("zzz"));
         var items = ItemCodeConditions.ParseRange(Export("A00002", "A00001"));
         Assert.Equal(["A00001", "A00002"], items.Select(i => ItemSearchResult.Value(i, "品號")));
         Assert.Equal("12.5", ItemSearchResult.Value(items[0], "最近進價本國幣"));
         Assert.Single(ItemCodeConditions.ParseRange(Export("-B00001")));  // ERP's own order decides the range
 
         var job = ErpAgentProtocol.ParseClaim(Claim("""{"id":"j2","queryType":"ITEM_SYNC","codeFrom":"A00001","codeTo":"A00500"}"""))!;
-        var body = JsonNode.Parse(ErpAgentProtocol.ItemSyncBody(job, new ItemSearchResult("r", items, 2, TimeSpan.FromSeconds(9)), "V1.4.0"))!;
+        var body = JsonNode.Parse(ErpAgentProtocol.ItemSyncBody(job, new ItemSearchResult("r", items, null, TimeSpan.FromSeconds(9)), true, "V1.4.2"))!;
         Assert.Equal(("FOUND", 2, true), (body["outcome"]!.GetValue<string>(), body["total"]!.GetValue<int>(), body["truncated"]!.GetValue<bool>()));
         var names = body["items"]![0]!["fields"]!.AsArray().Select(f => f!["name"]!.GetValue<string>()).ToList();
         Assert.Contains("會計分類", names);
         Assert.DoesNotContain("標準進價", names);
         Assert.DoesNotContain("最近進價本國幣", names);
         Assert.Equal(ItemFieldCatalog.Header.Count(f => !f.Cost), names.Count);
+    }
+
+    [Fact]
+    public void RangePagesFollowCyWebOrderFiveHundredAtATime()
+    {
+        var codes = Enumerable.Range(1, 1200).Select(i => $"A{i:00000}").Append("a00003").Append("-X01").Reverse().ToArray();
+        var rows = ItemCodeConditions.ParseRange(Export(codes));
+        var (first, more) = ItemCodeConditions.Page(rows, "0", new string('z', 40));
+        Assert.True(more);
+        Assert.Equal(500, first.Count);
+        Assert.Equal("A00001", ItemSearchResult.Value(first[0], "品號"));   // 「-X01」 is before 「0」; 「a00003」 is a duplicate of A00003
+        var last = ItemSearchResult.Value(first[^1], "品號");
+        Assert.Equal("A00500", last);
+        var (second, _) = ItemCodeConditions.Page(rows, last, new string('z', 40));
+        Assert.Equal(last, ItemSearchResult.Value(second[0], "品號"));      // the seam row again; CY Web drops it
+        var (third, end) = ItemCodeConditions.Page(rows, "A01000", new string('z', 40));
+        Assert.False(end);
+        Assert.Equal(201, third.Count);
     }
 }

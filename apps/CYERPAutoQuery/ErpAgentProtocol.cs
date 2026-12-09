@@ -325,10 +325,10 @@ internal static partial class ErpAgentProtocol
 
     /// <summary>
     /// ITEM_SYNC: one entry per 品號 in 品號 order with the <see cref="ItemFieldCatalog.Header"/> fields (cost
-    /// fields only with includeCost); the request echoed. truncated: ERP's 總資料筆數限制 was reached, so the
-    /// range holds more 品號 after the last one sent.
+    /// fields only with includeCost); the request echoed. truncated: the range holds more 品號 after the last one
+    /// sent (at most 500 a page); CY Web asks again from that 品號.
     /// </summary>
-    public static string ItemSyncBody(ErpAgentJob job, ItemSearchResult result, string agentVersion)
+    public static string ItemSyncBody(ErpAgentJob job, ItemSearchResult result, bool more, string agentVersion)
     {
         var found = result.Items.Count > 0;
         var body = CompleteObject(found ? "FOUND" : "NOT_FOUND", [], [], null, (long)result.Elapsed.TotalMilliseconds, agentVersion);
@@ -339,7 +339,7 @@ internal static partial class ErpAgentProtocol
             ["fields"] = Fields(job.IncludeCost ? row : row.Where(f => !CostFields.Contains(f.Name)).ToList())
         }).ToArray());
         body["total"] = result.Items.Count;
-        body["truncated"] = result.Truncated;
+        body["truncated"] = more;
         return body.ToJsonString(JsonOptions);
     }
 

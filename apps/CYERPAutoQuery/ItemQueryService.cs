@@ -1535,22 +1535,36 @@ internal sealed partial class ItemQueryService
             progress, cancellationToken)).Items);
 
     /// <summary>
-    /// 商品主檔同步 (ITEM_SYNC, user 2026-12-09): the listed 品號, or a 品號 range, from INVI02 資料瀏覽 轉出全部
-    /// with every <see cref="ItemFieldCatalog.Header"/> field. A range that reaches ERP's 總資料筆數限制 is
-    /// marked truncated; CY Web continues after the last 品號.
+    /// 商品主檔同步 (ITEM_SYNC, user 2026-12-09): the listed 品號, or one page of a 品號 range, from INVI02 資料瀏覽
+    /// 轉出全部 with every <see cref="ItemFieldCatalog.Header"/> field. A range is exported whole up to its end
+    /// (ERP's collation orders 品號 differently from CY Web, so the page start is never an ERP condition) and
+    /// paged here in CY Web's order; the export is kept 30 minutes for the next pages.
     /// </summary>
-    public Task<ItemSearchResult> SyncItemsAsync(IReadOnlyList<string> codes, string? from, string? to, IProgress<string> progress, CancellationToken cancellationToken) =>
+    public Task<(ItemSearchResult Result, bool More)> SyncItemsAsync(IReadOnlyList<string> codes, string? from, string? to,
+        IProgress<string> progress, CancellationToken cancellationToken) =>
         GuardErpMessagesAsync(async () =>
         {
-            var (items, limit, elapsed) = codes.Count > 0
-                ? await ListByConditionAsync(ErpForm.Invi02, ItemCodeConditions.Condition(codes), $"sync codes={codes.Count}",
-                    $"輸入進階設定品號條件（{codes.Count} 個）", sheets => ItemCodeConditions.Parse(sheets, codes, ItemFieldCatalog.Header), progress, cancellationToken)
-                : await ListByConditionAsync(ErpForm.Invi02, ItemCodeConditions.Range(from!, to!), $"sync range={_log.Value(from!)}~{_log.Value(to!)}",
-                    $"輸入進階設定品號範圍 {from}～{to}", ItemCodeConditions.ParseRange, progress, cancellationToken);
-            // 轉出全部 exports every match, past 總資料筆數限制: only exactly that many rows may mean ERP stopped there.
-            return new ItemSearchResult(codes.Count > 0 ? string.Join(",", codes) : $"{from}~{to}", items,
-                codes.Count > 0 || items.Count != limit ? null : limit, elapsed);
+            if (codes.Count > 0)
+            {
+                var (items, _, elapsed) = await ListByConditionAsync(ErpForm.Invi02, ItemCodeConditions.Condition(codes), $"sync codes={codes.Count}",
+                    $"輸入進階設定品號條件（{codes.Count} 個）", sheets => ItemCodeConditions.Parse(sheets, codes, ItemFieldCatalog.Header), progress, cancellationToken);
+                return (new ItemSearchResult(string.Join(",", codes), items, null, elapsed), false);
+            }
+            var watch = Stopwatch.StartNew();
+            if (_syncExport is not { } kept || kept.To != to || DateTime.UtcNow - kept.At > TimeSpan.FromMinutes(30))
+            {
+                var (rows, _, _) = await ListByConditionAsync(ErpForm.Invi02, ItemCodeConditions.UpTo(to!), $"sync to={_log.Value(to!)}",
+                    $"輸入進階設定品號範圍（至 {to}）", ItemCodeConditions.ParseRange, progress, cancellationToken);
+                _syncExport = kept = (to!, DateTime.UtcNow, rows);
+            }
+            else _log.Info("search", $"sync page from kept export rows={kept.Rows.Count}");
+            var (page, more) = ItemCodeConditions.Page(kept.Rows, from!, to!);
+            _log.Info("search", $"sync page from={_log.Value(from!)} items={page.Count} more={more}");
+            return (new ItemSearchResult($"{from}~{to}", page, null, watch.Elapsed), more);
         });
+
+    /// <summary>The last whole-range ITEM_SYNC export, for the following pages.</summary>
+    private (string To, DateTime At, IReadOnlyList<IReadOnlyList<ErpField>> Rows)? _syncExport;
 
     /// <summary>The 進階設定 condition box's character limit (EM_GETLIMITTEXT) once read, or null when it did not answer.</summary>
     public int? ConditionLimit { get; private set; }
