@@ -129,7 +129,11 @@ internal static class ItemCodeConditions
     public static bool IsUsable(string code) =>
         code.Length is > 0 and <= ItemCodeRules.MaxLength && code.All(c => c is > ' ' and < '\x7f' && c != '\'');
 
-    /// <summary>A 品號 range in ERP's own form (商品主檔同步 segments).</summary>
+    /// <summary>Every 品號 up to <paramref name="to"/>, in ERP's own form (商品主檔同步).</summary>
+    public static string UpTo(string to) =>
+        IsUsable(to) ? $"({CodeColumn} <= N'{to}')" : throw new ArgumentException("品號範圍不能放進查詢條件。");
+
+    /// <summary>A 品號 range in ERP's own form.</summary>
     public static string Range(string from, string to) =>
         IsUsable(from) && IsUsable(to) ? $"({CodeColumn} >= N'{from}' AND {CodeColumn} <= N'{to}')"
             : throw new ArgumentException("品號範圍不能放進查詢條件。");
@@ -154,22 +158,43 @@ internal static class ItemCodeConditions
         Parse(sheets, catalog ?? ItemFieldCatalog.SearchList, code => codes.Any(c => ItemCodeRules.SameCode(code, c)));
 
     /// <summary>
-    /// The same for a 品號 range. The rows are not checked against the range: ERP's database orders 品號 its
-    /// own way (it may skip symbols such as 「-」), so a row ERP put in the range may look outside it here.
+    /// The same for a 品號 range, in ERP's own order. The rows are
+    /// not checked against the range: ERP's database orders 品號 its own way (it may skip symbols such as 「-」),
+    /// so a row ERP put in the range may look outside it here.
     /// </summary>
     public static IReadOnlyList<IReadOnlyList<ErpField>> ParseRange(IReadOnlyList<(string Name, List<string[]> Rows)> sheets) =>
-        Parse(sheets, ItemFieldCatalog.Header, _ => true);
+        Parse(sheets, ItemFieldCatalog.Header, _ => true, sort: false);
+
+    /// <summary>CY Web's 品號 order (JS toUpperCase then code points).</summary>
+    public static int Compare(string a, string b) => string.CompareOrdinal(a.ToUpperInvariant(), b.ToUpperInvariant());
+
+    /// <summary>Rows per ITEM_SYNC page (CY Web ITEM_SYNC_PAGE_LIMIT).</summary>
+    public const int SyncPage = 500;
+
+    /// <summary>
+    /// One ITEM_SYNC page (CY Web's contract, 2026-12-09): the rows from <paramref name="from"/> to <paramref name="to"/>
+    /// in CY Web's order, no 品號 twice, at most <see cref="SyncPage"/>; More when rows remain after the page.
+    /// </summary>
+    public static (IReadOnlyList<IReadOnlyList<ErpField>> Items, bool More) Page(IReadOnlyList<IReadOnlyList<ErpField>> rows, string from, string to)
+    {
+        var inRange = rows
+            .Select(r => (Code: ItemSearchResult.Value(r, "品號"), Row: r))
+            .Where(r => r.Code.Length > 0 && Compare(r.Code, from) >= 0 && Compare(r.Code, to) <= 0)
+            .OrderBy(r => r.Code.ToUpperInvariant(), StringComparer.Ordinal)
+            .DistinctBy(r => r.Code.ToUpperInvariant())
+            .ToList();
+        return (inRange.Take(SyncPage).Select(r => r.Row).ToList(), inRange.Count > SyncPage);
+    }
 
     private static IReadOnlyList<IReadOnlyList<ErpField>> Parse(IReadOnlyList<(string Name, List<string[]> Rows)> sheets,
-        IReadOnlyList<CatalogField> catalog, Func<string, bool> asked)
+        IReadOnlyList<CatalogField> catalog, Func<string, bool> asked, bool sort = true)
     {
         if (sheets.Count == 0) throw new InvalidDataException("ERP 匯出的 Excel 沒有工作表。");
         var header = sheets.FirstOrDefault(s => s.Name == Invi02Export.HeaderSheet);
         if (header.Rows is null) header = sheets[0];
-        var items = Invi02Export.Table(header.Rows, "品號", "單頭")
-            .Select(row => ItemFieldCatalog.Select(row, catalog, "單頭資料"))
-            .OrderBy(row => ItemSearchResult.Value(row, "品號"), StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var rows = Invi02Export.Table(header.Rows, "品號", "單頭")
+            .Select(row => ItemFieldCatalog.Select(row, catalog, "單頭資料"));
+        var items = (sort ? rows.OrderBy(row => ItemSearchResult.Value(row, "品號"), StringComparer.OrdinalIgnoreCase) : rows).ToList();
         foreach (var item in items)
         {
             var code = ItemSearchResult.Value(item, "品號");
