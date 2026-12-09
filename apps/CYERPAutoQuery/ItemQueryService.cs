@@ -23,6 +23,9 @@ internal sealed partial class ItemQueryService
     private const int MenuWaitMs = 3000;
     private const int ExportDialogWaitMs = 10000;
     private const int ExportRunWaitMs = 60000;
+    // 「轉出全部符合查詢條件的資料」 of the whole item master (商品主檔同步) took over a minute before 「檢視Excel資料?」
+    // showed (user's screenshot 2026-12-09), so that export may take this long.
+    private const int ExportAllWaitMs = 20 * 60000;
     // After any ERP action (確定, a tab, opening a form) ERP rebuilds its windows for a while;
     // every lookup made right after one polls up to this long instead of looking once
     // (V0.4.0 LOG, 2026-10-16: 資料瀏覽 looked up 0.1 s after 確定 did not exist yet).
@@ -759,7 +762,8 @@ internal sealed partial class ItemQueryService
         _log.Info("export", $"{menuName} clicked");
 
         // 匯出設定 is recognised by its 儲存檔案 path box, or by the INVI02 caption it carries.
-        await CompleteExportAsync(root, before, path, _form.IsTitle, strict: true, cancellationToken, headerOnly);
+        await CompleteExportAsync(root, before, path, _form.IsTitle, strict: true, cancellationToken, headerOnly,
+            allMatches ? ExportAllWaitMs : ExportRunWaitMs);
     }
 
     /// <summary>
@@ -769,7 +773,8 @@ internal sealed partial class ItemQueryService
     /// 「檢視Excel資料?」 question. INVQ01's 轉出到Excel dialog has not been seen yet, so there
     /// whatever applies is done and the end is the file written with ERP idle again.
     /// </summary>
-    private async Task CompleteExportAsync(nint root, IReadOnlySet<nint> before, string path, Func<string, bool> ownTitle, bool strict, CancellationToken cancellationToken, bool headerOnly = false)
+    private async Task CompleteExportAsync(nint root, IReadOnlySet<nint> before, string path, Func<string, bool> ownTitle, bool strict, CancellationToken cancellationToken, bool headerOnly = false,
+        int runWaitMs = ExportRunWaitMs)
     {
         var found = await WaitNewWindowAsync(root, before, h => IsExportDialog(h, ownTitle), ExportDialogWaitMs, cancellationToken);
         if (found is not { } dialog)
@@ -780,7 +785,7 @@ internal sealed partial class ItemQueryService
         await Pace.Delay(500, cancellationToken); // let ERP finish building the dialog
         if (IsSaveDialog(dialog)) await FillSaveDialogAsync(dialog, path, cancellationToken);
         else await FillExportDialogAsync(dialog, path, strict, cancellationToken, headerOnly);
-        await FinishExportAsync(root, before, dialog, path, questionRequired: strict, cancellationToken);
+        await FinishExportAsync(root, before, dialog, path, questionRequired: strict, cancellationToken, runWaitMs);
     }
 
     private static bool IsExportDialog(nint h, Func<string, bool> ownTitle)
@@ -824,9 +829,10 @@ internal sealed partial class ItemQueryService
     /// late fallback and must read 「檢視」 before it clicks. Without a required question the
     /// export is done once the file exists and ERP has been idle for a moment.
     /// </summary>
-    private async Task FinishExportAsync(nint root, IReadOnlySet<nint> before, nint dialog, string path, bool questionRequired, CancellationToken cancellationToken)
+    private async Task FinishExportAsync(nint root, IReadOnlySet<nint> before, nint dialog, string path, bool questionRequired, CancellationToken cancellationToken,
+        int runWaitMs = ExportRunWaitMs)
     {
-        var deadline = Environment.TickCount64 + ExportRunWaitMs;
+        var deadline = Environment.TickCount64 + runWaitMs;
         long? dialogClosedAt = null;
         long? quietSince = null;
         long nextOcr = 0;
@@ -1540,8 +1546,10 @@ internal sealed partial class ItemQueryService
                 ? await ListByConditionAsync(ErpForm.Invi02, ItemCodeConditions.Condition(codes), $"sync codes={codes.Count}",
                     $"輸入進階設定品號條件（{codes.Count} 個）", sheets => ItemCodeConditions.Parse(sheets, codes, ItemFieldCatalog.Header), progress, cancellationToken)
                 : await ListByConditionAsync(ErpForm.Invi02, ItemCodeConditions.Range(from!, to!), $"sync range={_log.Value(from!)}~{_log.Value(to!)}",
-                    $"輸入進階設定品號範圍 {from}～{to}", sheets => ItemCodeConditions.ParseRange(sheets, from!, to!), progress, cancellationToken);
-            return new ItemSearchResult(codes.Count > 0 ? string.Join(",", codes) : $"{from}~{to}", items, codes.Count > 0 ? null : limit, elapsed);
+                    $"輸入進階設定品號範圍 {from}～{to}", ItemCodeConditions.ParseRange, progress, cancellationToken);
+            // 轉出全部 exports every match, past 總資料筆數限制: only exactly that many rows may mean ERP stopped there.
+            return new ItemSearchResult(codes.Count > 0 ? string.Join(",", codes) : $"{from}~{to}", items,
+                codes.Count > 0 || items.Count != limit ? null : limit, elapsed);
         });
 
     /// <summary>The 進階設定 condition box's character limit (EM_GETLIMITTEXT) once read, or null when it did not answer.</summary>

@@ -35,10 +35,10 @@ public class ItemSyncTests
     public void RangeExportIsCheckedSortedAndCostsOnlyWhenAllowed()
     {
         Assert.Equal("(INVMB.MB001 >= N'A00001' AND INVMB.MB001 <= N'A00500')", ItemCodeConditions.Range("A00001", "A00500"));
-        var items = ItemCodeConditions.ParseRange(Export("A00002", "A00001"), "A00001", "A00500");
+        var items = ItemCodeConditions.ParseRange(Export("A00002", "A00001"));
         Assert.Equal(["A00001", "A00002"], items.Select(i => ItemSearchResult.Value(i, "品號")));
         Assert.Equal("12.5", ItemSearchResult.Value(items[0], "最近進價本國幣"));
-        Assert.Throws<InvalidDataException>(() => ItemCodeConditions.ParseRange(Export("B00001"), "A00001", "A00500"));
+        Assert.Single(ItemCodeConditions.ParseRange(Export("-B00001")));  // ERP's own order decides the range
 
         var job = ErpAgentProtocol.ParseClaim(Claim("""{"id":"j2","queryType":"ITEM_SYNC","codeFrom":"A00001","codeTo":"A00500"}"""))!;
         var body = JsonNode.Parse(ErpAgentProtocol.ItemSyncBody(job, new ItemSearchResult("r", items, 2, TimeSpan.FromSeconds(9)), "V1.4.0"))!;
