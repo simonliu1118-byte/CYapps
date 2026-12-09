@@ -1551,7 +1551,9 @@ internal sealed partial class ItemQueryService
                 return (new ItemSearchResult(string.Join(",", codes), items, null, elapsed), false);
             }
             var watch = Stopwatch.StartNew();
-            if (_syncExport is not { } kept || kept.To != to || DateTime.UtcNow - kept.At > TimeSpan.FromMinutes(30))
+            // The first page of a full sync (CY Web starts at 「0」) always exports afresh, so ERP changes made
+            // since the last sync are not missed; later pages use the kept export.
+            if (_syncExport is not { } kept || kept.To != to || from == FirstSyncCode || DateTime.UtcNow - kept.At > TimeSpan.FromMinutes(30))
             {
                 var (rows, _, _) = await ListByConditionAsync(ErpForm.Invi02, ItemCodeConditions.UpTo(to!), $"sync to={_log.Value(to!)}",
                     $"輸入進階設定品號範圍（至 {to}）", ItemCodeConditions.ParseRange, progress, cancellationToken);
@@ -1562,6 +1564,9 @@ internal sealed partial class ItemQueryService
             _log.Info("search", $"sync page from={_log.Value(from!)} items={page.Count} more={more}");
             return (new ItemSearchResult($"{from}~{to}", page, null, watch.Elapsed), more);
         });
+
+    /// <summary>CY Web's ITEM_SYNC_FIRST_CODE: the codeFrom of a full sync's first page.</summary>
+    private const string FirstSyncCode = "0";
 
     /// <summary>The last whole-range ITEM_SYNC export, for the following pages.</summary>
     private (string To, DateTime At, IReadOnlyList<IReadOnlyList<ErpField>> Rows)? _syncExport;
