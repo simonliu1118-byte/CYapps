@@ -1536,9 +1536,7 @@ internal sealed partial class ItemQueryService
 
     /// <summary>
     /// 商品主檔同步 (ITEM_SYNC, user 2026-12-09): the listed 品號, or one page of a 品號 range, from INVI02 資料瀏覽
-    /// 轉出全部 with every <see cref="ItemFieldCatalog.Header"/> field. A range is exported whole up to its end
-    /// (ERP's collation orders 品號 differently from CY Web, so the page start is never an ERP condition) and
-    /// paged here in CY Web's order; the export is kept 30 minutes for the next pages.
+    /// 轉出全部 with every <see cref="ItemFieldCatalog.Header"/> field, in CY Web's order.
     /// </summary>
     public Task<(ItemSearchResult Result, bool More)> SyncItemsAsync(IReadOnlyList<string> codes, string? from, string? to,
         IProgress<string> progress, CancellationToken cancellationToken) =>
@@ -1546,43 +1544,24 @@ internal sealed partial class ItemQueryService
         {
             if (codes.Count > 0)
             {
-                var (items, _, elapsed) = await ListByConditionAsync(ErpForm.Invi02, ItemCodeConditions.Condition(codes), $"sync codes={codes.Count}",
+                var (items, _, took) = await ListByConditionAsync(ErpForm.Invi02, ItemCodeConditions.Condition(codes), $"sync codes={codes.Count}",
                     $"輸入進階設定品號條件（{codes.Count} 個）", sheets => ItemCodeConditions.Parse(sheets, codes, ItemFieldCatalog.Header), progress, cancellationToken);
-                return (new ItemSearchResult(string.Join(",", codes), items, null, elapsed), false);
+                return (new ItemSearchResult(string.Join(",", codes), items, null, took), false);
             }
-            var watch = Stopwatch.StartNew();
-            // The first page of a full sync (CY Web starts at 「0」) always exports afresh, so ERP changes made
-            // since the last sync are not missed; later pages use the kept export.
-            if (_syncExport is not { } kept || kept.To != to || from == FirstSyncCode || DateTime.UtcNow - kept.At > TimeSpan.FromMinutes(30))
-            {
-                // ERP's 總資料筆數限制 (500) caps 轉出全部 too (user's export 2026-12-09: A00000～A00494, 500 rows), so a
-                // full batch is followed by the next one after its last 品號, in ERP's own order, until one is short.
-                var rows = new List<IReadOnlyList<ErpField>>();
-                string? last = null;
-                for (var round = 1; ; round++)
-                {
-                    var condition = last is null ? ItemCodeConditions.UpTo(to!) : ItemCodeConditions.After(last, to!);
-                    var (batch, limit, _) = await ListByConditionAsync(ErpForm.Invi02, condition, $"sync batch={round} after={_log.Value(last ?? "")}",
-                        $"輸入進階設定品號範圍（第 {round} 批）", ItemCodeConditions.ParseRange, progress, cancellationToken);
-                    rows.AddRange(batch);
-                    var next = batch.Count > 0 ? ItemSearchResult.Value(batch[^1], "品號") : null;
-                    _log.Info("search", $"sync batch={round} rows={batch.Count} limit={limit?.ToString() ?? "?"} total={rows.Count}");
-                    if (batch.Count < (limit ?? 500) || next is null || next == last) break;
-                    last = next;
-                }
-                _syncExport = kept = (to!, DateTime.UtcNow, rows);
-            }
-            else _log.Info("search", $"sync page from kept export rows={kept.Rows.Count}");
-            var (page, more) = ItemCodeConditions.Page(kept.Rows, from!, to!);
-            _log.Info("search", $"sync page from={_log.Value(from!)} items={page.Count} more={more}");
-            return (new ItemSearchResult($"{from}~{to}", page, null, watch.Elapsed), more);
+            // One ERP batch per page (user 2026-12-09: the number of 品號 keeps growing, so a page must not depend on
+            // it). 轉出全部 is capped by 總資料筆數限制 (500; user's export A00000～A00494), so a full batch means more:
+            // CY Web asks again from the last 品號 of this page.
+            var condition = from == FirstSyncCode ? ItemCodeConditions.UpTo(to!) : ItemCodeConditions.Range(from!, to!);
+            var (batch, limit, elapsed) = await ListByConditionAsync(ErpForm.Invi02, condition, $"sync from={_log.Value(from!)}",
+                $"輸入進階設定品號範圍（{from} 起）", ItemCodeConditions.ParseRange, progress, cancellationToken);
+            var (page, _) = ItemCodeConditions.Page(batch, from!, to!);
+            var more = batch.Count >= (limit ?? ItemCodeConditions.SyncPage) && page.Count > 0;
+            _log.Info("search", $"sync page from={_log.Value(from!)} rows={batch.Count} items={page.Count} limit={limit?.ToString() ?? "?"} more={more}");
+            return (new ItemSearchResult($"{from}~{to}", page, null, elapsed), more);
         });
 
     /// <summary>CY Web's ITEM_SYNC_FIRST_CODE: the codeFrom of a full sync's first page.</summary>
     private const string FirstSyncCode = "0";
-
-    /// <summary>The last whole-range ITEM_SYNC export, for the following pages.</summary>
-    private (string To, DateTime At, IReadOnlyList<IReadOnlyList<ErpField>> Rows)? _syncExport;
 
     /// <summary>The 進階設定 condition box's character limit (EM_GETLIMITTEXT) once read, or null when it did not answer.</summary>
     public int? ConditionLimit { get; private set; }

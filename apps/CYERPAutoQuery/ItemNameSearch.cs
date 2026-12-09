@@ -158,18 +158,12 @@ internal static class ItemCodeConditions
         Parse(sheets, catalog ?? ItemFieldCatalog.SearchList, code => codes.Any(c => ItemCodeRules.SameCode(code, c)));
 
     /// <summary>
-    /// The same for a 品號 range, in ERP's own order (its last row is where the next batch starts). The rows are
+    /// The same for a 品號 range, in ERP's own order. The rows are
     /// not checked against the range: ERP's database orders 品號 its own way (it may skip symbols such as 「-」),
     /// so a row ERP put in the range may look outside it here.
     /// </summary>
     public static IReadOnlyList<IReadOnlyList<ErpField>> ParseRange(IReadOnlyList<(string Name, List<string[]> Rows)> sheets) =>
         Parse(sheets, ItemFieldCatalog.Header, _ => true, sort: false);
-
-    /// <summary>The 品號 after <paramref name="last"/> up to <paramref name="to"/>, in ERP's own form: the next batch of a range.</summary>
-    public static string After(string last, string to) =>
-        last.Length is > 0 and <= 80 && !last.Contains('\'') && IsUsable(to)
-            ? $"({CodeColumn} > N'{last}' AND {CodeColumn} <= N'{to}')"
-            : throw new ArgumentException($"品號「{last}」不能放進查詢條件。");
 
     /// <summary>CY Web's 品號 order (JS toUpperCase then code points).</summary>
     public static int Compare(string a, string b) => string.CompareOrdinal(a.ToUpperInvariant(), b.ToUpperInvariant());
