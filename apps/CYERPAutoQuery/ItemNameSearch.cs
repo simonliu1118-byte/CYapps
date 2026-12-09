@@ -153,10 +153,12 @@ internal static class ItemCodeConditions
         IReadOnlyList<CatalogField>? catalog = null) =>
         Parse(sheets, catalog ?? ItemFieldCatalog.SearchList, code => codes.Any(c => ItemCodeRules.SameCode(code, c)));
 
-    /// <summary>The same for a 品號 range: every row's 品號 must lie in it.</summary>
-    public static IReadOnlyList<IReadOnlyList<ErpField>> ParseRange(IReadOnlyList<(string Name, List<string[]> Rows)> sheets, string from, string to) =>
-        Parse(sheets, ItemFieldCatalog.Header, code => string.Compare(code, from, StringComparison.OrdinalIgnoreCase) >= 0 &&
-                                                       string.Compare(code, to, StringComparison.OrdinalIgnoreCase) <= 0);
+    /// <summary>
+    /// The same for a 品號 range. The rows are not checked against the range: ERP's database orders 品號 its
+    /// own way (it may skip symbols such as 「-」), so a row ERP put in the range may look outside it here.
+    /// </summary>
+    public static IReadOnlyList<IReadOnlyList<ErpField>> ParseRange(IReadOnlyList<(string Name, List<string[]> Rows)> sheets) =>
+        Parse(sheets, ItemFieldCatalog.Header, _ => true);
 
     private static IReadOnlyList<IReadOnlyList<ErpField>> Parse(IReadOnlyList<(string Name, List<string[]> Rows)> sheets,
         IReadOnlyList<CatalogField> catalog, Func<string, bool> asked)
