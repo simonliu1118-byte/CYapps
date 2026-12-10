@@ -213,6 +213,22 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
                             projections[key] = item;
                     }
                 }
+                if (root.TryGetProperty("pendingReturnAcknowledgements", out var awaiting))
+                {
+                    // System returns that no administrator has acknowledged: kept
+                    // apart from open work so older clients are unaffected.
+                    if (!synchronize || awaiting.ValueKind != JsonValueKind.Array || awaiting.GetArrayLength() > 100)
+                        throw new InvalidDataException("雲端待確認退回回應無效。");
+                    foreach (var item in awaiting.EnumerateArray())
+                    {
+                        if (item.GetProperty("environment").GetString() != Environments.ToCloud(current.Environment) ||
+                            item.GetProperty("status").GetString() != "withdrawn" ||
+                            item.GetProperty("operation").GetString() is not ("issue" or "void") ||
+                            !System.Text.RegularExpressions.Regex.IsMatch(item.GetProperty("application_id").GetString() ?? "", @"^[A-Za-z0-9_-]{8,100}$"))
+                            throw new InvalidDataException("雲端待確認退回環境或狀態不符。");
+                        projections.TryAdd(AllowanceKey(item), item);
+                    }
+                }
                 foreach (var item in projections.Values)
                 {
                     var id = item.GetProperty("application_id").GetString()!;
@@ -230,6 +246,10 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
                     var previousAccount = !item.TryGetProperty("environment",out _) ? null : itemEnvironment==Environments.Test
                         ? Environments.Production+"|"+current.ProductionInvoice.Trim()
                         : Environments.Test+"|"+AmegoDefaults.TestInvoice;
+                    var needsAcknowledgement = item.TryGetProperty("returnAcknowledgementRequired", out var acknowledgement) &&
+                        acknowledgement.ValueKind == JsonValueKind.True;
+                    if (needsAcknowledgement && status != "withdrawn")
+                        throw new InvalidDataException("Cloud 折讓退回確認狀態無效");
                     var prior = store.CloudProjection(itemAccount, id, operation);
                     // A response captured just before a decision must not
                     // replace a decision already applied by this desktop.
@@ -248,7 +268,8 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
                         item.TryGetProperty("originalOrderId", out var originalOrder) && originalOrder.ValueKind == JsonValueKind.String ? originalOrder.GetString() : null,
                         item.TryGetProperty("allowanceNumber",out var allowanceNumber)&&allowanceNumber.ValueKind==JsonValueKind.String?allowanceNumber.GetString():null,
                         item.TryGetProperty("progress",out var progress)&&progress.ValueKind==JsonValueKind.String?progress.GetString():null,
-                        item.TryGetProperty("approvalProblem",out var problem) ? CloudAllowanceApprovalProblem.Read(problem) : null);
+                        item.TryGetProperty("approvalProblem",out var problem) ? CloudAllowanceApprovalProblem.Read(problem) : null,
+                        needsAcknowledgement);
                     if (!diagnosticSaved) {
                         var currentIssue = store.Unresolved(itemAccount).FirstOrDefault(x => x.OrderId == id && x.IssueType.StartsWith("cloud_allowance_", StringComparison.Ordinal));
                         if (currentIssue is not null) store.UpdateMessage(currentIssue.Id, currentIssue.Message + "；程式同目錄 log 寫入失敗，請確認權限與磁碟空間。");

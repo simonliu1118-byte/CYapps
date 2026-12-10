@@ -41,6 +41,9 @@ public sealed record CloudAllowanceProjection(string Status, string ExecutionSta
 {
     public string AllowanceNumber { get; init; } = "";
     public string Progress { get; init; } = "";
+    // System return-and-close that no administrator has acknowledged yet: it
+    // stays a problem (not resolved) until a projection without the flag arrives.
+    public bool ReturnAcknowledgementRequired { get; init; }
     public CloudAllowanceApprovalProblem? ApprovalProblem { get; init; }
     public IReadOnlyList<KeyValuePair<string,string>> DetailRows { get; init; } = [];
     public IReadOnlyList<BusinessDetailTable> Tables { get; init; } = [];
@@ -237,7 +240,8 @@ public sealed class InvoiceSyncIssueStore
     public void ApplyCloudAllowance(string accountKey, string applicationId, string operation,
         string state, string status, string error, string? previousAccountKey = null,
         string? originalInvoiceNumber = null, string? originalOrderId = null,
-        string? allowanceNumber = null, string? progress = null, CloudAllowanceApprovalProblem? approvalProblem = null)
+        string? allowanceNumber = null, string? progress = null, CloudAllowanceApprovalProblem? approvalProblem = null,
+        bool returnAcknowledgementRequired = false)
     {
         var previous = CloudProjection(accountKey, applicationId, operation);
         var projection = (previous ?? new CloudAllowanceProjection(status, state)) with {
@@ -246,12 +250,13 @@ public sealed class InvoiceSyncIssueStore
             OriginalOrderId=originalOrderId ?? previous?.OriginalOrderId ?? "",
             AllowanceNumber=allowanceNumber ?? previous?.AllowanceNumber ?? "",
             Progress=progress ?? previous?.Progress ?? "",
+            ReturnAcknowledgementRequired=returnAcknowledgementRequired,
             ApprovalProblem=approvalProblem ?? (previous?.Status==status && previous?.ExecutionState==state ? previous?.ApprovalProblem : null)
         };
         new InvoiceSyncStateStore(dataDirectory).SaveCheckpoint(accountKey,
             "cloud-allowance:" + operation + ":" + applicationId, JsonSerializer.Serialize(projection));
         var type = "cloud_allowance_" + (operation == "void" ? "void_" : "issue_") +
-            (state == "problem" ? "problem" : "processing");
+            (state == "problem" || returnAcknowledgementRequired ? "problem" : "processing");
         InvoiceSyncIssue? existing;
         using (var lookup = Open(SqliteOpenMode.ReadOnly))
         using (var query = lookup.CreateCommand())
@@ -268,7 +273,27 @@ public sealed class InvoiceSyncIssueStore
             query.Parameters.AddWithValue("$problem", prefix + "problem");
             existing = Read(query).FirstOrDefault();
         }
-        if (state == "completed" || status is "withdrawn" or "rejected")
+        if (returnAcknowledgementRequired)
+        {
+            // The request is closed, so its invoice lock is released at once;
+            // the issue stays open until an administrator acknowledges it.
+            if(operation=="issue")new InvoiceStore(dataDirectory).ClearCloudAllowancePending(accountKey,projection.OriginalInvoiceNumber,applicationId);
+            var message = progress is {Length:>0} ? progress : "光貿拒絕，系統已退回結案：" + error;
+            if (existing is null || existing.ResolvedUtc is not null && previous?.ReturnAcknowledgementRequired != true)
+                Record(accountKey, "", applicationId, type, message, DateTimeOffset.UtcNow);
+            else if (existing.ResolvedUtc is null)
+            {
+                using var db = Open(SqliteOpenMode.ReadWrite);
+                Configure(db);
+                using var sql = db.CreateCommand();
+                sql.CommandText = "UPDATE sync_issues SET issue_type=$type,message=$message WHERE local_id=$id AND TRIM(resolved_utc)='' AND (issue_type<>$type OR message<>$message)";
+                sql.Parameters.AddWithValue("$id", existing.Id);
+                sql.Parameters.AddWithValue("$type", type);
+                sql.Parameters.AddWithValue("$message", message);
+                sql.ExecuteNonQuery();
+            }
+        }
+        else if (state == "completed" || status is "withdrawn" or "rejected")
         {
             // Clear the exact confirmed operation before resolving its local
             // issue. A failed write leaves the issue recoverable; an unknown

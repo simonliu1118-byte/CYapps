@@ -173,6 +173,38 @@ internal static class ServiceConnectivityTests
         var problem = projected.UploadIssues.Single(issue=>issue.OrderId=="application_problem_new");
         Check(problem.Message.Contains("向光貿查詢原發票") && !problem.Message.Contains("待查證"),
             "unseen preapproval problems appear in Upload Issues with a friendly step");
+        // System returns await an administrator: listed apart from open work, they stay in Upload Issues
+        // until a later round carries no flag (acknowledged on any machine).
+        services.Reply = new {
+            ok=true,
+            device=new {workspaceId="ws_services",deviceId="dev_services",status="active",workspaceStatus="active"},
+            binding=new {provider="CYID",workspaceId="ws_services",identityWorkspaceId="identity_services",applicationId="CYINVOICE",consumerVersion="1.0.3"},
+            permissions=new {ok=true,invalidated=Array.Empty<string>()},
+            allowances=Array.Empty<object>(),
+            unclosedAllowances=Array.Empty<object>(),
+            pendingReturnAcknowledgements=new[] {
+                new {application_id="application_system_return",operation="issue",environment="test",execution_state="completed",status="withdrawn",
+                    last_error="AMEGO_4040171",originalInvoiceNumber="AA00000009",progress="光貿拒絕，系統已退回結案：光貿回覆 4040171",returnAcknowledgementRequired=true}
+            }
+        };
+        await connection.CheckAsync();
+        var awaiting = new InvoiceWorkQueue(repository).Load().UploadIssues.Single(issue=>issue.OrderId=="application_system_return");
+        Check(awaiting.ResolvedUtc is null && awaiting.Message.Contains("光貿拒絕"),
+            "an unacknowledged system return stays in Upload Issues with its reason");
+        services.Reply = new {
+            ok=true,
+            device=new {workspaceId="ws_services",deviceId="dev_services",status="active",workspaceStatus="active"},
+            binding=new {provider="CYID",workspaceId="ws_services",identityWorkspaceId="identity_services",applicationId="CYINVOICE",consumerVersion="1.0.3"},
+            permissions=new {ok=true,invalidated=Array.Empty<string>()},
+            allowances=new[] {
+                new {application_id="application_system_return",operation="issue",environment="test",execution_state="completed",status="withdrawn",last_error="AMEGO_4040171"}
+            },
+            unclosedAllowances=Array.Empty<object>(),
+            pendingReturnAcknowledgements=Array.Empty<object>()
+        };
+        await connection.CheckAsync();
+        Check(new InvoiceWorkQueue(repository).Load().UploadIssues.All(issue=>issue.OrderId!="application_system_return"||issue.ResolvedUtc is not null),
+            "an acknowledgement made elsewhere clears the problem on the next round");
         services.Reply=null;services.CloudCalls=0;services.Synchronizations.Clear();
 
         await connection.CheckAsync();

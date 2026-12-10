@@ -107,10 +107,18 @@ export async function returnApprovedRequest(db:D1Database,ctx:CloudAllowanceCont
  return {applicationId:t.applicationId,executionState:"completed",errorCode:code,returned:true};
 }
 // Proof codes that make THIS request impossible for good (before any POST).
-const TERMINAL_PROOF:Record<string,string>={
+export const TERMINAL_PROOF:Record<string,string>={
  ALLOWANCE_OFFICIAL_PROOF_INVOICE_CANCELLED:"原發票已在光貿作廢，無法再開立折讓；申請已退回結案，未開立折讓。",
  ALLOWANCE_OFFICIAL_PROOF_EXCEEDS_OFFICIAL_REMAINING:"原發票在光貿的可折餘額已不足本次申請；申請已退回結案，未開立折讓。",
 };
+// The reason text of a system return, rebuilt from the stored code.
+export function systemReturnReason(code:string):string{
+ if(TERMINAL_PROOF[code])return TERMINAL_PROOF[code];
+ if(code==="ALLOWANCE_VOIDED_AT_PROVIDER")return "光貿端已將此折讓單作廢，本申請已退回結案。";
+ if(code==="AMEGO_ALLOWANCE_NOT_FOUND")return "光貿查無此折讓單，無法作廢；申請已退回結案。";
+ const amego=/^AMEGO_(\d+)$/.exec(code);
+ return amego?amegoCodeText(Number(amego[1]))+"；光貿未處理這筆申請，已退回結案。":"系統已依光貿回覆退回結案。";
+}
 interface SentLedger {ledgerId:string;allowanceNumber:string;attempt:number}
 type IssueTarget={workspaceId:string;applicationId:string;deviceId:string;expectedRevision:number};
 async function confirmLedger(db:D1Database,t:IssueTarget,ledger:SentLedger,actorId:string,

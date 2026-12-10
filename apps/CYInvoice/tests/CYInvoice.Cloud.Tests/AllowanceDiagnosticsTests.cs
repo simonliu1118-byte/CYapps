@@ -9,6 +9,7 @@ internal static class AllowanceDiagnosticsTests
     public static async Task RunAsync()
     {
         VerifyTerminalProjection();
+        VerifySystemReturnStaysUntilAcknowledged();
         using var temp=new AuthorityTemporaryDirectory();
         var data=Path.Combine(temp.Path,"Data");Directory.CreateDirectory(data);SqliteBootstrapper.EnsureMigrated(data);
         File.WriteAllText(Path.Combine(temp.Path,"VERSION"),"3.1.44");File.WriteAllText(Path.Combine(temp.Path,"BUILD"),"1");
@@ -110,6 +111,47 @@ internal static class AllowanceDiagnosticsTests
         store.ApplyCloudAllowance(account,id,"issue","completed","withdrawn","");
         invoices.RefreshExtensionData(invoice);
         Check(CloudAllowanceSubmissionService.PendingApplicationId(invoice)=="application_newer","Old terminal response cannot clear a newer application");
+    }
+    // A system return-and-close keeps its invoice unlocked but stays an open problem until acknowledged.
+    private static void VerifySystemReturnStaysUntilAcknowledged()
+    {
+        using var temp=new AuthorityTemporaryDirectory();
+        var data=Path.Combine(temp.Path,"Data");Directory.CreateDirectory(data);
+        const string pendingKey="cyinvoice_pending_v32_cloud_allowance";
+        const string id="application_system_return";
+        var invoice=new CYInvoice.Core.InvoiceRecord {
+            Id="marker-system",OrderId="marker-system",InvoiceState=CYInvoice.Core.InvoiceStates.Opened,
+            Environment=CYInvoice.Core.Environments.Test,SellerInvoice="12345678",InvoiceNumber="AA00000001",Amount=1050,
+            ExtensionData=new() {[pendingKey]=JsonSerializer.SerializeToElement(new{ApplicationId=id,TemplateSha256=new string('a',64)})},
+        };
+        var invoices=new InvoiceStore(data);invoices.Save([invoice]);
+        var store=new InvoiceSyncIssueStore(data);
+        var account="test|12345678";
+        const string progress="光貿拒絕，系統已退回結案：光貿回覆 4040171：折讓金額已大於原發票開立金額";
+        store.ApplyCloudAllowance(account,id,"issue","completed","withdrawn","AMEGO_4040171",originalInvoiceNumber:invoice.InvoiceNumber,
+            progress:progress,returnAcknowledgementRequired:true);
+        invoices.RefreshExtensionData(invoice);
+        Check(!CloudAllowanceSubmissionService.HasPending(invoice),"System return releases the invoice lock immediately");
+        var open=store.Unresolved(account).Single();
+        Check(open.OrderId==id&&open.IssueType=="cloud_allowance_issue_problem"&&open.Message==progress,"System return stays as a problem with the reason");
+        Check(store.CloudProjection(account,id)!.ReturnAcknowledgementRequired,"Projection remembers the acknowledgement is pending");
+        store.ApplyCloudAllowance(account,id,"issue","completed","withdrawn","AMEGO_4040171",progress:progress,returnAcknowledgementRequired:true);
+        Check(store.Unresolved(account).Count==1,"Repeated sync does not duplicate the problem");
+        // Acknowledged on any machine: the plain withdrawn projection resolves it.
+        store.ApplyCloudAllowance(account,id,"issue","completed","withdrawn","AMEGO_4040171");
+        Check(store.Unresolved(account).Count==0&&!store.CloudProjection(account,id)!.ReturnAcknowledgementRequired,"Acknowledged return resolves");
+        // A manual return (no flag) disappears at once, as before.
+        store.ApplyCloudAllowance(account,"application_manual_return","issue","completed","withdrawn","");
+        Check(store.Unresolved(account).Count==0,"Manual return never stays");
+        // A stale flagged reply after the acknowledgement does not leave a permanent problem.
+        store.ApplyCloudAllowance(account,id,"issue","completed","withdrawn","AMEGO_4040171",progress:progress,returnAcknowledgementRequired:true);
+        store.ApplyCloudAllowance(account,id,"issue","completed","withdrawn","AMEGO_4040171");
+        Check(store.Unresolved(account).Count==0,"Next sync resolves a reopened return");
+        // Void operations behave the same way.
+        store.ApplyCloudAllowance(account,"void_system_return","void","completed","withdrawn","AMEGO_4050135",progress:progress,returnAcknowledgementRequired:true);
+        Check(store.Unresolved(account).Single().IssueType=="cloud_allowance_void_problem","System void return stays as a void problem");
+        store.ApplyCloudAllowance(account,"void_system_return","void","completed","withdrawn","AMEGO_4050135");
+        Check(store.Unresolved(account).Count==0,"Acknowledged void return resolves");
     }
     private static void Check(bool value,string message){if(!value)throw new InvalidOperationException(message);}
     private sealed class Handler:HttpMessageHandler

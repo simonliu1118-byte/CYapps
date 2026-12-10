@@ -838,6 +838,20 @@ internal sealed class SyncIssuesForm : Form
             if (problemRow.SubItems[1].Text != "核准未完成" || problemRow.SubItems[5].Text != "核准未完成" ||
                 !problemRow.SubItems[4].Text.Contains("向光貿查詢原發票") || problemRow.SubItems[4].Text.Contains("待查證"))
                 throw new InvalidOperationException("未送出的核准問題應顯示失敗步驟，且不應標為待查證。");
+            // A system return stays in 上傳問題 until an administrator acknowledges it.
+            const string returnedId = "application_system_return_smoke";
+            store.ApplyCloudAllowance("test|12345678", returnedId, "issue", "completed", "withdrawn", "AMEGO_4040171",
+                originalInvoiceNumber: "AA00000003", progress: "光貿拒絕，系統已退回結案：光貿回覆 4040171",
+                returnAcknowledgementRequired: true);
+            uploadIssues.ReloadAll();
+            var returnedRow = uploadIssues.list.Items.Cast<ListViewItem>().SingleOrDefault(row =>
+                row.Tag is InvoiceSyncIssue item && item.OrderId == returnedId);
+            if (returnedRow is null || returnedRow.SubItems[5].Text != "待管理員確認" || !returnedRow.SubItems[4].Text.Contains("光貿拒絕"))
+                throw new InvalidOperationException("系統退回結案在管理員確認前必須留在上傳問題並顯示原因。");
+            store.ApplyCloudAllowance("test|12345678", returnedId, "issue", "completed", "withdrawn", "");
+            uploadIssues.ReloadAll();
+            if (uploadIssues.list.Items.Cast<ListViewItem>().Any(row => row.Tag is InvoiceSyncIssue item && item.OrderId == returnedId))
+                throw new InvalidOperationException("管理員確認後，退回結案必須離開上傳問題。");
             uploadIssues.Close();
             sample.Close();
         }
@@ -874,6 +888,7 @@ internal sealed class SyncIssuesForm : Form
         }
         if (SelectedIssue() is not { } issue) return;
         var needsManager = NeedsManagerApproval(issue) || IssueState(issue) is "人工確認" or "等待確認" or "可結案";
+        if(RequiresReturnAcknowledgement(issue)) { await ShowReturnAcknowledgementAsync(issue); return; }
         if(IsCloudAllowance(issue)&&!NeedsManagerApproval(issue)) { await ShowCloudProgressAsync(issue); return; }
         if (processing && !needsManager && !IsCloudAllowance(issue))
         {
@@ -1147,6 +1162,74 @@ internal sealed class SyncIssuesForm : Form
                     "原申請已保留。" + (status == "approved" ? "主管核准已保存，系統會接續處理。" : operation == "withdraw" ? "尚未確認取消結果，請查看上傳問題。" : "尚未確認完成核准，請查看上傳問題。");
                 MessageBox.Show(this, message + "\n" + error.Message + "\n診斷位於程式同目錄 log 資料夾。" + diagnosticProblem + (api?.DiagnosticWriteProblem ?? ""), title);
             }
+        }
+        finally { if (!IsDisposed) SetManualReviewBusy(false); }
+    }
+
+    // AMEGO refused an approved request and the system returned it. The issue
+    // stays here until an administrator confirms it; the confirmation is stored
+    // in the cloud so every machine clears it.
+    private bool RequiresReturnAcknowledgement(InvoiceSyncIssue issue) =>
+        IsCloudAllowance(issue) && issue.ResolvedUtc is null &&
+        issueStore.CloudProjection(accountKey, issue.OrderId, issue.IssueType.Contains("_void_", StringComparison.Ordinal) ? "void" : "issue")
+            ?.ReturnAcknowledgementRequired == true;
+
+    private async Task ShowReturnAcknowledgementAsync(InvoiceSyncIssue issue)
+    {
+        var isVoid = issue.IssueType.Contains("_void_", StringComparison.Ordinal);
+        var operation = isVoid ? "void" : "issue";
+        var saved = issueStore.CloudProjection(accountKey, issue.OrderId, operation);
+        var fields = saved?.DetailRows ?? [];
+        var tables = saved?.Tables ?? [];
+        try
+        {
+            using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+            var data = await CloudAllowanceApi(http).ViewAsync(issue.OrderId, isVoid, lifetime.Token);
+            if (data is not null)
+            {
+                issueStore.SaveCloudDetail(accountKey, data);
+                var projection = issueStore.CloudProjection(accountKey, data.ApplicationId, data.Operation);
+                fields = projection?.DetailRows ?? data.Rows;
+                tables = data.Tables.Count > 0 ? data.Tables : projection?.Tables ?? [];
+            }
+        }
+        catch (Exception error)
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error, "SyncIssuesForm");
+            IssueDiagnosticLog.Record(repository.DataDirectory, issue.Id, "detail_read_failed", issue.IssueType, error: error);
+            fields = fields.Concat(new KeyValuePair<string, string>[] { new("讀取狀態", "最新進度暫未取得，以下保留已知資料") }).ToArray();
+        }
+        if (IsDisposed) return;
+        if (fields.Count == 0)
+            fields = CommonDetailRows(issue).Append(new("處理狀態", saved?.Progress.Length > 0 ? saved.Progress : issue.Message)).ToArray();
+        fields = fields.Append(new("退回確認", "待管理員確認")).ToArray();
+        var view = AllowanceDetailPresentation.Build(TryFindIssueRecord(issue), fields, tables);
+        using var detail = new ManualReviewDetailForm(isVoid ? "折讓作廢退回結案" : "折讓退回結案", view.Fields, "確認退回結案",
+            tables: view.Tables, allowanceDetails: true);
+        if (detail.ShowDialog(this) != DialogResult.OK || detail.SelectedAction != ManualReviewDetailAction.Primary) return;
+        using var login = new EmployeeAdminLoginForm(repository, requiredRole: AppRole.Admin,
+            requireOnline: repository.Settings.LoadOrCreate().CloudMode != CloudModes.LocalOnly);
+        if (login.ShowDialog(this) != DialogResult.OK) return;
+        SetManualReviewBusy(true);
+        try
+        {
+            using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+            var api = CloudAllowanceApi(http);
+            try { await api.AcknowledgeReturnAsync(issue.OrderId, operation, login.EnteredEmployeeNo, login.AuthenticatedPassword, lifetime.Token); }
+            catch (CloudApiException already) when (already.Code == "RETURN_ACK_NOT_PENDING")
+            {
+                CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(already, "SyncIssuesForm");
+                MessageBox.Show(this, already.Message, "退回確認", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            issueStore.ApplyCloudAllowance(accountKey, issue.OrderId, operation, "completed", "withdrawn", "");
+            RefreshOpenInvoiceDetails();
+            if (!IsDisposed) ReloadAll();
+        }
+        catch (Exception error)
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error, "SyncIssuesForm");
+            if (!IsDisposed)
+                MessageBox.Show(this, error.Message + "\n這筆申請仍保留在上傳問題，請稍後再確認。", "退回確認未完成", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally { if (!IsDisposed) SetManualReviewBusy(false); }
     }
@@ -1994,6 +2077,7 @@ internal sealed class SyncIssuesForm : Form
     {
         if(IsCloudAllowance(issue)) {
             var projection=issueStore.CloudProjection(accountKey,issue.OrderId,issue.IssueType.Contains("_void_",StringComparison.Ordinal)?"void":"issue");
+            if(projection?.ReturnAcknowledgementRequired==true&&issue.ResolvedUtc is null)return "待管理員確認";
             if(projection?.Status=="withdrawn")return "已退回";
             if(projection?.ExecutionState=="completed")return "已完成";
             if(projection?.ApprovalProblem is { } problem)return problem.Label;

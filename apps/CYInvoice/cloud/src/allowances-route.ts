@@ -24,6 +24,7 @@ const keys:Record<string,readonly string[]>={
  "void-create":["employeeNo","password","applicationId","environment","allowanceNumber","originalInvoiceNumber","reason"],
  "void-status":["employeeNo","password","applicationId"],
  "void-approve":["employeeNo","password","applicationId","expectedRevision","requestHash","expectedOfficialSnapshotHash"],
+ "return-acknowledge":["employeeNo","password","applicationId","operation"],
  view:["applicationId","operation","allowanceNumber","originalInvoiceNumber","environment"],
  detail:["employeeNo","password","applicationId","operation","allowanceNumber","originalInvoiceNumber","environment"],
  diagnostics:["employeeNo","password","applicationId","operation","afterEventId"]};
@@ -126,6 +127,28 @@ export async function handleAllowances(req:Request,env:Env,context?:ExecutionCon
   }
   let environment:unknown=input.environment;
   let reviewState:ReviewState|undefined;
+  if(action==="return-acknowledge"){
+   if(Number(env.SCHEMA_VERSION)<24)return reply(503,{error:{code:"ALLOWANCE_EXECUTION_UPDATE_REQUIRED"}});
+   if(!actor||!manager(actor))return reply(403,{error:{code:"MANAGER_REQUIRED"}});
+   if(input.operation!=="issue"&&input.operation!=="void")return reply(400,{error:{code:"INVALID_OPERATION"}});
+   const operation=input.operation,fresh=await authority.revalidate();
+   if(!fresh||fresh.employeeId!==actor.employeeId||!manager(fresh))throw new Error("AUTHORITY_CHANGED");
+   const done=()=>reply(200,{applicationId:target.applicationId,operation,acknowledged:true});
+   const exists=()=>env.DB.prepare("SELECT 1 AS ok FROM allowance_return_acknowledgements WHERE operation=?1 AND application_id=?2 AND workspace_id=?3")
+    .bind(operation,target.applicationId,target.workspaceId).first();
+   if(await exists())return done();
+   const table=operation==="issue"?"allowance_applications":"allowance_void_requests";
+   const pending=await env.DB.prepare(`SELECT application_id FROM ${table} WHERE application_id=?1 AND workspace_id=?2 AND returned_at IS NOT NULL
+    AND ${operation==="issue"?"status='withdrawn' AND actor_id='system'":"status='approved'"} LIMIT 1`).bind(target.applicationId,target.workspaceId).first();
+   if(!pending){
+    const known=await env.DB.prepare(`SELECT 1 AS ok FROM ${table} WHERE application_id=?1 AND workspace_id=?2`).bind(target.applicationId,target.workspaceId).first();
+    return known?reply(409,{error:{code:"RETURN_ACK_NOT_PENDING"}}):reply(404,{error:{code:"NOT_FOUND"}});
+   }
+   await env.DB.prepare(`INSERT INTO allowance_return_acknowledgements(operation,application_id,workspace_id,actor_id,device_id,acknowledged_at)
+    VALUES(?1,?2,?3,?4,?5,?6)`).bind(operation,target.applicationId,target.workspaceId,actor.employeeId,dev.device_id,new Date().toISOString()).run()
+    .catch(async e=>{if(!await exists())throw e;});
+   return done();
+  }
   if(action!=="create"&&action!=="void-create"&&action!=="list"){
    const isVoid=action.startsWith("void-")||(["detail","view","diagnostics","withdraw"].includes(action)&&input.operation==="void");
    const table=isVoid?"allowance_void_requests":"allowance_applications";

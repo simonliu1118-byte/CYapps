@@ -1,5 +1,5 @@
 import {decryptCompanyBusinessData} from "./company-settings";
-import {resumeApprovedCloudAllowances,type AllowanceExecutionEnv} from "./allowance-one-shot-coordinator";
+import {resumeApprovedCloudAllowances,systemReturnReason,type AllowanceExecutionEnv} from "./allowance-one-shot-coordinator";
 import { readDeviceSelfStatus } from "./device-self-status";
 import { employeeSnapshot } from "./employee-authority";
 import { usesCyId, cyIdBinding, cyIdDevice, CyIdError, type CyIdEnv } from "./cyid";
@@ -46,6 +46,12 @@ async function addAllowanceReferences(env: Env, workspaceId: string, projections
 
 function describeAllowance(row: Record<string, unknown>) {
   if(row.returnedAt)row.status="withdrawn";
+  if(row.returnAcknowledgementRequired){
+    row.status="withdrawn";
+    row.progress="光貿拒絕，系統已退回結案："+systemReturnReason(String(row.last_error??""));
+    delete row.providerCode; delete row.returnedAt; delete row.approvalStage;
+    return;
+  }
   const approval=describePreApproval(row.status,row.execution_state,row.last_error,row.approvalStage);
   row.progress=row.status==="withdrawn"?"已退回":row.execution_state==="completed"?(row.operation==="void"?"已作廢":"已完成"):
     row.execution_state==="problem"?approval?.label??(row.last_error==="AMEGO_UPLOAD_FAILED"?"上傳財政部失敗":"處理未完成"):row.status==="open"||row.status==="review"?"待主管核准":
@@ -78,6 +84,44 @@ async function readUnclosedAllowances(env: Env, workspaceId: string, environment
     WHERE a.workspace_id=?1 AND a.environment=?2 AND a.status='open' AND a.returned_at IS NULL
   `).bind(workspaceId,environment,JSON.stringify(approvalSteps)).all<Record<string,unknown>>();
   return rows.results;
+}
+
+// System returns (AMEGO refused an approved request) that no administrator has
+// acknowledged yet. Separate from the open work list: older desktop builds
+// reject non-open statuses there. Bounded per operation; the partial indexes
+// cover the system-return condition.
+const PENDING_RETURN_CONDITION = {
+  issue: "a.status='withdrawn' AND a.actor_id='system' AND a.returned_at IS NOT NULL",
+  void: "a.status='approved' AND a.returned_at IS NOT NULL",
+} as const;
+const NO_ACK = (operation: "issue" | "void") =>
+  `NOT EXISTS(SELECT 1 FROM allowance_return_acknowledgements k WHERE k.operation='${operation}' AND k.application_id=a.application_id)`;
+
+async function readPendingReturnAcknowledgements(env: Env, workspaceId: string, environment: "test" | "production") {
+  const read = async (operation: "issue" | "void") => (await env.DB.prepare(`
+    SELECT a.application_id,a.environment,a.status,a.execution_state,a.last_error,a.request_id,'${operation}' AS operation
+    FROM ${operation === "issue" ? "allowance_applications" : "allowance_void_requests"} a
+    WHERE a.workspace_id=?1 AND a.environment=?2 AND ${PENDING_RETURN_CONDITION[operation]} AND ${NO_ACK(operation)}
+    ORDER BY a.returned_at DESC,a.application_id LIMIT 100`)
+    .bind(workspaceId, environment).all<Record<string, unknown>>()).results;
+  const rows = [...await read("issue"), ...await read("void")].slice(0, 100);
+  for (const row of rows) row.returnAcknowledgementRequired = true;
+  return rows;
+}
+
+// Mark returned rows of the per-id projections that still await acknowledgement.
+async function markPendingReturns(env: Env, workspaceId: string, projections: Array<Record<string, unknown>>) {
+  for (const operation of ["issue", "void"] as const) {
+    const ids = [...new Set(projections.filter(row => row.operation === operation && row.returnedAt).map(row => row.application_id))];
+    if (!ids.length) continue;
+    const found = await env.DB.prepare(`SELECT a.application_id FROM ${operation === "issue" ? "allowance_applications" : "allowance_void_requests"} a
+      WHERE a.workspace_id=?1 AND a.application_id IN (SELECT value FROM json_each(?2))
+      AND ${PENDING_RETURN_CONDITION[operation]} AND ${NO_ACK(operation)}`)
+      .bind(workspaceId, JSON.stringify(ids)).all<{ application_id: string }>();
+    const pending = new Set(found.results.map(row => row.application_id));
+    for (const row of projections)
+      if (row.operation === operation && pending.has(row.application_id as string)) row.returnAcknowledgementRequired = true;
+  }
 }
 
 export async function handleRuntimeSync(request: Request, env: Env, context?:ExecutionContext): Promise<Response | null> {
@@ -146,10 +190,14 @@ export async function handleRuntimeSync(request: Request, env: Env, context?:Exe
         if (sync.available && Array.isArray(result.allowances)) {
           const unclosed = allowanceEnvironment !== undefined && Number(env.SCHEMA_VERSION) >= 23
             ? await readUnclosedAllowances(env, binding.workspaceId, allowanceEnvironment) : undefined;
-          const projections = [...result.allowances, ...(unclosed ?? [])];
+          const acknowledgements = allowanceEnvironment !== undefined && Number(env.SCHEMA_VERSION) >= 24
+            ? await readPendingReturnAcknowledgements(env, binding.workspaceId, allowanceEnvironment) : undefined;
+          if (Number(env.SCHEMA_VERSION) >= 24) await markPendingReturns(env, binding.workspaceId, result.allowances as Array<Record<string, unknown>>);
+          const projections = [...result.allowances, ...(unclosed ?? []), ...(acknowledgements ?? [])];
           await addAllowanceReferences(env, binding.workspaceId, projections);
           projections.forEach(describeAllowance);
           if (unclosed) result.unclosedAllowances = unclosed;
+          if (acknowledgements) result.pendingReturnAcknowledgements = acknowledgements;
         }
       } else {
         const health = await env.IDENTITY!.fetch(new Request("https://cyid.private/v1/health", { signal: AbortSignal.timeout(4000) }));
@@ -179,6 +227,7 @@ export async function handleRuntimeSync(request: Request, env: Env, context?:Exe
     delete result.permissions;
     delete result.allowances;
     delete result.unclosedAllowances;
+    delete result.pendingReturnAcknowledgements;
     delete result.allowanceCursors;
     delete result.allowanceEvents;
     delete result.allowanceEventCursor;

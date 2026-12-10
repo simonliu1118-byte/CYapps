@@ -169,3 +169,35 @@ WHEN OLD.response_received<>0 OR NEW.application_id<>OLD.application_id
 BEGIN SELECT RAISE(ABORT,'VOID_ATTEMPT_IMMUTABLE'); END;
 CREATE TRIGGER allowance_void_attempt_no_delete BEFORE DELETE ON allowance_void_send_attempts
 BEGIN SELECT RAISE(ABORT,'VOID_ATTEMPT_PERMANENT'); END;
+
+-- A system return-and-close (AMEGO refused an approved request) stays a problem
+-- for the company until an administrator acknowledges it. One append-only row
+-- per request, shared by every machine. Manual returns never need one.
+CREATE TABLE allowance_return_acknowledgements (
+ operation TEXT NOT NULL CHECK(operation IN ('issue','void')),
+ application_id TEXT NOT NULL,
+ workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id),
+ actor_id TEXT NOT NULL,
+ device_id TEXT NOT NULL,
+ acknowledged_at TEXT NOT NULL,
+ PRIMARY KEY(operation,application_id)
+);
+CREATE TRIGGER allowance_return_ack_source BEFORE INSERT ON allowance_return_acknowledgements
+WHEN NOT (
+ (NEW.operation='issue' AND EXISTS(SELECT 1 FROM allowance_applications a
+   WHERE a.application_id=NEW.application_id AND a.workspace_id=NEW.workspace_id
+   AND a.status='withdrawn' AND a.actor_id='system' AND a.returned_at IS NOT NULL))
+ OR (NEW.operation='void' AND EXISTS(SELECT 1 FROM allowance_void_requests r
+   WHERE r.application_id=NEW.application_id AND r.workspace_id=NEW.workspace_id
+   AND r.status='approved' AND r.returned_at IS NOT NULL))
+)
+BEGIN SELECT RAISE(ABORT,'ALLOWANCE_RETURN_ACK_SOURCE_INVALID'); END;
+CREATE TRIGGER allowance_return_acknowledgements_no_update BEFORE UPDATE ON allowance_return_acknowledgements
+BEGIN SELECT RAISE(ABORT,'ALLOWANCE_RETURN_ACK_PERMANENT'); END;
+CREATE TRIGGER allowance_return_acknowledgements_no_delete BEFORE DELETE ON allowance_return_acknowledgements
+BEGIN SELECT RAISE(ABORT,'ALLOWANCE_RETURN_ACK_PERMANENT'); END;
+-- Bounded lookup of system returns that still await acknowledgement.
+CREATE INDEX idx_allowance_applications_system_return ON allowance_applications(workspace_id,environment,application_id)
+ WHERE status='withdrawn' AND actor_id='system' AND returned_at IS NOT NULL;
+CREATE INDEX idx_allowance_void_system_return ON allowance_void_requests(workspace_id,environment,application_id)
+ WHERE status='approved' AND returned_at IS NOT NULL;

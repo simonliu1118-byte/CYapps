@@ -12,9 +12,9 @@ export async function allowanceView(db:D1Database,target:Target,ctx:CloudAllowan
  const isVoid=operation==="void";
  const frozen=isVoid?await loadCloudAllowanceVoidForManager(db,target,ctx,access):await loadEncryptedCloudAllowance(db,target,ctx,access);
  const table=isVoid?"allowance_void_requests":"allowance_applications";
- const state=await db.prepare(`SELECT created_at,execution_state,last_error,returned_at,return_ciphertext,manager_actor_id,request_id FROM ${table}
+ const state=await db.prepare(`SELECT created_at,execution_state,last_error,returned_at,return_ciphertext,manager_actor_id,request_id${isVoid?"":",actor_id"} FROM ${table}
   WHERE workspace_id=?1 AND application_id=?2`).bind(target.workspaceId,target.applicationId)
-  .first<{created_at:string;execution_state:string;last_error:string;returned_at:string|null;return_ciphertext:string|null;manager_actor_id:string|null;request_id:string|null}>();
+  .first<{created_at:string;execution_state:string;last_error:string;returned_at:string|null;return_ciphertext:string|null;manager_actor_id:string|null;request_id:string|null;actor_id?:string}>();
  if(!state)throw new Error("NOT_FOUND");
  // The caller's active Device may view post-approval progress on this same company;
  // pending management still uses the existing employee/manager authorization.
@@ -71,6 +71,16 @@ export async function allowanceView(db:D1Database,target:Target,ctx:CloudAllowan
   if(returned.actorId==="system")add("退回者",returned.participant??"系統");else add("退回主管",returned.participant??"姓名未取得");
   add("退回時間",state.returned_at);
  }
+ let canAcknowledgeReturn=false;
+ if(state.return_ciphertext&&state.returned_at&&(isVoid?frozen.status==="approved":state.actor_id==="system")){
+  // A system return stays a company problem until an administrator confirms it.
+  const ack=await db.prepare(`SELECT actor_id,acknowledged_at FROM allowance_return_acknowledgements WHERE operation=?1 AND application_id=?2 AND workspace_id=?3`)
+   .bind(operation,target.applicationId,target.workspaceId).first<{actor_id:string;acknowledged_at:string}>().catch(()=>undefined);
+  if(ack!==undefined){
+   add("退回確認",ack?ack.acknowledged_at+" 已確認":"待管理員確認");
+   canAcknowledgeReturn=!ack&&manager&&!("deviceRead" in access);
+  }
+ }
  let template:string|undefined;
  if(!isVoid)template=(frozen as Awaited<ReturnType<typeof loadEncryptedCloudAllowance>>).unnumberedTemplateJson;
  else{
@@ -91,5 +101,5 @@ export async function allowanceView(db:D1Database,target:Target,ctx:CloudAllowan
   executionState:state.execution_state,allowanceNumber:rows.find(row=>row.label==="折讓單號")?.value,
   rows,tables,requestHash:"",officialSnapshotHash:"",
   canApprove:pending&&manager&&(frozen.status==="open"||state.manager_actor_id===actor?.employeeId),
-  canWithdraw:pending};
+  canWithdraw:pending,canAcknowledgeReturn};
 }

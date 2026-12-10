@@ -33,6 +33,7 @@ public sealed record CloudAllowanceOperationDetail(string ApplicationId, string 
     public IReadOnlyList<BusinessDetailTable> Tables { get; init; } = [];
     public string ExecutionState { get; init; } = "processing";
     public bool? CanApprove { get; init; }
+    public bool CanAcknowledgeReturn { get; init; }
 }
 public sealed record CloudAllowanceExecution(string ApplicationId, string ExecutionState, string ErrorCode);
 
@@ -178,6 +179,7 @@ public sealed class CloudAllowanceClient
                 // an unproven outcome keeps the read-back-only instruction.
                 "ALLOWANCE_APPROVAL_READBACK_REQUIRED" or "VOID_APPROVAL_UNCONFIRMED_READBACK_ONLY" =>
                     approvalProblem?.Summary ?? "尚未確認核准紀錄，請只讀回原申請，勿再次核准或送出。",
+                "RETURN_ACK_NOT_PENDING" => "這筆申請不需要或已完成退回確認。",
                 "DEVICE_INVALID" => "目前裝置授權已失效，請重新確認連線。",
                 "INVALID_REQUEST" => "折讓申請資料不符，請保留問題診斷供查證。",
                 _ => approvalProblem?.Summary ?? ("折讓操作未完成（" + (Regex.IsMatch(code,@"^[A-Z0-9_]{3,100}$")?code:"UNKNOWN") + "），原申請已保留，請查看 log 紀錄。")
@@ -424,7 +426,8 @@ public sealed class CloudAllowanceClient
             root.TryGetProperty("canWithdraw", out var cancel) && cancel.ValueKind == JsonValueKind.True) {
                 Tables=tables, ExecutionState=root.TryGetProperty("executionState",out var execution)?execution.GetString()??"processing":"processing",
                 CanApprove=root.TryGetProperty("canApprove",out var approve) && approve.ValueKind is JsonValueKind.True or JsonValueKind.False
-                    ? approve.GetBoolean() : null
+                    ? approve.GetBoolean() : null,
+                CanAcknowledgeReturn=root.TryGetProperty("canAcknowledgeReturn",out var acknowledge)&&acknowledge.ValueKind==JsonValueKind.True
             };
     }
 
@@ -436,6 +439,20 @@ public sealed class CloudAllowanceClient
         using var doc=await SendAsync("withdraw",new {applicationId=detail.ApplicationId,
             expectedRevision=detail.Revision,operation=detail.Operation,reason=reason.Trim(),employeeNo,password},token).ConfigureAwait(false);
         return Receipt(doc.RootElement,detail.ApplicationId,"withdrawn",detail.Revision+(detail.Operation=="issue"?1:0));
+    }
+
+    // An administrator acknowledges a system return-and-close (AMEGO refused the
+    // approved request). Idempotent on the server; shared by every machine.
+    public async Task AcknowledgeReturnAsync(string applicationId, string operation,
+        string employeeNo, string password, CancellationToken token = default)
+    {
+        Credentials(employeeNo,password); ValidateId(applicationId);
+        if(operation is not ("issue" or "void"))throw new ArgumentException("Allowance operation is invalid.",nameof(operation));
+        using var doc=await SendAsync("return-acknowledge",new {applicationId,operation,employeeNo,password},token).ConfigureAwait(false);
+        var root=doc.RootElement;
+        if(Required(root,"applicationId")!=applicationId||Required(root,"operation")!=operation||
+           !root.TryGetProperty("acknowledged",out var done)||done.ValueKind!=JsonValueKind.True)
+            throw new InvalidDataException("退回確認回覆與原申請不符。");
     }
 
     public async Task<CloudAllowanceExecution> ApproveOperationAsync(CloudAllowanceOperationDetail detail,

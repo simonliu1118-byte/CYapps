@@ -424,6 +424,78 @@ try{
  assert.ok(systemView.body.rows.some(r=>r.label==="退回原因"&&/4040171/.test(r.value)));
  assert.equal(systemView.body.canWithdraw,false);assert.equal(systemView.body.status,"withdrawn");
  assert.equal(sql.prepare("SELECT actor_id FROM allowance_applications WHERE application_id=?").get(systemId).actor_id,"system");
+ // The system return stays a company problem until an administrator acknowledges it.
+ assert.ok(systemView.body.rows.some(r=>r.label==="退回確認"&&r.value==="待管理員確認"));
+ assert.equal(systemView.body.canAcknowledgeReturn,false,"device view carries no administrator");
+ const systemDetail=await call(manager22,"detail",{applicationId:systemId,operation:"issue"},rawDevB);
+ assert.equal(systemDetail.body.canAcknowledgeReturn,true);
+ assert.ok(systemDetail.body.rows.some(r=>r.label==="退回確認"&&r.value==="待管理員確認"));
+ assert.equal((await call(config(db,principal("USER","employee")),"detail",{applicationId:systemId,operation:"issue"},rawDevA)).body?.canAcknowledgeReturn??false,false);
+ const ackRuntime={...manager22,API_VERSION:"1",IDENTITY_AUTHORITY:{invalidateCache:async()=>({workspaceId:"identity_workspace",applicationId:"CYINVOICE",available:true,invalidated:[]})}};
+ const ackSync=async(ids=[])=>(await handleRuntimeSync(new Request("https://fake.invalid/v1/runtime/sync",{method:"POST",headers:{authorization:"Bearer "+rawDevB},
+  body:JSON.stringify({synchronize:true,authorities:[],allowanceEnvironment:"test",allowanceIds:ids})}),ackRuntime)).json();
+ const pendingSync=await ackSync([systemId]);
+ const pendingRow=pendingSync.pendingReturnAcknowledgements.find(r=>r.application_id===systemId);
+ assert.ok(pendingRow,"system return is listed until acknowledged");
+ assert.equal(pendingRow.status,"withdrawn");assert.equal(pendingRow.operation,"issue");
+ assert.equal(pendingRow.originalInvoiceNumber,invoice);
+ assert.match(pendingRow.progress,/^光貿拒絕，系統已退回結案：.*4040171/);
+ assert.ok(!pendingSync.unclosedAllowances.some(r=>r.application_id===systemId),"never mixed into the open work list");
+ assert.equal(pendingSync.allowances.find(r=>r.application_id===systemId).returnAcknowledgementRequired,true);
+ assert.ok(!pendingSync.pendingReturnAcknowledgements.some(r=>r.application_id===pendingId),"a manual return is never listed");
+ assert.ok(!(pendingSync.allowances.find(r=>r.application_id===pendingId)?.returnAcknowledgementRequired));
+ // Only administrators acknowledge; manual and unreturned rows are not pending.
+ const ackBody={applicationId:systemId,operation:"issue"};
+ const denied=await call(config(db,principal("USER","employee")),"return-acknowledge",ackBody,rawDevA);
+ assert.equal(denied.status,403);assert.equal(denied.body.error.code,"MANAGER_REQUIRED");
+ assert.equal((await call(manager22,"return-acknowledge",{...ackBody,applicationId:pendingId},rawDevB)).body.error.code,"RETURN_ACK_NOT_PENDING");
+ assert.equal((await call(manager22,"return-acknowledge",{...ackBody,applicationId:cancelledId},rawDevB)).status,409);
+ assert.equal((await call(manager22,"return-acknowledge",{...ackBody,applicationId:"application_does_not_exist"},rawDevB)).status,404);
+ assert.equal((await call(manager22,"return-acknowledge",{...ackBody,operation:"other"},rawDevB)).status,400);
+ assert.equal((await call(manager22,"return-acknowledge",{...ackBody,extra:1},rawDevB)).status,400);
+ assert.equal((await call(config(db,principal("ADMIN","manager"),"true","23"),"return-acknowledge",ackBody,rawDevB)).body.error.code,"ALLOWANCE_EXECUTION_UPDATE_REQUIRED");
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM allowance_return_acknowledgements").get().n,0);
+ const acked=await call(manager22,"return-acknowledge",ackBody,rawDevB);
+ assert.equal(acked.status,200,JSON.stringify(acked));assert.deepEqual(acked.body,{ok:true,applicationId:systemId,operation:"issue",acknowledged:true});
+ assert.equal((await call(manager22,"return-acknowledge",ackBody,rawDevB)).status,200,"idempotent");
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM allowance_return_acknowledgements").get().n,1);
+ assert.equal(sql.prepare("SELECT device_id FROM allowance_return_acknowledgements").get().device_id,devB);
+ const ackedSync=await ackSync([systemId]);
+ assert.ok(!ackedSync.pendingReturnAcknowledgements.some(r=>r.application_id===systemId));
+ assert.ok(!ackedSync.allowances.find(r=>r.application_id===systemId).returnAcknowledgementRequired);
+ const ackedView=await call(manager22,"detail",{applicationId:systemId,operation:"issue"},rawDevB);
+ assert.ok(/已確認$/.test(ackedView.body.rows.find(r=>r.label==="退回確認").value));assert.equal(ackedView.body.canAcknowledgeReturn,false);
+ assert.throws(()=>sql.prepare("UPDATE allowance_return_acknowledgements SET actor_id='x'").run(),/PERMANENT/);
+ assert.throws(()=>sql.prepare("DELETE FROM allowance_return_acknowledgements").run(),/PERMANENT/);
+ assert.throws(()=>sql.prepare("INSERT INTO allowance_return_acknowledgements VALUES('issue',?,?,'m','d','2026-10-19T08:00:00.000Z')").run(pendingId,ws),/ACK_SOURCE_INVALID/,"a manual return cannot be acknowledged");
+ assert.throws(()=>sql.prepare("INSERT INTO allowance_return_acknowledgements VALUES('void','application_does_not_exist',?,'m','d','2026-10-19T08:00:00.000Z')").run(ws),/ACK_SOURCE_INVALID/);
+ // A system-returned void (status stays approved) is listed and acknowledged the same way.
+ const sysVoid="void_system_return_01";
+ assert.equal((await call(employee,"void-create",{applicationId:sysVoid,environment:"test",allowanceNumber:"ALW-SYSVOID",originalInvoiceNumber:invoice,reason:"合成作廢原因"})).status,200);
+ assert.throws(()=>sql.prepare("INSERT INTO allowance_return_acknowledgements VALUES('void',?,?,'m','d','2026-10-19T08:00:00.000Z')").run(sysVoid,ws),/ACK_SOURCE_INVALID/,"an open void cannot be acknowledged");
+ const keepFetch=globalThis.fetch;
+ globalThis.fetch=async(url)=>{
+  if(url.endsWith("/invoice_query"))return Response.json({code:0,data:[invoiceRecord]});
+  if(url.endsWith("/allowance_status"))return Response.json({code:0,data:{"ALW-SYSVOID":{type:"D0401",status:99}}});
+  if(url.endsWith("/allowance_query"))return Response.json({code:0,data:{allowance_number:"ALW-SYSVOID",invoice_type:"D0401",invoice_status:99,
+   allowance_type:2,cancel_date:0,buyer_identifier:"0000000000",buyer_name:"FAKE BUYER",total_amount:50,tax_amount:0,wait:[],
+   product_item:[{original_invoice_number:invoice,original_invoice_date:20261019,original_description:"FAKE ITEM",quantity:1,unit_price:50,amount:50,tax:0,tax_type:1}]}});
+  if(url.endsWith("/g0501"))return Response.json({code:4050135});
+  throw new Error("unexpected financial transport");
+ };
+ try{
+  const sd=await call(manager,"detail",{applicationId:sysVoid,operation:"void"},rawDevB);
+  assert.equal(sd.status,200,JSON.stringify(sd));
+  const sa=await call({...manager,ALLOWANCE_G0501_SEND_ENABLED:"true"},"void-approve",{applicationId:sysVoid,expectedRevision:1,requestHash:sd.body.requestHash,expectedOfficialSnapshotHash:sd.body.officialSnapshotHash},rawDevB);
+  assert.equal(sa.status,200,JSON.stringify(sa));
+ }finally{globalThis.fetch=keepFetch;}
+ assert.equal(sql.prepare("SELECT last_error FROM allowance_void_requests WHERE application_id=?").get(sysVoid).last_error,"AMEGO_4050135");
+ const voidPendingSync=await ackSync();
+ const voidPending=voidPendingSync.pendingReturnAcknowledgements.find(r=>r.application_id===sysVoid);
+ assert.ok(voidPending);assert.equal(voidPending.operation,"void");assert.equal(voidPending.allowanceNumber,"ALW-SYSVOID");
+ assert.match(voidPending.progress,/4050135/);
+ assert.equal((await call(manager22,"return-acknowledge",{applicationId:sysVoid,operation:"void"},rawDevB)).status,200);
+ assert.ok(!(await ackSync()).pendingReturnAcknowledgements.some(r=>r.application_id===sysVoid));
  assert.equal((await call({...manager22,ALLOWANCE_G0401_SEND_ENABLED:"true"},"approve",{applicationId:pendingId,expectedRevision:2},rawDevB)).status,409);
  const sendingId="application_cancel_sending";await f.prepare(sendingId);
  sql.prepare("UPDATE allowance_number_ledger SET status='sending' WHERE application_id=?").run(sendingId);
