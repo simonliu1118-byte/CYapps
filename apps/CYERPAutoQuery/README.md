@@ -1,6 +1,6 @@
 # CYERPAutoQuery — SMART ERP 自動查詢工具
 
-以 Windows 桌面自動化唯讀查詢鼎新 SMART ERP：品號（INVI02，批號與歷史異動走 INVQ01）、品名、客戶（COPI01）、供應廠商（PURI01）、銷貨銷退單（COPR15／COPR16）、進貨退貨單（PURR18／PURR22）、未收款（ACRR18），以及 CY Web「進貨輔助」的銷售彙總與批次庫存；CY Web「庫存盤點」會讀取盤點底稿並寫回 ERP（唯一的寫入功能）。資料一律用 ERP 自己的「轉出 Excel」取得。可在本機視窗查詢，也可作為 CY Web 的查詢 Agent。介面與 CYERPAutoInput 一致。目前版本 V1.3.0。
+以 Windows 桌面自動化唯讀查詢鼎新 SMART ERP：品號（INVI02，批號與歷史異動走 INVQ01）、品名、客戶（COPI01）、供應廠商（PURI01）、銷貨銷退單（COPR15／COPR16）、進貨退貨單（PURR18／PURR22）、未收款（ACRR18），以及 CY Web「進貨輔助」的銷售彙總與批次庫存、「商品主檔同步」的批次單頭；CY Web「庫存盤點」會讀取盤點底稿並寫回 ERP（唯一的寫入功能）。資料一律用 ERP 自己的「轉出 Excel」取得。可在本機視窗查詢，也可作為 CY Web 的查詢 Agent。介面與 CYERPAutoInput 一致。目前版本 V1.4.3。
 
 ## 使用方式
 
@@ -8,9 +8,10 @@
 2. 右上角狀態標籤顯示 ERP 狀態。輸入品號（英文字母、數字與「-」），按「開始查詢 ERP」或 Enter。
 3. 查詢期間實體滑鼠鎖定、畫面中央顯示「自動查詢中」；完成後表頭與明細列在主視窗。
 4. 查無品號時顯示「查無此品號」。
-5. 品號是批號管理（批號管理不是 N）時，會自動到「庫存狀況查詢作業 (INVQ01)」查各批庫存量，結果在下方「批號」頁籤。
-6. 要看歷史異動時勾「查歷史異動」，可勾選並挑選起、迄日期；沒勾的日期不輸入 ERP，範圍不設上限（Web 端另有限制）。結果在「歷史異動」頁籤。
-7. 查詢中按 **Esc** 可立即中止並解除滑鼠（不會替你按 ERP 的取消）。
+5. 品號是批號管理（批號管理不是 N）時，會自動到「庫存狀況查詢作業 (INVQ01)」查各批庫存量，結果在下方「批號」頁籤。ERP 回「沒有任何符合的資料」（已經沒有批號）時按 OK 關掉，當作沒有批號（V1.4.3）。
+6. 沒有任何庫別的品號，ERP 匯出設定沒有「單身」頁籤，只匯出單頭，庫別為空（V1.4.3）。
+7. 要看歷史異動時勾「查歷史異動」，可勾選並挑選起、迄日期；沒勾的日期不輸入 ERP，範圍不設上限（Web 端另有限制）。結果在「歷史異動」頁籤。
+8. 查詢中按 **Esc** 可立即中止並解除滑鼠（不會替你按 ERP 的取消）。
 
 ## 品名查詢
 
@@ -92,7 +93,7 @@
 
 - 比照 CYERPAutoInput：程式會自己到 GitHub 找更新的正式 Release（測試包不算），下載並核對 SHA-256 後，在沒有查詢進行中時自動換新版並重新開啟；有工作時改在關閉程式時更新。Web 連線設定、TEMP 與 LOG 會保留。
 - 看得到的更新過程（使用者 2026-10-20，兩個程式相同）：找到新版時主視窗上方出現提示條（轉圈動畫）「發現新版 V…，下載中…」，下載核對完成改為「已下載，程式閒置時會自動更新」；閒置時先跳出置頂倒數視窗，10 秒後自動更新，可按「立即更新」或「稍後再更新」（延後 30 分鐘），倒數中開始工作就取消、等下次閒置。更新時 PowerShell 顯示置中的「正在更新…」視窗與進度條：先備份會被覆蓋的檔案再複製，複製失敗就還原備份。無論成功或失敗都會重新開啟程式；成功時提示條顯示「已更新到 V…」10 秒，失敗時顯示「更新失敗，可能需要手動更新」（可按 ✕ 關閉），8 小時後再自動嘗試。
-- 第一次請從 GitHub Release 手動安裝目前正式版（V1.3.0），之後的正式 Release 會自動更新。
+- 第一次請從 GitHub Release 手動安裝目前正式版（V1.4.3），之後的正式 Release 會自動更新。
 
 ## 庫存盤點（V1.3.0 起）
 
@@ -115,8 +116,8 @@
 - 啟用後程式每 3 秒向 CY Web 領一次查詢工作，用與本機相同的流程查詢並回報；狀態列顯示「Web：已連線／查詢中／連線失敗」。
 - 只回傳約定的欄位（`ItemFieldCatalog`）；失敗只回固定錯誤代碼，不送出本機訊息或路徑。
 - 本機正在查詢時不領工作；Token 被拒時停止連線，需重新設定。
-- 領工作時告訴 CY Web 本程式支援的查詢類型（`ITEM_NO` 商品、`ITEM_NAME` 品名、`CUSTOMER_NO`／`CUSTOMER_NAME` 客戶、`SUPPLIER_NO`／`SUPPLIER_NAME` 廠商、`SALES` 銷貨銷退單、`ORDER` 單筆單據、`PURCHASES` 進貨退貨單、`RECEIVABLE` 未收款、`RESTOCK` 進貨輔助），CY Web 只派這些工作；舊版本程式只會領到商品查詢。
-- 「標準進價」只在 CY Web 工作帶 `includeCost:true`（該員工有「ERP 商品成本」權限）時才送出。
+- 領工作時告訴 CY Web 本程式支援的查詢類型（`ITEM_NO` 商品、`ITEM_NAME` 品名、`CUSTOMER_NO`／`CUSTOMER_NAME` 客戶、`SUPPLIER_NO`／`SUPPLIER_NAME` 廠商、`SALES` 銷貨銷退單、`ORDER` 單筆單據、`PURCHASES` 進貨退貨單、`RECEIVABLE` 未收款、`RESTOCK` 進貨輔助、`STOCKTAKE_SYNC`／`STOCKTAKE_WRITE` 庫存盤點、`ITEM_SYNC` 商品主檔同步），CY Web 只派這些工作；舊版本程式只會領到商品查詢。
+- 商品單頭共 52 欄、庫別 10 欄（V1.4.0 起，`ItemFieldCatalog`，與 CY Web 白名單一致）；其中進價、成本 13 欄只在 CY Web 工作帶 `includeCost:true`（該員工有「ERP 商品成本」權限）時才送出。
 - CY Web 可在工作帶 `includeHistory`、`historyFrom`、`historyTo`（yyyy-MM-dd，可省略）要求歷史異動；回報另含 `batchManaged`、`batches`、`history`（欄位＋列，最多 2,000 列保留最新）。舊版 CY Web 會忽略這些欄位。
 - Contract：chihyuan-web `docs/architecture/ERP_ITEM_QUERY_BRIDGE_CONTRACT.md`。
 
@@ -159,7 +160,7 @@
 
 ## 檔案
 
-- `logs/CYERPAutoQuery_YYYYMMDD.log`：本機 LOG，預設只記錄長度，不記錄品號與欄位內容。
+- `logs/CYERPAutoQuery_YYYYMMDD.log`：本機 LOG，每天一個檔（V1.4.3 起，程式沒重開也會換日），預設只記錄長度，不記錄品號與欄位內容。
 - `config/agent.json`：CY Web 連線設定（Token 已加密，不要複製到其他電腦）。
 - `config/erp.json`：ERP 登入設定（密碼以 Windows DPAPI 加密，不寫入 LOG）。
 - `TEMP/`：ERP 匯出暫存，讀完立即刪除（含成本、庫存金額，不要手動保留）。

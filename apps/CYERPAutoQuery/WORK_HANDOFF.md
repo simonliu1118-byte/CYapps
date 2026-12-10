@@ -1,20 +1,24 @@
 # CYERPAutoQuery Work Handoff
 
-> 更新：2026-10-29。目前正式版 **V1.3.0**（tag `cyerp-auto-query-v1.3.0`）；`VERSION=1.3.1` 為庫存盤點實機修正，待發行；較舊的 Release 已依使用者要求刪除，各版內容在 `CHANGELOG.md`。本文件只描述現況與待辦；規則以根 `REPOSITORY_RULES.md`、`REPO_POLICY.md` 與本專案 `PROJECT_RULES.md` 為準，各版變更見 `CHANGELOG.md`。之後的修改依規則升 Z 或 Build；使用者指示轉交 GPT 時依 `REPOSITORY_RULES.md` §11.4 與 `docs/work-orders/README.md`。
+> 更新：2026-12-10。目前正式版 **V1.4.3**（`VERSION=1.4.3`、`BUILD=0`，tag `cyerp-auto-query-v1.4.3`）；較舊的 Release 由使用者手動刪除，各版內容在 `CHANGELOG.md`。本文件只描述現況與待辦；規則以根 `REPOSITORY_RULES.md`、`REPO_POLICY.md` 與本專案 `PROJECT_RULES.md` 為準。之後的修改依規則升 Z 或 Build；使用者指示轉交 GPT 時依 `REPOSITORY_RULES.md` §11.4 與 `docs/work-orders/README.md`（2.11.0 起禁止多餘的測試與防護）。
 
 ## 現況
 
 - SMART ERP 唯讀查詢工具，本機視窗與 CY Web Agent 共用同一條查詢流程（`MainForm.ExecuteQueryAsync` → `ItemQueryService`），不另寫第二套。
 - 部署在公司伺服器（Windows 工作階段 1），作為 CY Web 的查詢 Agent；開機自動啟動、ERP 沒開時自動開啟並登入，閒置自動關閉。
-- CY Web 端（chihyuan-web，目前 V0.9.43）：ERP 查詢頁（商品、客戶、供應商、進貨輔助、未收款）、排程佇列（每人最多 3 筆）、ERP 關閉／暫停（含「關閉到…」與暫停時加入佇列）；協定見該 repo `docs/architecture/ERP_ITEM_QUERY_BRIDGE_CONTRACT.md`。本程式只依 claim 回應的 `control.holdUntil` 決定暫停期間不開 ERP，暫停中排隊的工作由 CY Web 在暫停結束後才派發。
-- 自動更新只認本專案正式 Release。V1.1.0 Build 3 → V1.2.0 的自動更新已在伺服器實際完成（2026-10-28 LOG）。
+- CY Web 端（chihyuan-web，2026-12-10 約 V0.33.x）：ERP 查詢頁（商品、客戶、供應商、進貨輔助、未收款）、排程佇列、ERP 關閉／暫停、庫存盤點、商品主檔同步（全量 ITEM_SYNC 分頁＋凌晨庫別輪替逐筆 ITEM_NO）；協定見該 repo `docs/architecture/ERP_ITEM_QUERY_BRIDGE_CONTRACT.md`。本程式只依 claim 回應的 `control.holdUntil` 決定暫停期間不開 ERP，暫停中排隊的工作由 CY Web 在暫停結束後才派發。
+- 自動更新只認本專案正式 Release，伺服器已多次自動更新成功（最近到 V1.4.2，2026-12-09 LOG）。
 
-## V1.3.0 — 庫存盤點（已發行，待實機）（[WO-1.3.0](docs/work-orders/WO-1.3.0.md)，[PR #572](https://github.com/simonliu1118-byte/CYapps/pull/572)）
+## 近期版本（細節見 `CHANGELOG.md`）
 
-- GPT 完成後由 Claude 審查並重寫 Win32 點選部分，依據是使用者截圖 104–115，見 `docs/handoff/CYERPAutoQuery-WO-1.3.0-CLAUDE-REVIEW.md` §9。
-- 程式在 `ItemQueryService.Stocktake.cs`（INVR11）與 `ItemQueryService.StocktakeWrite.cs`（INVI14、INVI06）；流程協調在 `StocktakeExecution.cs`。
-- 前置條件是治理 [PR #571](https://github.com/simonliu1118-byte/CYapps/pull/571) 和 CY Web WO-0.9.52 [PR #307](https://github.com/simonliu1118-byte/chihyuan-web/pull/307)。
-- 尚未在實機上跑過（使用者 2026-10-29 同意直接發行）。第一次使用請用一張測試底稿，依序驗證：讀取、單筆寫入、新增批號、確認；失敗看 LOG 裡 OCR 讀到的文字。
+- **V1.3.0～V1.3.1 庫存盤點**（[WO-1.3.0](docs/work-orders/WO-1.3.0.md)）：GPT 實作、Claude 依截圖 104–115 重寫 Win32 點選（審查見 `docs/handoff/CYERPAutoQuery-WO-1.3.0-CLAUDE-REVIEW.md` §9）。V1.3.1 修 INVR11 開兩次與「欄位資訊」連點造成報表程式 Access violation。**還沒有完整的實機寫回紀錄**；第一次寫回請用測試底稿。
+- **V1.3.2 進貨輔助依單位分開**：RESTOCK 改以「品號＋單位」分組，另帶 `stockUnit`（使用者 2026-12-07）。
+- **V1.4.0～V1.4.2 商品主檔同步**：新增 `ITEM_SYNC`（codes 1～100 個，或 codeFrom／codeTo 範圍）。ITEM_NO 與 ITEM_SYNC 共用單頭 52 欄、庫別 10 欄。「轉出全部」受「總資料筆數限制」500 筆限制（使用者匯出檔 2026-12-09），所以範圍查詢一頁對應 ERP 一批，滿 500 就 `truncated`，由網站接續。2026-12-09 全量 8 頁成功。
+- **V1.4.3 庫別輪替修正**（2026-12-10 LOG）：沒有庫別的品號沒有「單身」頁籤，改為只匯出單頭；INVQ01「沒有任何符合的資料」改為按 OK、當作沒有批號（原本視窗沒關，後面 161 筆全被擋住）；LOG 每天換新檔。
+
+## 待辦
+
+- **下次改版一起做**（使用者 2026-12-10）：自動刪除 `logs` 內 14 天前的 `CYERPAutoQuery_*.log`（啟動時與每日換檔時）。使用者交代先不做，等下次改版。
 
 ## 功能與實機紀錄（2026-10-28 整理）
 
@@ -29,7 +33,10 @@
 | 單筆銷貨／銷退單 | COPR15／COPR16 | `ORDER` | 文件無實機紀錄 |
 | 進貨退貨單 | PURR18／PURR22 | `PURCHASES` | 使用者 2026-10-28 確認正常 |
 | 未收款 | ACRR18 | `RECEIVABLE` | 伺服器正常（2026-10-28：全部客戶 131 張結帳單） |
-| 進貨輔助 | COPR15／COPR16＋INVI02 批次 | `RESTOCK` | 伺服器正常（2026-10-28：2 天 217 個品號，約 2 分 15 秒；V1.1.0 Build 2 為 6 分半） |
+| 進貨輔助 | COPR15／COPR16＋INVI02 批次 | `RESTOCK` | 伺服器正常（2026-10-28：2 天 217 個品號，約 2 分 15 秒）；V1.3.2 依單位分開後待觀察 |
+| 商品主檔同步（全量） | INVI02 資料瀏覽轉出全部 | `ITEM_SYNC` | V1.4.2 全量 8 頁成功（2026-12-09 台北 02:30～02:47） |
+| 庫別輪替（逐筆） | INVI02＋INVQ01 | `ITEM_NO` | V1.4.2 平均 7.3 秒／筆；沒有庫別、沒有批號的品號失敗，V1.4.3 修正待觀察 |
+| 庫存盤點 | INVR11、INVI14、INVI06 | `STOCKTAKE_SYNC`／`STOCKTAKE_WRITE` | 讀取曾跑到「欄位資訊」（V1.3.0 卡住，V1.3.1 修正）；寫回未實測 |
 | 自動登入、閒置關閉 | ERP 登入畫面 | — | 自動登入正常；作業閒置 10 分鐘關閉正常（2026-10-28 LOG） |
 | CY Web 關閉／暫停 | — | claim `control` | 立即關閉、關閉 15 分鐘正常（使用者 2026-10-28）；強制關閉未遇到 |
 | 自動更新 | GitHub Release | — | V1.1.0 Build 3 → V1.2.0 正常（2026-10-28 LOG） |
@@ -38,6 +45,8 @@
 
 ## 待實機確認
 
+- V1.4.3：庫別輪替時，沒有庫別的品號回傳 `warehouses=[]`（LOG `no export tab=單身`）、沒有批號的品號 LOG `invq01: no data`。
+- 庫存盤點：INVR11 讀取（「欄位資訊」N→Y）、INVI14 單筆寫入、INVI06 新增批號與確認。
 - V1.2.1：COPI01 找 Ribbon「Excel」，LOG 應為 `clicked Excel in group=Excel`；若仍出現 `whole Ribbon OCR failed`，看之後的逐群組結果。
 - ERP 人數已滿（LOG `ERP 人數已滿`）、強制關閉 ERP（LOG `ERP window owner`／`ERP process closed`）、閒置登出授權訊息（LOG `licence`）：遇到時對照 LOG，不刻意製造。
 - 單筆銷貨／銷退單（`ORDER`，未收款憑證另開視窗）。
@@ -46,8 +55,8 @@
 
 ## 程式結構
 
-- **查詢流程 owner**：`ItemQueryService`（品號、品名、INVQ01、建立作業共用流程）；`.Sales`（COPR15／COPR16、單筆單據）、`.Purchases`（PURR18／PURR22）、`.Receivables`（ACRR18）、`.Restock`（進貨輔助）、`.Login`（自動登入、閒置關閉、無回應重開）。
-- **純規則／解析（有單元測試）**：`Invi02Layout`（含 `ItemCodeRules`、`TabStrip`）、`Invq01Layout`、`ItemNameSearch`（含 `ItemCodeConditions`）、`PartyQuery`（COPI01／PURI01）、`SalesOrderQuery`、`PurchaseQuery`、`ReceivableQuery`、`RestockQuery`、`ErpReport`、`ErpForm`、`ItemQueryModels`、`ItemFieldCatalog`（唯一欄位清單，也是 Web 白名單）、`XlsxReader`、`UpdateCheck`。
+- **查詢流程 owner**：`ItemQueryService`（品號、品名、INVQ01、建立作業共用流程）；`.Sales`（COPR15／COPR16、單筆單據）、`.Purchases`（PURR18／PURR22）、`.Receivables`（ACRR18）、`.Restock`（進貨輔助）、`.Stocktake`／`.StocktakeWrite`（庫存盤點 INVR11／INVI14／INVI06）、`ItemQueryService.SyncItemsAsync`（商品主檔同步）、`.Login`（自動登入、閒置關閉、無回應重開）。
+- **純規則／解析（有單元測試）**：`Invi02Layout`（含 `ItemCodeRules`、`TabStrip`）、`Invq01Layout`、`ItemNameSearch`（含 `ItemCodeConditions`）、`PartyQuery`（COPI01／PURI01）、`SalesOrderQuery`、`PurchaseQuery`、`ReceivableQuery`、`RestockQuery`、`StocktakeQuery`／`StocktakeExecution`（盤點）、`ErpReport`、`ErpForm`、`ItemQueryModels`、`ItemFieldCatalog`（唯一欄位清單，也是 Web 白名單）、`XlsxReader`、`UpdateCheck`。
 - **CY Web Agent**：`ErpAgentProtocol`（查詢類型、回報格式）、`ErpAgent`（claim／complete／progress 迴圈）、`ErpAgentSettings`／`ErpAgentSettingsForm`（DPAPI Token）。
 - **設定與更新**：`ErpLoginSettings`／`ErpLoginSettingsForm`、`StartupRegistration`、`AppUpdater`、`UpdateVisuals`、`MainForm.Update`、`AppVersionInfo`。
 - **畫面**：`MainForm`（`.Erp`、`.Purchases`、`.Update`）、`OrderDetailForm`（未收款憑證另開視窗）。
