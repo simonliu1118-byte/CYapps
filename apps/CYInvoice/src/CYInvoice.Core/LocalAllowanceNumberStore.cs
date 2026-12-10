@@ -14,6 +14,11 @@ public sealed record LocalAllowanceReservation(
     string WorkItemId, string AllowanceNumber, string PayloadJson, string Status, int Sequence,
     string ApproverEmployeeNo, DateTimeOffset ApprovedAtUtc);
 
+// Durable POST history of one numbered attempt (see LedgerCreateSql).
+public sealed record LocalAllowancePostState(
+    DateTimeOffset? LastPostUtc, int? LastResponseCode, bool PendingPost, bool UncertainPost,
+    string ClosedReason = "");
+
 public sealed class LocalAllowanceNumberStore
 {
     private readonly string databasePath;
@@ -26,32 +31,77 @@ public sealed class LocalAllowanceNumberStore
             throw new FileNotFoundException("Initialize CYInvoice SQLite before allocating allowances", databasePath);
     }
 
+
+    // V3.3 ledger shape. 'returned' = AMEGO definitively refused the approved
+    // request (or the original invoice can no longer be allowed) and the Local
+    // application was closed; the number is never reused. The post_* columns
+    // persist what the one-shot owner needs after a restart: when the last POST
+    // left, what AMEGO answered (NULL = no readable answer), whether a POST of
+    // this number is still unanswered, and whether ANY POST of this number
+    // ended without a definite "not created" answer (a later 4040161 may then
+    // be our own allowance and must be read back).
+    private static string LedgerCreateSql(string table, bool ifNotExists) => $"""
+        CREATE TABLE {(ifNotExists ? "IF NOT EXISTS " : "")}{table} (
+            seller_invoice TEXT NOT NULL,
+            environment TEXT NOT NULL,
+            allowance_date TEXT NOT NULL,
+            sequence INTEGER NOT NULL,
+            allowance_number TEXT NOT NULL,
+            work_item_id TEXT NOT NULL,
+            attempt INTEGER NOT NULL,
+            template_json TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            status TEXT NOT NULL CHECK(status IN
+                ('reserved','sending','occupied_external','confirmed','returned')),
+            created_utc TEXT NOT NULL,
+            approver_employee_no TEXT NOT NULL,
+            approved_at_utc TEXT NOT NULL,
+            last_post_utc TEXT NOT NULL DEFAULT '',
+            last_response_code INTEGER,
+            pending_post INTEGER NOT NULL DEFAULT 0,
+            uncertain_post INTEGER NOT NULL DEFAULT 0,
+            closed_reason TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (seller_invoice, environment, allowance_date, sequence),
+            UNIQUE (seller_invoice, environment, work_item_id, attempt),
+            UNIQUE (seller_invoice, environment, allowance_number)
+        );
+        """;
+
+    // Idempotent forward migration of a pre-V3.3 ledger: the status CHECK cannot
+    // be altered in place, so the table is rebuilt once (copy, drop, rename).
+    // Old rows stay readable. A legacy sending/confirmed row never recorded its
+    // POST outcome, so it is marked uncertain: a collision must be read back.
+    private static void MigrateLedger(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        using var inspect = connection.CreateCommand();
+        inspect.Transaction = transaction;
+        inspect.CommandText = "SELECT sql FROM sqlite_master WHERE type='table' AND name='allowance_number_ledger'";
+        var definition = inspect.ExecuteScalar() as string ?? string.Empty;
+        if (definition.Contains("closed_reason", StringComparison.Ordinal)) return;
+        using var rebuild = connection.CreateCommand();
+        rebuild.Transaction = transaction;
+        rebuild.CommandText = LedgerCreateSql("allowance_number_ledger_v33", ifNotExists: false) + """
+            INSERT INTO allowance_number_ledger_v33
+                (seller_invoice,environment,allowance_date,sequence,allowance_number,work_item_id,
+                 attempt,template_json,payload_json,status,created_utc,approver_employee_no,
+                 approved_at_utc,uncertain_post)
+            SELECT seller_invoice,environment,allowance_date,sequence,allowance_number,work_item_id,
+                 attempt,template_json,payload_json,status,created_utc,approver_employee_no,
+                 approved_at_utc,CASE WHEN status IN ('sending','confirmed') THEN 1 ELSE 0 END
+            FROM allowance_number_ledger;
+            DROP TABLE allowance_number_ledger;
+            ALTER TABLE allowance_number_ledger_v33 RENAME TO allowance_number_ledger;
+            """;
+        rebuild.ExecuteNonQuery();
+    }
+
     internal static void EnsureSchema(SqliteConnection connection, SqliteTransaction transaction)
     {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = """
-            CREATE TABLE IF NOT EXISTS allowance_number_ledger (
-                seller_invoice TEXT NOT NULL,
-                environment TEXT NOT NULL,
-                allowance_date TEXT NOT NULL,
-                sequence INTEGER NOT NULL,
-                allowance_number TEXT NOT NULL,
-                work_item_id TEXT NOT NULL,
-                attempt INTEGER NOT NULL,
-                template_json TEXT NOT NULL,
-                payload_json TEXT NOT NULL,
-                status TEXT NOT NULL CHECK(status IN
-                    ('reserved','sending','occupied_external','confirmed')), 
-                created_utc TEXT NOT NULL,
-                approver_employee_no TEXT NOT NULL,
-                approved_at_utc TEXT NOT NULL,
-                PRIMARY KEY (seller_invoice, environment, allowance_date, sequence),
-                UNIQUE (seller_invoice, environment, work_item_id, attempt),
-                UNIQUE (seller_invoice, environment, allowance_number)
-            );
-            """;
+        command.CommandText = LedgerCreateSql("allowance_number_ledger", ifNotExists: true);
         command.ExecuteNonQuery();
+        MigrateLedger(connection, transaction);
         // This table records an exact official-number readback, NOT
         // proof that this application's HTTP POST created the allowance.
         // It is part of the existing Local SQLite database, not a second
@@ -330,8 +380,106 @@ public sealed class LocalAllowanceNumberStore
         return Convert.ToInt32(sql.ExecuteScalar());
     }
 
-    public void MarkSending(string sellerInvoice, string environment, LocalAllowanceReservation reservation) =>
-        Move(sellerInvoice, environment, reservation, "reserved", "sending");
+    // The first POST of this number is recorded together with the move, before
+    // the HTTP call leaves.
+    public void MarkSending(string sellerInvoice, string environment, LocalAllowanceReservation reservation,
+        DateTimeOffset? at = null) =>
+        Move(sellerInvoice, environment, reservation, "reserved", "sending", postAt: at ?? DateTimeOffset.UtcNow);
+
+    public LocalAllowancePostState GetPostState(string sellerInvoice, string environment,
+        LocalAllowanceReservation reservation)
+    {
+        ArgumentNullException.ThrowIfNull(reservation);
+        using var connection = Open();
+        using var query = connection.CreateCommand();
+        query.CommandText = """
+            SELECT last_post_utc, last_response_code, pending_post, uncertain_post, closed_reason
+            FROM allowance_number_ledger
+            WHERE seller_invoice=$seller AND environment=$env AND work_item_id=$work
+              AND allowance_number=$number
+            """;
+        query.Parameters.AddWithValue("$seller", Require(sellerInvoice, nameof(sellerInvoice)));
+        query.Parameters.AddWithValue("$env", Require(environment, nameof(environment)));
+        query.Parameters.AddWithValue("$work", reservation.WorkItemId);
+        query.Parameters.AddWithValue("$number", reservation.AllowanceNumber);
+        using var reader = query.ExecuteReader();
+        if (!reader.Read()) throw new InvalidOperationException("找不到本機原折讓配號紀錄");
+        var posted = reader.GetString(0);
+        return new LocalAllowancePostState(
+            posted.Length == 0 ? null : DateTimeOffset.Parse(posted, CultureInfo.InvariantCulture),
+            reader.IsDBNull(1) ? null : reader.GetInt32(1),
+            reader.GetInt64(2) != 0, reader.GetInt64(3) != 0, reader.GetString(4));
+    }
+
+    // Same number, another POST. AMEGO refuses a duplicate number (4040161), so
+    // this can never create a second allowance. Committed before the HTTP call;
+    // an earlier POST that never got an answer is remembered as uncertain.
+    internal void BeginRepost(string sellerInvoice, string environment,
+        LocalAllowanceReservation reservation, DateTimeOffset at) =>
+        UpdatePostState(sellerInvoice, environment, reservation, """
+            uncertain_post=CASE WHEN pending_post=1 THEN 1 ELSE uncertain_post END,
+            last_post_utc=$at, last_response_code=NULL, pending_post=1
+            """, at, null);
+
+    // code NULL = no readable answer. 0 = accepted but not yet proven; both stay
+    // uncertain forever (a later collision must read the number back first).
+    internal void RecordPostResponse(string sellerInvoice, string environment,
+        LocalAllowanceReservation reservation, int? code) =>
+        UpdatePostState(sellerInvoice, environment, reservation, """
+            last_response_code=$code, pending_post=0,
+            uncertain_post=CASE WHEN $code IS NULL OR $code=0 THEN 1 ELSE uncertain_post END
+            """, null, code);
+
+    private void UpdatePostState(string sellerInvoice, string environment,
+        LocalAllowanceReservation reservation, string assignments, DateTimeOffset? at, int? code)
+    {
+        ArgumentNullException.ThrowIfNull(reservation);
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            UPDATE allowance_number_ledger SET {assignments}
+            WHERE seller_invoice=$seller AND environment=$env AND work_item_id=$work
+              AND allowance_number=$number AND payload_json=$payload AND status='sending'
+            """;
+        command.Parameters.AddWithValue("$seller", Require(sellerInvoice, nameof(sellerInvoice)));
+        command.Parameters.AddWithValue("$env", Require(environment, nameof(environment)));
+        command.Parameters.AddWithValue("$work", reservation.WorkItemId);
+        command.Parameters.AddWithValue("$number", reservation.AllowanceNumber);
+        command.Parameters.AddWithValue("$payload", reservation.PayloadJson);
+        if (at is not null)
+            command.Parameters.AddWithValue("$at", at.Value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+        if (assignments.Contains("$code", StringComparison.Ordinal))
+            command.Parameters.AddWithValue("$code", (object?)code ?? DBNull.Value);
+        if (command.ExecuteNonQuery() != 1)
+            throw new InvalidOperationException("折讓配號狀態已改變，不能保存送出紀錄");
+    }
+
+    // The approved request is closed: AMEGO refused it for good, or the original
+    // invoice can no longer be allowed. The number stays used and is never reused.
+    public void MarkReturned(string sellerInvoice, string environment,
+        LocalAllowanceReservation reservation, string reason, int? code)
+    {
+        ArgumentNullException.ThrowIfNull(reservation);
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE allowance_number_ledger
+            SET status='returned', closed_reason=$reason, pending_post=0,
+                last_response_code=COALESCE($code,last_response_code)
+            WHERE seller_invoice=$seller AND environment=$env AND work_item_id=$work
+              AND allowance_number=$number AND payload_json=$payload
+              AND status IN ('reserved','sending','occupied_external')
+            """;
+        command.Parameters.AddWithValue("$reason", reason ?? string.Empty);
+        command.Parameters.AddWithValue("$code", (object?)code ?? DBNull.Value);
+        command.Parameters.AddWithValue("$seller", Require(sellerInvoice, nameof(sellerInvoice)));
+        command.Parameters.AddWithValue("$env", Require(environment, nameof(environment)));
+        command.Parameters.AddWithValue("$work", reservation.WorkItemId);
+        command.Parameters.AddWithValue("$number", reservation.AllowanceNumber);
+        command.Parameters.AddWithValue("$payload", reservation.PayloadJson);
+        if (command.ExecuteNonQuery() != 1)
+            throw new InvalidOperationException("折讓配號狀態已改變，不能退回結案");
+    }
 
     // Caller may invoke this only for the actual FIRST g0401 response explicitly
     // rejecting this number; any uncertain prior attempt must be reconciled.
@@ -404,7 +552,7 @@ public sealed class LocalAllowanceNumberStore
 
     private void Move(string sellerInvoice, string environment,
         LocalAllowanceReservation reservation, string from, string to,
-        int? confirmedRejectionCode = null)
+        int? confirmedRejectionCode = null, DateTimeOffset? postAt = null)
     {
         ArgumentNullException.ThrowIfNull(reservation);
         using var connection = Open();
@@ -413,11 +561,16 @@ public sealed class LocalAllowanceNumberStore
         command.Transaction = transaction;
         if (from == "reserved") RequireOpenWorkItem(connection, transaction, reservation.WorkItemId);
         command.CommandText = """
-            UPDATE allowance_number_ledger SET status=$to
+            UPDATE allowance_number_ledger SET status=$to,
+                last_post_utc=CASE WHEN $post<>'' THEN $post ELSE last_post_utc END,
+                last_response_code=CASE WHEN $post<>'' THEN NULL ELSE last_response_code END,
+                pending_post=CASE WHEN $post<>'' THEN 1 ELSE pending_post END
             WHERE seller_invoice=$seller AND environment=$environment
               AND work_item_id=$work AND allowance_number=$number
               AND payload_json=$payload AND status=$from;
             """;
+        command.Parameters.AddWithValue("$post", postAt is null ? "" :
+            postAt.Value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
         command.Parameters.AddWithValue("$to", to);
         command.Parameters.AddWithValue("$from", from);
         command.Parameters.AddWithValue("$seller", Require(sellerInvoice, nameof(sellerInvoice)));

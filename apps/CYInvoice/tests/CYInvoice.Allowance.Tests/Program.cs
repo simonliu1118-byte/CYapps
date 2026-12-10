@@ -11,12 +11,15 @@ var tests = new (string Name, Func<Task> Run)[]
 {
     ("Local g0501 signed transport never retries, and exact status decoder fails closed", TestG0501TransportAsync),
     ("Local g0501 approval, durable claim, lost reply, restart and official observation", TestLocalVoidLifecycleAsync),
-    ("Local g0501 safe retry is bounded, backed off, and original-number readback completes", TestLocalVoidSafeRetryAsync),
+    ("Local g0501 safe retry has no attempt cap, is spaced 60 s, and original-number readback completes", TestLocalVoidSafeRetryAsync),
     ("Local g0501 one supervisor confirmation closes on official proof", TestLocalOneClickVoidAsync),
-    ("Local g0501 rejects wrong manager, expiry, changed official and revoked manager", TestLocalVoidPreconditionsAsync),
+    ("Local g0501 approval is the single decision: manager, credential and official changes do not block", TestLocalVoidPreconditionsAsync),
     ("Local g0501 concurrent sends and cancellation race permit at most one POST", TestLocalVoidRacesAsync),
     ("Local g0501 failed result audit retains permanent claim", TestLocalVoidAuditFailureAsync),
-    ("Local g0501 changed draft, cancellation and account scope cannot claim", TestLocalVoidScopeAsync),
+    ("Local g0501 AMEGO dispositions: wait, configuration, already voided, status follow", TestLocalVoidDispositionsAsync),
+    ("Local g0501 refusal or missing allowance returns, closes and records an upload problem", TestLocalVoidReturnedClosesWithUploadProblemAsync),
+    ("V3.3 Local ledger and void schema migrate idempotently and keep old rows", () => RunSync(TestBusinessSchemaV33Migration)),
+    ("Local g0501 cancellation and account scope cannot claim", TestLocalVoidScopeAsync),
     ("current Local owner resumes its original approval despite historical Cloud settings", TestLocalVoidModeHandoffFenceAsync),
     ("Local g0501 original-number fence blocks competing issue IDs", TestLocalVoidCompetingIssueAsync),
     ("Local g0501 retention preserves pending and audit while pruning unrelated history", TestLocalVoidRetentionAsync),
@@ -148,17 +151,18 @@ static async Task TestLocalVoidSafeRetryAsync()
     await ApproveApiVoidAsync(setup,issue,api);var current=setup.Workflow.LocalApprovalFor(issue)!.ExpiresUtc;
     api.LoseReply=true;
     var worker=new EmployeeAllowanceVoidWorkflowService(setup.Repository,now:()=>current,allowanceGateway:api);
-    for(var i=1;i<=3;i++)
+    // No attempt cap: five lost replies in a row keep sending, but never faster than 60 s apart.
+    for(var i=1;i<=5;i++)
     {
         await worker.ExecuteApprovedLocalVoidAsync(issue);Equal(i,api.PostCalls);
-        await worker.ExecuteApprovedLocalVoidAsync(issue);Equal(i,api.PostCalls); // Within backoff: readback only.
-        current=current.AddSeconds(61);
+        current=current.AddSeconds(59);
+        await worker.ExecuteApprovedLocalVoidAsync(issue);Equal(i,api.PostCalls); // Within 60 s: readback only.
+        current=current.AddSeconds(2);
     }
-    await worker.ExecuteApprovedLocalVoidAsync(issue);Equal(3,api.PostCalls);
-    Equal(1,new InvoiceWorkQueue(setup.Repository).Load().UploadIssues.Count(i=>i.Id==issue.Id));
+    Equal(1,UnresolvedAllowanceVoidIssues(setup.Repository).Count);
     using var db=OpenVoidDatabase(setup.Repository);using var query=db.CreateCommand();query.CommandText="SELECT COUNT(*) FROM allowance_void_local_attempts";
-    Equal(3L,Convert.ToInt64(query.ExecuteScalar()));
-    api.Status=new("ALW-001","D0501",99);await worker.ExecuteApprovedLocalVoidAsync(issue);Equal(3,api.PostCalls);
+    Equal(5L,Convert.ToInt64(query.ExecuteScalar()));
+    api.Status=new("ALW-001","D0501",99);await worker.ExecuteApprovedLocalVoidAsync(issue);Equal(5,api.PostCalls);
     Equal(0,UnresolvedAllowanceVoidIssues(setup.Repository).Count);
 }
 
@@ -220,15 +224,13 @@ static async Task TestLocalVoidPreconditionsAsync()
     await ThrowsAsync<InvalidOperationException>(()=>setup.Workflow.ApproveLocalVoidAsync(issue,"2000","AdminPass1",preview.OfficialSnapshotHash,api));
     api.Official=valid;
     await ApproveApiVoidAsync(setup,issue,api);
-    // No 15-minute approval lease remains; the original manager must
-    // remain enabled and authorized and the original official evidence must match.
+    // Approval is the single decision: a changed official record, a disabled manager
+    // or a changed credential after approval must not stop the approved void.
     api.Official=valid with {TaxAmount="6"};
-    await ThrowsAsync<InvalidOperationException>(()=>setup.Workflow.ExecuteApprovedLocalVoidAsync(issue,api));
-    api.Official=valid;
-    api.OnQuery=()=>setup.Repository.Employees.SetEnabled("0001","2000",false);
-    await ThrowsAsync<UnauthorizedAccessException>(()=>setup.Workflow.ExecuteApprovedLocalVoidAsync(issue,api));
-    Equal(0,api.PostCalls);
-    Equal(false,setup.Workflow.LocalApprovalFor(issue)!.Claimed);
+    setup.Repository.Employees.SetEnabled("0001","2000",false);
+    var result=await setup.Workflow.ExecuteApprovedLocalVoidAsync(issue,api);
+    Equal(1,api.PostCalls);
+    Equal(false,result.OfficialVoidObserved);
 
     using var expiredTemporary = new TemporaryDirectory("g0501-no-15min");
     var delayed = await CreateApiVoidAsync(expiredTemporary.Path);
@@ -252,14 +254,177 @@ static async Task TestLocalVoidRacesAsync()
         try {await setup.Workflow.ExecuteApprovedLocalVoidAsync(issue,api); return true;}
         catch(InvalidOperationException){return false;}
     }
-    var results=await Task.WhenAll(TrySend(),TrySend());
-    Equal(1,results.Count(x=>x)); Equal(1,api.PostCalls);
+    await Task.WhenAll(TrySend(),TrySend());
+    Equal(1,api.PostCalls); // The second caller sees the 60 s spacing and waits.
     using var cancelTemporary=new TemporaryDirectory("g0501-cancel-race");
     var cancel=await CreateApiVoidAsync(cancelTemporary.Path);
     await ApproveApiVoidAsync(cancel.Setup,cancel.Issue,cancel.Api);
-    cancel.Api.OnQuery=()=>cancel.Setup.Workflow.CancelManualReview(cancel.Issue,"2000","AdminPass1","合成退回原因");
+    cancel.Api.OnStatus=()=>cancel.Setup.Workflow.CancelManualReview(cancel.Issue,"2000","AdminPass1","合成退回原因");
     await ThrowsAsync<InvalidOperationException>(()=>cancel.Setup.Workflow.ExecuteApprovedLocalVoidAsync(cancel.Issue,cancel.Api));
     Equal(0,cancel.Api.PostCalls);
+}
+
+static async Task TestLocalVoidDispositionsAsync()
+{
+    // 4050131 / 4050141 are "wait"; the same number is sent again 60 s later without a cap.
+    foreach(var wait in new[]{4050131,4050141})
+    {
+        using var temporary=new TemporaryDirectory("g0501-wait-"+wait);var (setup,issue,api)=await CreateApiVoidAsync(temporary.Path);
+        await ApproveApiVoidAsync(setup,issue,api);var current=DateTimeOffset.UtcNow;
+        var worker=new EmployeeAllowanceVoidWorkflowService(setup.Repository,now:()=>current,allowanceGateway:api);
+        for(var i=1;i<=4;i++)
+        {
+            api.VoidCodes.Enqueue(wait);
+            var r=await worker.ExecuteApprovedLocalVoidAsync(issue);
+            Equal(i,api.PostCalls);Equal(false,r.OfficialVoidObserved);
+            Equal(true,r.Message.Contains("光貿回覆 "+wait));
+            current=current.AddSeconds(61);
+        }
+        Equal(1,UnresolvedAllowanceVoidIssues(setup.Repository).Count);
+    }
+    // Configuration codes are a problem but the same number is sent again later.
+    {
+        using var temporary=new TemporaryDirectory("g0501-config");var (setup,issue,api)=await CreateApiVoidAsync(temporary.Path);
+        await ApproveApiVoidAsync(setup,issue,api);var current=DateTimeOffset.UtcNow;
+        var worker=new EmployeeAllowanceVoidWorkflowService(setup.Repository,now:()=>current,allowanceGateway:api);
+        api.VoidCodes.Enqueue(12);
+        var r=await worker.ExecuteApprovedLocalVoidAsync(issue);
+        Equal(false,r.OfficialVoidObserved);Equal(true,r.Message.Contains("光貿回覆 12"));
+        current=current.AddSeconds(61);
+        await worker.ExecuteApprovedLocalVoidAsync(issue);
+        Equal(2,api.PostCalls);Equal(1,UnresolvedAllowanceVoidIssues(setup.Repository).Count);
+    }
+    // 4050132 means AMEGO already voided it: completed.
+    {
+        using var temporary=new TemporaryDirectory("g0501-already");var (setup,issue,api)=await CreateApiVoidAsync(temporary.Path);
+        await ApproveApiVoidAsync(setup,issue,api);
+        api.VoidCodes.Enqueue(4050132);
+        var r=await setup.Workflow.ExecuteApprovedLocalVoidAsync(issue,api);
+        Equal(true,r.OfficialVoidObserved);Equal(0,UnresolvedAllowanceVoidIssues(setup.Repository).Count);
+    }
+    // Accepted (0) follows AMEGO status: pending, then 91 is a problem, then D0501/99 completes.
+    {
+        using var temporary=new TemporaryDirectory("g0501-follow");var (setup,issue,api)=await CreateApiVoidAsync(temporary.Path);
+        await ApproveApiVoidAsync(setup,issue,api);
+        var sent=await setup.Workflow.ExecuteApprovedLocalVoidAsync(issue,api);
+        Equal(false,sent.OfficialVoidObserved);Equal(1,api.PostCalls);
+        api.Status=new("ALW-001","D0501",1);
+        var pending=await setup.Workflow.ExecuteApprovedLocalVoidAsync(issue,api);
+        Equal(false,pending.OfficialVoidObserved);Equal(1,api.PostCalls);
+        api.Status=new("ALW-001","D0501",91);
+        var failed=await setup.Workflow.ExecuteApprovedLocalVoidAsync(issue,api);
+        Equal(false,failed.OfficialVoidObserved);Equal(true,failed.Message.Contains("上傳財政部失敗"));Equal(1,api.PostCalls);
+        api.Status=new("ALW-001","D0501",99);
+        Equal(true,(await setup.Workflow.ExecuteApprovedLocalVoidAsync(issue,api)).OfficialVoidObserved);
+        Equal(0,UnresolvedAllowanceVoidIssues(setup.Repository).Count);
+    }
+}
+
+static async Task TestLocalVoidReturnedClosesWithUploadProblemAsync()
+{
+    foreach(var scenario in new[]{"refused","not_found"})
+    {
+        using var temporary=new TemporaryDirectory("g0501-return-"+scenario);var (setup,issue,api)=await CreateApiVoidAsync(temporary.Path);
+        await ApproveApiVoidAsync(setup,issue,api);
+        if(scenario=="refused")api.VoidCodes.Enqueue(4050135); else api.Status=new("ALW-001","NOT_FOUND",-1);
+        var result=await setup.Workflow.ExecuteApprovedLocalVoidAsync(issue,api);
+        Equal(false,result.OfficialVoidObserved);
+        Equal(scenario=="refused"?1:0,api.PostCalls);
+        // The void application is closed and the lock is released ...
+        Equal(0,UnresolvedAllowanceVoidIssues(setup.Repository).Count);
+        // ... and exactly one 上傳問題 stays until an admin closes it.
+        var returned=new InvoiceSyncIssueStore(setup.Repository.DataDirectory)
+            .Unresolved(Environments.Test+"|"+AmegoDefaults.TestInvoice)
+            .Where(i=>i.IssueType==InvoiceSyncIssueTypes.AllowanceVoidSystemReturned).ToArray();
+        Equal(1,returned.Length);
+        Equal(true,returned[0].Message.Contains(scenario=="refused"?"光貿拒絕，系統已退回結案：光貿回覆 4050135":"光貿查無此折讓單"));
+        Equal(true,returned[0].Message.Contains("請確認後結案"));
+        // A new application for the same allowance can be created again.
+        await setup.Workflow.SubmitAsync(setup.Record,"ALW-001","3015","Employee1","重新申請作廢");
+        Equal(1,UnresolvedAllowanceVoidIssues(setup.Repository).Count);
+        // The existing generic close path resolves the problem.
+        new InvoiceSyncIssueStore(setup.Repository.DataDirectory).Resolve(returned[0].Id,DateTimeOffset.UtcNow);
+        Equal(0,new InvoiceSyncIssueStore(setup.Repository.DataDirectory)
+            .Unresolved(Environments.Test+"|"+AmegoDefaults.TestInvoice)
+            .Count(i=>i.IssueType==InvoiceSyncIssueTypes.AllowanceVoidSystemReturned));
+    }
+}
+
+static void TestBusinessSchemaV33Migration()
+{
+    using var temporary=new TemporaryDirectory("v33-migration");
+    SqliteBootstrapper.EnsureMigrated(temporary.Path);
+    var path=Path.Combine(temporary.Path,SqliteBootstrapper.DatabaseFileName);
+    using(var db=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{DataSource=path,Pooling=false}.ToString()))
+    {
+        db.Open();
+        using var sql=db.CreateCommand();
+        // Rebuild the pre-V3.3 shapes (ledger status CHECK, attempt cap, observation kinds).
+        sql.CommandText="""
+            PRAGMA foreign_keys=OFF;
+            DROP TABLE allowance_number_ledger;
+            CREATE TABLE allowance_number_ledger (
+                seller_invoice TEXT NOT NULL, environment TEXT NOT NULL, allowance_date TEXT NOT NULL,
+                sequence INTEGER NOT NULL, allowance_number TEXT NOT NULL, work_item_id TEXT NOT NULL,
+                attempt INTEGER NOT NULL, template_json TEXT NOT NULL, payload_json TEXT NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('reserved','sending','occupied_external','confirmed')),
+                created_utc TEXT NOT NULL, approver_employee_no TEXT NOT NULL, approved_at_utc TEXT NOT NULL,
+                PRIMARY KEY (seller_invoice, environment, allowance_date, sequence),
+                UNIQUE (seller_invoice, environment, work_item_id, attempt),
+                UNIQUE (seller_invoice, environment, allowance_number));
+            INSERT INTO allowance_number_ledger VALUES
+              ('S','test','20260101',1,'A20260101001','w1',1,'{}','{}','sending','2026-01-01T00:00:00Z','2000','2026-01-01T00:00:00Z'),
+              ('S','test','20260101',2,'A20260101002','w2',1,'{}','{}','confirmed','2026-01-01T00:00:00Z','2000','2026-01-01T00:00:00Z'),
+              ('S','test','20260101',3,'A20260101003','w3',1,'{}','{}','reserved','2026-01-01T00:00:00Z','2000','2026-01-01T00:00:00Z');
+            DROP TRIGGER IF EXISTS allowance_void_local_no_issue_close;
+            DROP TABLE allowance_void_local_attempts;
+            DROP TABLE allowance_void_local_observations;
+            DROP TABLE allowance_void_local_claims;
+            CREATE TABLE allowance_void_local_claims (
+                account_key TEXT NOT NULL, allowance_number TEXT NOT NULL,
+                approval_id TEXT NOT NULL UNIQUE REFERENCES allowance_void_local_approvals(approval_id),
+                issue_id INTEGER NOT NULL UNIQUE REFERENCES sync_issues(local_id), claimed_utc TEXT NOT NULL,
+                PRIMARY KEY(account_key,allowance_number));
+            CREATE TABLE allowance_void_local_attempts (
+                approval_id TEXT NOT NULL, attempt INTEGER NOT NULL CHECK(attempt BETWEEN 1 AND 3),
+                started_utc TEXT NOT NULL, response_kind TEXT NOT NULL DEFAULT 'unknown',
+                provider_code INTEGER, PRIMARY KEY(approval_id,attempt));
+            CREATE TABLE allowance_void_local_observations (
+                audit_id INTEGER PRIMARY KEY AUTOINCREMENT, approval_id TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN ('accepted_unconfirmed','rejected_unconfirmed',
+                    'unknown_result','official_void_observed_unattributed','official_void_unconfirmed')),
+                snapshot_hash TEXT NOT NULL, actor_employee_no TEXT NOT NULL, observed_utc TEXT NOT NULL);
+            INSERT INTO allowance_void_local_approvals VALUES('a1',1,'acct','ALW-1',replace(hex(zeroblob(32)),'0','a'),
+                replace(hex(zeroblob(32)),'0','b'),'2000','2026-01-01T00:00:00Z','2026-01-02T00:00:00Z');
+            INSERT INTO allowance_void_local_attempts(approval_id,attempt,started_utc) VALUES('a1',1,'2026-01-01T00:00:00Z');
+            INSERT INTO allowance_void_local_observations(approval_id,kind,snapshot_hash,actor_employee_no,observed_utc)
+                VALUES('a1','unknown_result','','2000','2026-01-01T00:00:00Z');
+            CREATE TRIGGER allowance_void_local_no_issue_close
+            BEFORE UPDATE OF resolved_utc ON sync_issues
+            WHEN NEW.resolved_utc<>OLD.resolved_utc AND EXISTS
+                (SELECT 1 FROM allowance_void_local_claims WHERE issue_id=OLD.local_id)
+            BEGIN SELECT RAISE(ABORT,'ALLOWANCE_VOID_SENT_READBACK_ONLY'); END;
+            """;
+        sql.ExecuteNonQuery();
+    }
+    for(var pass=0;pass<2;pass++) SqliteBootstrapper.EnsureMigrated(temporary.Path); // idempotent
+    var ledger=new LocalAllowanceNumberStore(temporary.Path);
+    var sending=ledger.FindLatest("S","test","w1")!;
+    Equal("sending",sending.Status);Equal("confirmed",ledger.FindLatest("S","test","w2")!.Status);
+    Equal(true,ledger.GetPostState("S","test",sending).UncertainPost);
+    ledger.MarkReturned("S","test",sending,"光貿回覆 4040159",4040159);
+    Equal("returned",ledger.FindLatest("S","test","w1")!.Status);
+    using var check=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{DataSource=path,Pooling=false}.ToString());
+    check.Open();
+    using var verify=check.CreateCommand();
+    verify.CommandText="""
+        INSERT INTO allowance_void_local_attempts(approval_id,attempt,started_utc) VALUES('a1',4,'2026-01-01T00:02:00Z');
+        INSERT INTO allowance_void_local_observations(approval_id,kind,snapshot_hash,actor_employee_no,observed_utc)
+            VALUES('a1','system_returned_closed','r','system','2026-01-01T00:03:00Z');
+        """;
+    verify.ExecuteNonQuery();
+    verify.CommandText="SELECT (SELECT COUNT(*) FROM allowance_void_local_attempts)||','||(SELECT COUNT(*) FROM allowance_void_local_observations)||','||(SELECT instr(sql,'system_returned_closed')>0 FROM sqlite_master WHERE name='allowance_void_local_no_issue_close')||','||(SELECT instr(sql,'PRIMARY KEY(account_key')=0 FROM sqlite_master WHERE name='allowance_void_local_claims')";
+    Equal("2,2,1,1",verify.ExecuteScalar() as string);
 }
 
 static Microsoft.Data.Sqlite.SqliteConnection OpenVoidDatabase(LocalRepository repository)
@@ -296,17 +461,7 @@ static async Task TestLocalVoidScopeAsync()
         await ThrowsAsync<OperationCanceledException>(()=>setup.Workflow.ExecuteApprovedLocalVoidAsync(issue,api,cancelled.Token));
     }
     Equal(false,setup.Workflow.LocalApprovalFor(issue)!.Claimed);
-    var record=setup.Repository.Invoices.LoadOrCreate().Single();
-    var review=setup.Workflow.ManualReviewFor(record)!;
-    record.ExtensionData!["cyinvoice_allowance_void_manual_review"]=JsonSerializer.SerializeToElement(review with {Reason="已改動的原因"});
-    setup.Repository.Invoices.Save([record]);
-    await ThrowsAsync<InvalidOperationException>(()=>setup.Workflow.ExecuteApprovedLocalVoidAsync(issue,api));
-    record.ExtensionData["cyinvoice_allowance_void_manual_review"]=JsonSerializer.SerializeToElement(review);
-    setup.Repository.Invoices.Save([record]);
     await ThrowsAsync<InvalidOperationException>(()=>setup.Workflow.ExecuteApprovedLocalVoidAsync(issue with {AccountKey="production|OTHER"},api));
-    var settings=setup.Repository.Settings.LoadOrCreate();
-    settings.CloudMode=CloudModes.CloudPreferred; setup.Repository.Settings.Save(settings);
-    await ThrowsAsync<UnauthorizedAccessException>(()=>setup.Workflow.ExecuteApprovedLocalVoidAsync(issue,api));
     Equal(0,api.PostCalls);
 }
 
@@ -320,7 +475,6 @@ static async Task TestLocalVoidModeHandoffFenceAsync()
     // original approval/claim determine authority; no global Local quarantine.
     var settings=setup.Repository.Settings.LoadOrCreate();
     settings.CloudMode=CloudModes.CloudPreferred;setup.Repository.Settings.Save(settings);
-    await ThrowsAsync<UnauthorizedAccessException>(()=>setup.Workflow.ExecuteApprovedLocalVoidAsync(issue,api));
     settings=setup.Repository.Settings.LoadOrCreate();settings.CloudMode=CloudModes.LocalOnly;
     setup.Repository.Settings.Save(settings);
     var reopened=TestRepository.Open(temporary.Path,new TestProtector());

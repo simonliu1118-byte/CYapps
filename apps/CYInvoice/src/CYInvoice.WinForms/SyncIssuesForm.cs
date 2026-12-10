@@ -902,7 +902,8 @@ internal sealed class SyncIssuesForm : Form
             status.ShowDialog(this);
             return;
         }
-        using var authorization = needsManager || IsCloudAllowance(issue) || issue.ResolvedUtc is null && IsManualReview(issue)
+        // A system return-and-close is closed only by an administrator.
+        using var authorization = needsManager || IsCloudAllowance(issue) || issue.ResolvedUtc is null && (IsManualReview(issue) || IsLocalSystemReturn(issue))
             ? new EmployeeAdminLoginForm(repository,
                 requiredRole: IsAllowanceManualReview(issue) ||
                     IsCloudAllowance(issue) && !issue.IssueType.Contains("_void_", StringComparison.Ordinal)
@@ -2324,7 +2325,12 @@ internal sealed class SyncIssuesForm : Form
         InvoiceVoidSyncIssueTypes.PendingConfirmation => "作廢結果待確認",
         InvoiceAllowanceIssueTypes.ManualReview => "折讓人工處理",
         InvoiceAllowanceVoidIssueTypes.ManualReview => "折讓作廢人工處理",
+        InvoiceSyncIssueTypes.AllowanceSystemReturned => "折讓退回結案（光貿拒絕）",
+        InvoiceSyncIssueTypes.AllowanceVoidSystemReturned => "折讓作廢退回結案（光貿拒絕）",
         _ => type,
     };
+
+    private static bool IsLocalSystemReturn(InvoiceSyncIssue issue) =>
+        issue.IssueType is InvoiceSyncIssueTypes.AllowanceSystemReturned or InvoiceSyncIssueTypes.AllowanceVoidSystemReturned;
 
 }

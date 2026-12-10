@@ -14,6 +14,10 @@ public static class InvoiceSyncIssueTypes
     public const string ReconciliationFailed = "reconciliation_failed";
     public const string AmbiguousMatch = "ambiguous_match";
     public const string LocalWriteFailed = "local_write_failed";
+    // Local mode: AMEGO refused an approved allowance (or allowance void) for good and
+    // the system closed it ("退回結案"). Stays in 上傳問題 until an administrator closes it.
+    public const string AllowanceSystemReturned = "allowance_system_returned";
+    public const string AllowanceVoidSystemReturned = "allowance_void_system_returned";
 }
 
 public sealed record InvoiceSyncIssue(

@@ -36,26 +36,22 @@ internal sealed class LocalAllowanceVoidStore
             CREATE TABLE IF NOT EXISTS allowance_void_local_claims (
                 account_key TEXT NOT NULL, allowance_number TEXT NOT NULL,
                 approval_id TEXT NOT NULL UNIQUE REFERENCES allowance_void_local_approvals(approval_id),
-                issue_id INTEGER NOT NULL UNIQUE REFERENCES sync_issues(local_id), claimed_utc TEXT NOT NULL,
-                PRIMARY KEY(account_key,allowance_number)
+                issue_id INTEGER NOT NULL UNIQUE REFERENCES sync_issues(local_id), claimed_utc TEXT NOT NULL
             );
-            -- Same official number cannot be claimed twice with differing case.
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_allowance_void_local_claim_unique_number
+            -- One ACTIVE claim per number (any letter case) is enforced by the Claim statement:
+            -- a claim the system returned-and-closed no longer holds the number.
+            CREATE INDEX IF NOT EXISTS idx_allowance_void_local_claim_number
                 ON allowance_void_local_claims(account_key,allowance_number COLLATE NOCASE);
             CREATE TABLE IF NOT EXISTS allowance_void_local_observations (
                 audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 approval_id TEXT NOT NULL REFERENCES allowance_void_local_approvals(approval_id),
                 kind TEXT NOT NULL CHECK(kind IN ('accepted_unconfirmed','rejected_unconfirmed',
-                    'unknown_result','official_void_observed_unattributed','official_void_unconfirmed')),
+                    'unknown_result','official_void_observed_unattributed','official_void_unconfirmed',
+                    'system_returned_closed')),
                 snapshot_hash TEXT NOT NULL, actor_employee_no TEXT NOT NULL, observed_utc TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_allowance_void_local_observations
                 ON allowance_void_local_observations(approval_id,audit_id DESC);
-            CREATE TRIGGER IF NOT EXISTS allowance_void_local_no_issue_close
-            BEFORE UPDATE OF resolved_utc ON sync_issues
-            WHEN NEW.resolved_utc<>OLD.resolved_utc AND EXISTS
-                (SELECT 1 FROM allowance_void_local_claims WHERE issue_id=OLD.local_id)
-            BEGIN SELECT RAISE(ABORT,'ALLOWANCE_VOID_SENT_READBACK_ONLY'); END;
             CREATE TRIGGER IF NOT EXISTS allowance_void_local_no_issue_delete
             BEFORE DELETE ON sync_issues WHEN EXISTS
                 (SELECT 1 FROM allowance_void_local_approvals WHERE issue_id=OLD.local_id)
@@ -65,10 +61,14 @@ internal sealed class LocalAllowanceVoidStore
         sql.CommandText = """
             CREATE TABLE IF NOT EXISTS allowance_void_local_attempts (
                 approval_id TEXT NOT NULL REFERENCES allowance_void_local_approvals(approval_id),
-                attempt INTEGER NOT NULL CHECK(attempt BETWEEN 1 AND 3),
+                attempt INTEGER NOT NULL CHECK(attempt>=1),
                 started_utc TEXT NOT NULL, response_kind TEXT NOT NULL DEFAULT 'unknown',
                 provider_code INTEGER, PRIMARY KEY(approval_id,attempt)
             );
+            """;
+        sql.ExecuteNonQuery();
+        MigrateAttemptsAndObservations(db, transaction);
+        sql.CommandText = """
             CREATE TRIGGER IF NOT EXISTS allowance_void_attempts_no_delete
             BEFORE DELETE ON allowance_void_local_attempts
             BEGIN SELECT RAISE(ABORT,'ALLOWANCE_VOID_ATTEMPTS_PERMANENT'); END;
@@ -79,40 +79,24 @@ internal sealed class LocalAllowanceVoidStore
             BEGIN SELECT RAISE(ABORT,'ALLOWANCE_VOID_ATTEMPT_IMMUTABLE'); END;
             """;
         sql.ExecuteNonQuery();
-        // Forward-only local trigger upgrade. Historical approval/claim/audit
-        // rows remain untouched; only independently observed official D0501/99
-        // permits finishing the existing business issue, never a second POST.
-        using (var inspect = db.CreateCommand())
-        {
-            inspect.Transaction = transaction;
-            inspect.CommandText = """
-                SELECT sql FROM sqlite_master
-                WHERE type='trigger' AND name='allowance_void_local_no_issue_close'
-                """;
-            var oldDefinition = inspect.ExecuteScalar() as string ?? string.Empty;
-            if (!oldDefinition.Contains("official_void_observed_unattributed", StringComparison.Ordinal))
-            {
-                using var upgrade = db.CreateCommand();
-                upgrade.Transaction = transaction;
-                upgrade.CommandText = """
-                    DROP TRIGGER IF EXISTS allowance_void_local_no_issue_close;
-                    CREATE TRIGGER allowance_void_local_no_issue_close
-                    BEFORE UPDATE OF resolved_utc ON sync_issues
-                    WHEN NEW.resolved_utc<>OLD.resolved_utc
-                      AND EXISTS(SELECT 1 FROM allowance_void_local_claims c
-                          WHERE c.issue_id=OLD.local_id)
-                      AND NOT EXISTS(
-                        SELECT 1 FROM allowance_void_local_claims c
-                        JOIN allowance_void_local_observations o
-                            ON o.approval_id=c.approval_id
-                        WHERE c.issue_id=OLD.local_id
-                          AND o.kind='official_void_observed_unattributed'
-                      )
-                    BEGIN SELECT RAISE(ABORT,'ALLOWANCE_VOID_OFFICIAL_PROOF_REQUIRED'); END;
-                    """;
-                upgrade.ExecuteNonQuery();
-            }
-        }
+        // Closing a sent issue needs AMEGO's own void proof, or the system's own
+        // return-and-close record (AMEGO refused / has no such allowance).
+        sql.CommandText = """
+            CREATE TRIGGER IF NOT EXISTS allowance_void_local_no_issue_close
+            BEFORE UPDATE OF resolved_utc ON sync_issues
+            WHEN NEW.resolved_utc<>OLD.resolved_utc
+              AND EXISTS(SELECT 1 FROM allowance_void_local_claims c
+                  WHERE c.issue_id=OLD.local_id)
+              AND NOT EXISTS(
+                SELECT 1 FROM allowance_void_local_claims c
+                JOIN allowance_void_local_observations o
+                    ON o.approval_id=c.approval_id
+                WHERE c.issue_id=OLD.local_id
+                  AND o.kind IN ('official_void_observed_unattributed','system_returned_closed')
+              )
+            BEGIN SELECT RAISE(ABORT,'ALLOWANCE_VOID_OFFICIAL_PROOF_REQUIRED'); END;
+            """;
+        sql.ExecuteNonQuery();
         foreach (var table in new[] { "approvals", "claims", "observations" })
         foreach (var operation in new[] { "UPDATE", "DELETE" })
         {
@@ -120,6 +104,97 @@ internal sealed class LocalAllowanceVoidStore
                 CREATE TRIGGER IF NOT EXISTS allowance_void_local_{table}_no_{operation}
                 BEFORE {operation} ON allowance_void_local_{table}
                 BEGIN SELECT RAISE(ABORT,'ALLOWANCE_VOID_APPEND_ONLY'); END;
+                """;
+            sql.ExecuteNonQuery();
+        }
+    }
+
+    // Forward-only, idempotent: the attempt cap (attempt BETWEEN 1 AND 3) and the
+    // observation kind list live in table CHECKs, which SQLite cannot alter, so
+    // an old table is copied into the new shape once. Existing rows are kept.
+    // The sync_issues close trigger names the observations table and is dropped
+    // first so the rename can not fail on a dangling reference; the caller
+    // re-creates it (and the append-only triggers) afterwards.
+    private static void MigrateAttemptsAndObservations(SqliteConnection db, SqliteTransaction transaction)
+    {
+        string Definition(string table)
+        {
+            using var inspect = db.CreateCommand();
+            inspect.Transaction = transaction;
+            inspect.CommandText = "SELECT sql FROM sqlite_master WHERE type='table' AND name=$name";
+            inspect.Parameters.AddWithValue("$name", table);
+            return inspect.ExecuteScalar() as string ?? string.Empty;
+        }
+        var attemptsOld = Definition("allowance_void_local_attempts").Contains("BETWEEN 1 AND 3", StringComparison.Ordinal);
+        var claimsOld = Definition("allowance_void_local_claims").Contains("PRIMARY KEY(account_key,allowance_number)", StringComparison.Ordinal);
+        var observations = Definition("allowance_void_local_observations");
+        var observationsOld = observations.Length != 0 &&
+            !observations.Contains("system_returned_closed", StringComparison.Ordinal);
+        using var sql = db.CreateCommand();
+        sql.Transaction = transaction;
+        sql.CommandText = "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='allowance_void_local_no_issue_close'";
+        var closeTrigger = sql.ExecuteScalar() as string ?? string.Empty;
+        var triggerOld = closeTrigger.Length != 0 &&
+            !closeTrigger.Contains("system_returned_closed", StringComparison.Ordinal);
+        if (attemptsOld || observationsOld || triggerOld || claimsOld)
+        {
+            sql.CommandText = "DROP TRIGGER IF EXISTS allowance_void_local_no_issue_close;";
+            sql.ExecuteNonQuery();
+        }
+        if (attemptsOld)
+        {
+            sql.CommandText = """
+                CREATE TABLE allowance_void_local_attempts_v33 (
+                    approval_id TEXT NOT NULL REFERENCES allowance_void_local_approvals(approval_id),
+                    attempt INTEGER NOT NULL CHECK(attempt>=1),
+                    started_utc TEXT NOT NULL, response_kind TEXT NOT NULL DEFAULT 'unknown',
+                    provider_code INTEGER, PRIMARY KEY(approval_id,attempt)
+                );
+                INSERT INTO allowance_void_local_attempts_v33
+                    SELECT approval_id,attempt,started_utc,response_kind,provider_code
+                    FROM allowance_void_local_attempts;
+                DROP TABLE allowance_void_local_attempts;
+                ALTER TABLE allowance_void_local_attempts_v33 RENAME TO allowance_void_local_attempts;
+                """;
+            sql.ExecuteNonQuery();
+        }
+        if (claimsOld)
+        {
+            sql.CommandText = """
+                CREATE TABLE allowance_void_local_claims_v33 (
+                    account_key TEXT NOT NULL, allowance_number TEXT NOT NULL,
+                    approval_id TEXT NOT NULL UNIQUE REFERENCES allowance_void_local_approvals(approval_id),
+                    issue_id INTEGER NOT NULL UNIQUE REFERENCES sync_issues(local_id), claimed_utc TEXT NOT NULL
+                );
+                INSERT INTO allowance_void_local_claims_v33
+                    SELECT account_key,allowance_number,approval_id,issue_id,claimed_utc
+                    FROM allowance_void_local_claims;
+                DROP TABLE allowance_void_local_claims;
+                ALTER TABLE allowance_void_local_claims_v33 RENAME TO allowance_void_local_claims;
+                CREATE INDEX IF NOT EXISTS idx_allowance_void_local_claim_number
+                    ON allowance_void_local_claims(account_key,allowance_number COLLATE NOCASE);
+                """;
+            sql.ExecuteNonQuery();
+        }
+        if (observationsOld)
+        {
+            sql.CommandText = """
+                CREATE TABLE allowance_void_local_observations_v33 (
+                    audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    approval_id TEXT NOT NULL REFERENCES allowance_void_local_approvals(approval_id),
+                    kind TEXT NOT NULL CHECK(kind IN ('accepted_unconfirmed','rejected_unconfirmed',
+                        'unknown_result','official_void_observed_unattributed','official_void_unconfirmed',
+                        'system_returned_closed')),
+                    snapshot_hash TEXT NOT NULL, actor_employee_no TEXT NOT NULL, observed_utc TEXT NOT NULL
+                );
+                INSERT INTO allowance_void_local_observations_v33
+                    (audit_id,approval_id,kind,snapshot_hash,actor_employee_no,observed_utc)
+                    SELECT audit_id,approval_id,kind,snapshot_hash,actor_employee_no,observed_utc
+                    FROM allowance_void_local_observations;
+                DROP TABLE allowance_void_local_observations;
+                ALTER TABLE allowance_void_local_observations_v33 RENAME TO allowance_void_local_observations;
+                CREATE INDEX IF NOT EXISTS idx_allowance_void_local_observations
+                    ON allowance_void_local_observations(approval_id,audit_id DESC);
                 """;
             sql.ExecuteNonQuery();
         }
@@ -159,8 +234,10 @@ internal sealed class LocalAllowanceVoidStore
             SELECT $id,$issue,$account,$number,$request,$official,$manager,$now,$expiry
             WHERE EXISTS(SELECT 1 FROM sync_issues WHERE local_id=$issue AND account_key=$account
                 AND issue_type='allowance_void_manual_review' AND TRIM(resolved_utc)='')
-            AND NOT EXISTS(SELECT 1 FROM allowance_void_local_claims
-                WHERE account_key=$account AND allowance_number=$number)
+            AND NOT EXISTS(SELECT 1 FROM allowance_void_local_claims c
+                WHERE c.account_key=$account AND c.allowance_number=$number COLLATE NOCASE
+                  AND NOT EXISTS(SELECT 1 FROM allowance_void_local_observations ro
+                        WHERE ro.approval_id=c.approval_id AND ro.kind='system_returned_closed'))
             """;
         Bind(sql, a);
         sql.Parameters.AddWithValue("$now", Utc(time));
@@ -185,6 +262,10 @@ internal sealed class LocalAllowanceVoidStore
                 AND a.approval_id=(SELECT approval_id FROM allowance_void_local_approvals
                     WHERE account_key=$account AND issue_id=$issue
                     ORDER BY approved_utc DESC,rowid DESC LIMIT 1)
+                AND NOT EXISTS(SELECT 1 FROM allowance_void_local_claims c
+                    WHERE c.account_key=a.account_key AND c.allowance_number=a.allowance_number COLLATE NOCASE
+                      AND NOT EXISTS(SELECT 1 FROM allowance_void_local_observations ro
+                        WHERE ro.approval_id=c.approval_id AND ro.kind='system_returned_closed'))
             """;
         Bind(sql, a);
         sql.Parameters.AddWithValue("$now", Utc(time));
@@ -199,9 +280,10 @@ internal sealed class LocalAllowanceVoidStore
         }
     }
 
-    // Each retry belongs to the original durable claim. Legacy claims with
-    // no attempt evidence remain readback-only. CAS prevents competing resumes.
-    public int StartAttempt(LocalAllowanceVoidApproval a, DateTimeOffset time, bool first)
+    // Each POST belongs to the original durable claim. g0501 on the same number is
+    // idempotent (4050132 = already voided), so there is no attempt cap; POSTs are
+    // only spaced at least 60 s apart. CAS prevents competing resumes.
+    public int StartAttempt(LocalAllowanceVoidApproval a, DateTimeOffset time)
     {
         using var db = Open();
         using var sql = db.CreateCommand();
@@ -210,17 +292,50 @@ internal sealed class LocalAllowanceVoidStore
             SELECT $id,COALESCE(MAX(t.attempt),0)+1,$now
             FROM allowance_void_local_attempts t WHERE t.approval_id=$id
             HAVING EXISTS(SELECT 1 FROM allowance_void_local_claims c WHERE c.approval_id=$id)
-              AND (($first=1 AND COUNT(*)=0) OR
-                ($first=0 AND COUNT(*) BETWEEN 1 AND 2 AND
-                 julianday($now)-julianday(MAX(t.started_utc))>=60.0/86400.0 AND
-                 NOT EXISTS(SELECT 1 FROM allowance_void_local_attempts x
-                    WHERE x.approval_id=$id AND (x.provider_code=4050141 OR x.provider_code IS NOT NULL AND x.provider_code NOT IN (0,4050132,4050141)))))
+              AND (COUNT(*)=0 OR
+                julianday($now)-julianday(MAX(t.started_utc))>=60.0/86400.0)
             RETURNING attempt;
             """;
         sql.Parameters.AddWithValue("$id", a.ApprovalId);
-        sql.Parameters.AddWithValue("$first", first ? 1 : 0);
         sql.Parameters.AddWithValue("$now", Utc(time));
         return sql.ExecuteScalar() is long number ? checked((int)number) : 0;
+    }
+
+    public DateTimeOffset? LastAttemptUtc(LocalAllowanceVoidApproval a)
+    {
+        using var db = Open();
+        using var sql = db.CreateCommand();
+        sql.CommandText = "SELECT MAX(started_utc) FROM allowance_void_local_attempts WHERE approval_id=$id";
+        sql.Parameters.AddWithValue("$id", a.ApprovalId);
+        return sql.ExecuteScalar() is string text && text.Length != 0
+            ? DateTimeOffset.Parse(text, CultureInfo.InvariantCulture) : null;
+    }
+
+    // The system returned-and-closed this void. Only needs a claim to exist
+    // (otherwise nothing blocks resolving the issue). The reason is kept in the
+    // snapshot column so an interrupted close can finish after a restart.
+    public void ObserveReturned(LocalAllowanceVoidApproval a, string reason, DateTimeOffset time)
+    {
+        using var db = Open();
+        using var sql = db.CreateCommand();
+        sql.CommandText = """
+            INSERT INTO allowance_void_local_observations(approval_id,kind,snapshot_hash,actor_employee_no,observed_utc)
+            SELECT $id,'system_returned_closed',$reason,'system',$now WHERE EXISTS
+                (SELECT 1 FROM allowance_void_local_claims WHERE approval_id=$id)
+            """;
+        sql.Parameters.AddWithValue("$id", a.ApprovalId);
+        sql.Parameters.AddWithValue("$reason", reason);
+        sql.Parameters.AddWithValue("$now", Utc(time));
+        sql.ExecuteNonQuery();
+    }
+
+    public string LastObservationDetail(LocalAllowanceVoidApproval a)
+    {
+        using var db = Open();
+        using var sql = db.CreateCommand();
+        sql.CommandText = "SELECT snapshot_hash FROM allowance_void_local_observations WHERE approval_id=$id ORDER BY audit_id DESC LIMIT 1";
+        sql.Parameters.AddWithValue("$id", a.ApprovalId);
+        return sql.ExecuteScalar() as string ?? string.Empty;
     }
 
     public int? LastProviderCode(LocalAllowanceVoidApproval a)
@@ -275,8 +390,10 @@ internal sealed class LocalAllowanceVoidStore
         using var db = Open();
         using var sql = db.CreateCommand();
         sql.CommandText = """
-            SELECT EXISTS(SELECT 1 FROM allowance_void_local_claims
-                WHERE account_key=$account AND allowance_number=$number COLLATE NOCASE)
+            SELECT EXISTS(SELECT 1 FROM allowance_void_local_claims c
+                WHERE c.account_key=$account AND c.allowance_number=$number COLLATE NOCASE
+                  AND NOT EXISTS(SELECT 1 FROM allowance_void_local_observations ro
+                        WHERE ro.approval_id=c.approval_id AND ro.kind='system_returned_closed'))
             """;
         sql.Parameters.AddWithValue("$account", account);
         sql.Parameters.AddWithValue("$number", allowanceNumber);
@@ -290,7 +407,9 @@ internal sealed class LocalAllowanceVoidStore
         sql.CommandText = """
             SELECT EXISTS(SELECT 1 FROM allowance_void_local_claims c JOIN sync_issues i ON i.local_id=c.issue_id
                 WHERE c.account_key=$account AND ((i.invoice_number=$invoice AND $invoice<>'') OR
-                    (i.order_id=$order AND $order<>'')))
+                    (i.order_id=$order AND $order<>''))
+                  AND NOT EXISTS(SELECT 1 FROM allowance_void_local_observations ro
+                        WHERE ro.approval_id=c.approval_id AND ro.kind='system_returned_closed'))
             """;
         sql.Parameters.AddWithValue("$account", account);
         sql.Parameters.AddWithValue("$invoice", invoice);
