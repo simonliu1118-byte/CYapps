@@ -2,7 +2,7 @@
 
 2026-11-05部署識別修正：V3.1.46／Cloud0.9.14 Source退役APP_ENV、使用平台版本資訊；本批原Worker已於2026-11-05由本機MCP完成部署、平台版本與線上程式SHA後驗；schema23不變。原0.9.13及本次成功維護均不重跑。完整完成摘要及後續驗收見 [本機交接](V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)；原同機流程與真人待驗項目不因本次修改結案。
 
-更新日期：2026-12-06（Asia/Taipei）。**V3.1.52／BUILD0** 已正式發行，來源 `412f8ec46890cb3a9058af8feadd173f1391b19b`。原 Worker **Cloud 0.9.15／schema 與 marker 23** 已部署，12/06 唯讀查核確認健康及 100% 流量。V3.0／V3.1 真人驗收項只在唯一清單勾選。下方較舊版號、schema 及草稿段落保留為歷史。見 [正式 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v3.1.52)、[發行 CI](https://github.com/simonliu1118-byte/CYapps/actions/runs/45429582294) 與 [發行後待驗收清單](POST_RELEASE_ACCEPTANCE.md)。
+更新日期：2026-12-10（Asia/Taipei）。**V3.1.52／BUILD0** 為最新正式版，來源 `412f8ec46890cb3a9058af8feadd173f1391b19b`；工程版為 V3.2.0 Build 2（未發行，#659 Draft）。原 Worker **Cloud 0.9.17／schema 與 marker 23** 已部署（2026-12-10 唯讀核對，100% 流量）。V3.0／V3.1 真人驗收項只在唯一清單勾選。下方較舊版號、schema 及草稿段落保留為歷史。見 [正式 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v3.1.52)、[發行 CI](https://github.com/simonliu1118-byte/CYapps/actions/runs/45429582294) 與 [發行後待驗收清單](POST_RELEASE_ACCEPTANCE.md)。
 
 - [V2.6.19 歷史 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v2.6.19) 與 [歷史 Release CI #38336787968](https://github.com/simonliu1118-byte/CYapps/actions/runs/38336787968) 已完成。沿用使用者接受本批本地／隔離測試及精確 source CI 的決定；人工折讓歷史缺欄位留 V3.0，不重新打開本批 Release gate。
 - 本公司 CYID activation 已完成；2026-10-13 另經獨立批准完成私有加密備份／本地還原核對 → 原 Worker 相容升級 → 原 D1 四張舊帳號／轉換表退役 → 保留資料逐筆核對。部署證據：[Development Deploy #38396129643](https://github.com/simonliu1118-byte/CYapps/actions/runs/38396129643)；完成範圍見 §7.7。這是原 development 維護，不是另一個 production 環境或新 Windows Release。
@@ -31,7 +31,10 @@
 ## CYInvoice 3.2：完整折讓 API／跨機／離線／同步（正在開發）
 
 - [x] V3.2 第一批工程來源沿既有 60 秒同步取得跨機未結案開立／作廢折讓，開窗及手動重新整理共用同步，並顯示核准未完成的步驟；Build 1 修正核准未保存被永久鎖住。見 [#659](https://github.com/simonliu1118-byte/CYapps/pull/659)。
-- [ ] Cloud 0.9.17 受控部署與雙 Windows 真人驗收。原 Worker 目前為 2026-12-06 部署的 0.9.16／schema 23。見 [現行計畫](V3_2_IMPLEMENTATION_PLAN.md)。
+- [x] V3.2.0 Build 2 來源：核准後不再卡死、g0401／g0501 依光貿代碼表處理、系統退回結案待管理員確認（schema 24）、本機模式同步修正。Cloud／桌面 console 測試與 build 通過，最終 head CI 以 exact-head 結果為準。見 [#659](https://github.com/simonliu1118-byte/CYapps/pull/659)。
+- [x] Cloud 0.9.17 已部署至原 Worker（部署日期晚於 2026-12-06，確切日期未記錄；2026-12-10 唯讀核對 bundle 與 Build 1 來源 `1f302b1` 相符，D1 仍 23 筆 migration、無未完成核准）。見 [MCP 交接](V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。
+- [ ] Cloud 0.9.18＋schema 24 受控部署（需 migration 0024／23:24，待使用者授權）＋雙 Windows／本機模式真人驗收。見 [現行計畫](V3_2_IMPLEMENTATION_PLAN.md)。
+- [ ] 已知邊界：光貿已有同號但內容與核准內容不同時，不自動換號，由管理員向光貿核對（真人驗收時確認處理方式）。
 
 **歷史狀態（2026-11-01）：使用者回報Cloud0.9.11已推送、原申請可正常送出。工程V3.1.45／BUILD0、Cloud Source0.9.12修正折讓歷程重複、類型／狀態摘要、原申請原因及人員缺漏、處理中完整詳情；0.9.12尚未部署。本批未重新連線Cloudflare或重試原案。下方舊看板保留歷史checkpoint，不得據此重跑維護。**
 

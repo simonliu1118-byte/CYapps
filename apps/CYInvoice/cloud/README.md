@@ -1,8 +1,8 @@
 # CYInvoice Cloud Reference Backend
 
-Cloud 0.9.17 為 V3.2.0 Build 1 工程來源：既有同步回傳本環境所有未結案的開立與作廢折讓，且核准未保存的申請可再核准或退回。原 Worker 為 2026-12-06 部署的 Cloud 0.9.16（來源 `30465dd`）／schema 23，0.9.17 尚未部署。受控維護見 [本機交接](../docs/V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。
+Cloud 0.9.18 為 V3.2.0 Build 2 工程來源（schema 24，migration `0024_allowance_approved_outcomes.sql`，升級 marker `23:24`）：核准後執行不再卡死，系統退回結案改為留在上傳問題等管理員確認（新增只增不改表 `allowance_return_acknowledgements`、路由 `POST /v1/allowances/return-acknowledge`，runtime sync 另回 `pendingReturnAcknowledgements`）。schema 未達 24 時，新的折讓核准回 503 `ALLOWANCE_EXECUTION_UPDATE_REQUIRED`，故部署 0.9.18 須同批執行 migration 0024；尚未部署，#659 維持 Draft。原 Worker 現為 Cloud 0.9.17（2026-12-10 唯讀核對，bundle 與 Build 1 來源 `1f302b1` 相符）／schema 23；0.9.17 為 Build 1 工程來源（同步回傳所有未結案折讓，核准未保存可再核准或退回）。受控維護見 [本機交接](../docs/V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。
 
-Canonical migration為0023。桌面V3.1.52／Cloud0.9.15；使用者已批准本批合併及正式發行，Release結果以tag與workflow為準。2026-11-24本機MCP已完成原Worker受控更新與before／deploy／after、平台版本及線上bundle驗證，固定部署Source `abcf554809842973f218ee30d9dde484850d23b3`。schema與marker23／CYID_ONLY、正式CYID兩綁定、scope、Secrets、Routes與原折讓旗標保留，沒有migration或真交易。提出者可依原actor／Workspace／Device／revision／Grant／Ledger防護讀取與撤回本人未核准G0401，不擴大主管核准或G0501權限。詳見 [本機交接](../docs/V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)；真人業務及DPI驗收仍待完成。
+Canonical migration為0024（原Worker D1 目前止於0023）。桌面V3.1.52／Cloud0.9.15；使用者已批准本批合併及正式發行，Release結果以tag與workflow為準。2026-11-24本機MCP已完成原Worker受控更新與before／deploy／after、平台版本及線上bundle驗證，固定部署Source `abcf554809842973f218ee30d9dde484850d23b3`。schema與marker23／CYID_ONLY、正式CYID兩綁定、scope、Secrets、Routes與原折讓旗標保留，沒有migration或真交易。提出者可依原actor／Workspace／Device／revision／Grant／Ledger防護讀取與撤回本人未核准G0401，不擴大主管核准或G0501權限。詳見 [本機交接](../docs/V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)；真人業務及DPI驗收仍待完成。
 
 ## Environment labels and last verified identity target
 

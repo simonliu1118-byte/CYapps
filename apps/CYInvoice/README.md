@@ -7,10 +7,10 @@ Copyright © 2026 C.C. Liu, Chihyuan Co. All Rights Reserved.
 
 ## 版本狀態
 
-- 工程版本為 **V3.2.0 Build 1**，以 `VERSION`／`BUILD` 為準。最新正式版為 **V3.1.52**。見 [正式 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v3.1.52) 與 [待辦](docs/TODO.md)。
-- 原Worker：**Cloud0.9.16／API1／schema與marker23／CYID_ONLY**。2026-12-06已由本機MCP部署為100%流量，部署Source為 `30465ddfa8bd702d5fc2967851bf550bb01c4147`；schema／marker、migration紀錄、原D1、正式CYID、綁定及旗標前後一致，無migration或真交易。0.9.16含「核准未保存被永久鎖住」缺陷，修正版Cloud0.9.17尚未部署。
+- 工程版本為 **V3.2.0 Build 2**（工程版，未發行），以 `VERSION`／`BUILD` 為準。最新正式版為 **V3.1.52**。見 [正式 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v3.1.52) 與 [待辦](docs/TODO.md)。
+- 原Worker：**Cloud0.9.17／API1／schema與marker23／CYID_ONLY**，2026-12-10 經 Cloudflare MCP 唯讀核對（bundle 與 #659 Build 1 來源 `1f302b1` 指紋相符；D1 23 筆 migration、最後為 0023，無 schema 24 表）。Cloud 0.9.18／schema 24 為 Build 2 來源，尚未部署；部署須同時執行 migration 0024（marker `23:24`）。V3.1.52 搭配 Cloud 0.9.17 可運作。
 - 正式 Release：[CYInvoice 最新版下載頁](https://github.com/simonliu1118-byte/CYapps/releases/latest)；V3.1.49 起內建自動更新；仍在 V3.1.48 以前的安裝須先手動下載一次。
-- 跨機未結案折讓沿既有 60 秒同步。開啟待辦／處理中或手動重新整理也會同步一次。配套 Cloud 0.9.17 尚未部署，雙 Windows 真人驗收依現行計畫追蹤。
+- 跨機未結案折讓沿既有 60 秒同步。開啟待辦／處理中或手動重新整理也會同步一次。Build 2 配套 Cloud 0.9.18／schema 24 尚未部署（#659 維持 Draft），雙 Windows 與本機模式真人驗收依現行計畫追蹤。Build 2 另含系統退回待管理員確認、本機模式同步修正，見 [CHANGELOG](CHANGELOG.md)。
 - 版本歷史只在 [CHANGELOG](CHANGELOG.md) 保存；目前工程待辦見 [TODO](docs/TODO.md)、流程見 [V3.2計畫](docs/V3_2_IMPLEMENTATION_PLAN.md)、維護完成證據見 [MCP交接](docs/V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。
 
 ## 現行主要功能
@@ -106,7 +106,7 @@ V2.6.11 將正常等待拆到「處理中」；「上傳問題」仍以單一表
 - 本版提供 Local／CYID Cloud；正式 role 為 SUPER_ADMIN / ADMIN / USER。歷史 Built-in／Self-hosted 原版本保留，新版不以舊帳號降級放行。
 - Online 權限操作取最新中央 authority；只有真正傳輸斷線／timeout 使用最後可信 protected offline cache。
 - 裝置管理支援 inventory／revoke，保留歷史與最後一台 active Device 防護；Cloud → Local 使用雙重確認及 crash-safe 本機重置。
-- 本版配套後端為 **Cloud0.9.14／API1／legacy相容標記8／storage marker23**；實際D1 migration與平台版本由原部署owner核對，健康檢查不再回報自填APP_ENV。詳見 [維護交接](docs/V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。
+- 本版（V3.2.0 Build 2）配套後端為 **Cloud0.9.18／API1／schema24**（未部署；原Worker現為Cloud0.9.17／schema與marker23）；實際D1 migration與平台版本由原部署owner核對，健康檢查不再回報自填APP_ENV。詳見 [維護交接](docs/V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。
 - 單一正式公司卡由CYInvoice超管管理；授權裝置沿原登入／重連／選卡／批次作業前版本檢查同步，憑證在雲端加密、本機DPAPI保存，不新增定期輪詢。
 - CYWEB 超管可重新驗證後簽發短效裝置復原邀請；新裝置接管原公司成功時，才撤銷所有其他舊裝置。Pending Token／scope 與遺失回覆讀回機制避免盲目重簽或重建裝置身分。
 - 本版採隔離／虛擬機軟體驗收，未將真實寄信或實際異機還原標為通過。跨機 Work Item／審核、正式折讓 API 與後續項目留待 3.1／3.2／3.3；不合併 PR #440。完整內容與限制見 [V3.0.0 發行摘要](release-notes/V3.0.0.txt)。
