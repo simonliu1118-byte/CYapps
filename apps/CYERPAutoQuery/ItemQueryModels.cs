@@ -51,7 +51,7 @@ internal static class Invi02Export
     public const string DetailSheet = "單身資料";
 
     public static (IReadOnlyList<ErpField> Fields, IReadOnlyList<IReadOnlyList<ErpField>> Warehouses) Parse(
-        IReadOnlyList<(string Name, List<string[]> Rows)> sheets, string itemCode)
+        IReadOnlyList<(string Name, List<string[]> Rows)> sheets, string itemCode, bool detailRequired = true)
     {
         if (sheets.Count == 0) throw new InvalidDataException("ERP 匯出的 Excel 沒有工作表。");
         var header = sheets.FirstOrDefault(s => s.Name == HeaderSheet);
@@ -66,6 +66,9 @@ internal static class Invi02Export
             throw new InvalidDataException($"ERP 匯出的品號「{code}」不是查詢的「{itemCode}」。");
 
         var detail = sheets.FirstOrDefault(s => s.Name == DetailSheet);
+        // A 品號 with no 庫別 is exported without 單身 (its export dialog has no 單身 tab).
+        if (detail.Rows is null && !detailRequired)
+            return (ItemFieldCatalog.Select(fields, ItemFieldCatalog.Header, "單頭資料"), []);
         if (detail.Rows is null)
             throw new InvalidDataException("ERP 匯出的 Excel 沒有「單身資料」（庫別）。請確認匯出前停在「基本資料1」頁籤。");
         var warehouses = Table(detail.Rows, "庫別", "單身")

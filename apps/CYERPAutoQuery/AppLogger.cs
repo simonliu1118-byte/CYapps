@@ -3,10 +3,12 @@ namespace CYERPAutoQuery;
 internal sealed class AppLogger : IDisposable
 {
     private readonly object _gate = new();
-    private readonly StreamWriter _writer;
+    private StreamWriter _writer;
+    private DateTime _day;
 
     public string LogDirectory { get; }
-    public string LogPath { get; }
+    /// <summary>Today's file: a new one starts at midnight even while the program keeps running (user 2026-12-10).</summary>
+    public string LogPath => PathFor(_day);
 
     /// <summary>
     /// When false (default), actual ERP content (item codes, field values) is written as
@@ -28,13 +30,15 @@ internal sealed class AppLogger : IDisposable
             Directory.CreateDirectory(LogDirectory);
         }
 
-        LogPath = Path.Combine(LogDirectory, $"CYERPAutoQuery_{DateTime.Now:yyyyMMdd}.log");
-        _writer = new StreamWriter(new FileStream(LogPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
-        {
-            AutoFlush = true
-        };
+        _day = DateTime.Today;
+        _writer = Open(_day);
         Info("app", $"{AppVersionInfo.Display} starting");
     }
+
+    private string PathFor(DateTime day) => Path.Combine(LogDirectory, $"CYERPAutoQuery_{day:yyyyMMdd}.log");
+
+    private StreamWriter Open(DateTime day) =>
+        new(new FileStream(PathFor(day), FileMode.Append, FileAccess.Write, FileShare.ReadWrite)) { AutoFlush = true };
 
     public string Value(string? value) =>
         Diagnostic ? value ?? string.Empty : $"<{value?.Length ?? 0} chars>";
@@ -58,7 +62,17 @@ internal sealed class AppLogger : IDisposable
     {
         var safe = message.Replace('\r', ' ').Replace('\n', ' ');
         lock (_gate)
-            _writer.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [{level}] {area}: {safe}");
+        {
+            var now = DateTime.Now;
+            if (now.Date != _day)
+            {
+                _writer.Dispose();
+                _day = now.Date;
+                _writer = Open(_day);
+                _writer.WriteLine($"{now:yyyy-MM-dd HH:mm:ss.fff} [INFO] app: {AppVersionInfo.Display} new day's log");
+            }
+            _writer.WriteLine($"{now:yyyy-MM-dd HH:mm:ss.fff} [{level}] {area}: {safe}");
+        }
     }
 
     public void Dispose()
