@@ -141,6 +141,7 @@
 
 ## V3.3 與後續版本（目標維持原定）
 
+- [ ] **V3.3 跨機問題（2026-12-10 使用者定案，尚未實作）**：V3.3：完成所有跨機處理（含 V3.1 未達成的發票作廢與上傳問題跨機）——任一台產生的待辦／上傳問題於下次同步出現在所有電腦，任一台處理，處理時才驗證管理員帳密。V3.2 先發行。跨機問題：任一台產生的上傳問題／待辦於下次同步出現在所有電腦，任一台處理，處理時才驗證管理員帳密；分三類：(1) 需主管決定的業務，如發票作廢覆核，比照折讓改雲端；(2) 光貿同步衍生問題，如上傳失敗、查無發票、比對失敗，存雲端共用、任一台處理後各台消除；(3) 純本機問題，如本機資料庫寫入失敗，只在該機。V3.1 原定目標（發票作廢與上傳問題跨機處理）未達成；V3.1 交付的手動回報 Work Item 不符需求且從未使用（正式 work_items 0 筆），已於 V3.2.0 Build 2 移除；正確做法（任一台產生、下次同步全部電腦可見、任一台處理、處理時才驗證管理員帳密）列為待完成項目。暫排 V3.3（使用者另行指示前不變）。取代下列 V3.1 手動回報跨機相關項目（3.1-C2、查回補修、V3.0.2 欄寬、V3.0.3 按鈕資格）與 §7.5 的 Work Item 舊構想。
 - **V3.3 仍是原定「其他未完成」的後續階段**：保留非折讓跨裝置 OrderID 防撞、必要的剩餘 Work Item／業務 Audit 查閱、多機一般同步議題等原待辦；不從 V3.2 移入 g0401、g0501、離線折讓、正式同步、舊折讓介面退役或其真實驗收。
 - **其他既有延期候選不刪除**：酷澎未取得的特殊樣本、自架／Cloud Integration Guide 等仍由本 TODO §5、§9、§10 追蹤；單公司 App Key／MO 密碼整組同步已由本次定案納入 V3.2 唯一計畫§2.5；是否作為 V3.3 首版阻塞，依原本已定案的延期與相依關係於該版本開工時確認，不自行擴大。
 - **V4.0 多公司／其他按需增強**：不同統編的 Company 明確列本 TODO §8；跨公司角色／報表、對外相容與產品化、小型營運摘要、125%／150% DPI 與 cache 完整性簽章，保留原長期方向與延期決策；參照 [Cloud 長期路線圖](CLOUD_ROADMAP.md)。
@@ -160,18 +161,18 @@
 - [x] **3.1-B2 API 已合併** [#486](https://github.com/simonliu1118-byte/CYapps/pull/486)：USER 可建立 VOID 待審項目及上傳問題報告；只有管理員／超管能以 `open→review→closed` 和 expectedRevision 做人工覆核；再次驗 CYID／active Device、失敗查回、不盲目重送、不呼叫 AMEGO。隔離 API／SQLite 測試通過。
 - [x] **3.1-B2 Windows 寫入 Client 已合併** [#487](https://github.com/simonliu1118-byte/CYapps/pull/487)：僅傳匿名來源識別／必要安全欄位、嚴格比對 `recorded` 但 `officialVerified=false`、`providerActionPerformed=false`，不接受假官方成功回覆，不自動重送。
 - [x] **3.1-C1 管理員 WinForms 已合併** [#489](https://github.com/simonliu1118-byte/CYapps/pull/489)：CYID Cloud 限定「跨機待辦」、人工覆核／封存、逾時回讀；Local 不顯示，既有發票操作不變。與它重疊的 [#488](https://github.com/simonliu1118-byte/CYapps/pull/488) 未合併並保留歷史。
-- [x] **3.1-C2 本機例外回報已合併** [#490](https://github.com/simonliu1118-byte/CYapps/pull/490)：原上傳問題視窗需使用者明確確認才回報，HMAC-SHA256 穩定 opaque Work Item ID／referenceHash，禁止外傳發票／OrderID／買方／錯誤原文，回覆不明顯示同 ID 查回。
+- [x] **（已由 V3.2.0 Build 2 移除，見 V3.3 跨機問題）3.1-C2 本機例外回報已合併** [#490](https://github.com/simonliu1118-byte/CYapps/pull/490)：原上傳問題視窗需使用者明確確認才回報，HMAC-SHA256 穩定 opaque Work Item ID／referenceHash，禁止外傳發票／OrderID／買方／錯誤原文，回覆不明顯示同 ID 查回。
 - [x] **3.1-C3 稽核草稿已合併** [#491](https://github.com/simonliu1118-byte/CYapps/pull/491)：`work_item_audit_events` append-only，同筆 SQLite transaction 記錄 actor／Device／revision／封存原因，阻止異常轉態與修改／刪除；隔離測試已通過，**並非正式 D1 已套用**。
 - [x] **已合併 Source 的 CI 基準**：[#487](https://github.com/simonliu1118-byte/CYapps/pull/487)、[#489](https://github.com/simonliu1118-byte/CYapps/pull/489)、[#490](https://github.com/simonliu1118-byte/CYapps/pull/490) 的 Windows／Cloud／Governance 檢查成功；[#491](https://github.com/simonliu1118-byte/CYapps/pull/491) 的 Cloud／Governance／預檢成功，合併 main [Cloud Check #39112276145](https://github.com/simonliu1118-byte/CYapps/actions/runs/39112276145) 成功。**CI 不是雙機實測，也不是 Cloudflare 部署證據**。
 - [x] **3.1 Source 收尾第 1 批（PR [#493](https://github.com/simonliu1118-byte/CYapps/pull/493)，已合併，Windows／Cloud／Governance CI 全成功）**：逐段核對本機匿名 HMAC 來源→Worker CYID／Device／Workspace 驗權→管理員 open/review/closed CAS→append-only Audit 的既有隔離測試；WinForms smoke 改用真正跨機待辦介面，查詢權限失效／結果不明清除舊管理員清單。過時 9/29 對話交接與已完成 3.0 MCP 操作清單移出現行文件，歷史留 Git。
-- [x] **3.1 結果不明人工查回 Source 補修（PR [#494](https://github.com/simonliu1118-byte/CYapps/pull/494)，已合併，Windows／Cloud／Governance CI 全成功）**：原跨機管理員視窗可直接輸入匿名 Work Item ID，重新完成當次 CYID 管理員驗證後只做 `get`；可核對已封存項目及版次，失權／缺項不冒充成功。覆核結果不明會保留原 ID 供查回，不重新送出轉態或任何 AMEGO 操作；Windows smoke／Client contract 補測。
+- [x] **（已由 V3.2.0 Build 2 移除，見 V3.3 跨機問題）3.1 結果不明人工查回 Source 補修（PR [#494](https://github.com/simonliu1118-byte/CYapps/pull/494)，已合併，Windows／Cloud／Governance CI 全成功）**：原跨機管理員視窗可直接輸入匿名 Work Item ID，重新完成當次 CYID 管理員驗證後只做 `get`；可核對已封存項目及版次，失權／缺項不冒充成功。覆核結果不明會保留原 ID 供查回，不重新送出轉態或任何 AMEGO 操作；Windows smoke／Client contract 補測。
 - [x] **3.1 Source 端到端契約／CI 收尾**：已沿 #482～#491 真實 Worker、Windows、D1 草稿與隔離測試核對匿名來源／CYID 角色／active Device／Workspace／CAS／append-only Audit、Local／CYID 分流、重複及不明回覆；由 #493 補真正 WinForms 控制項測試及失權清除舊列表、#494 補 ID 純讀回查。#493 [Windows CI #39128414131](https://github.com/simonliu1118-byte/CYapps/actions/runs/39128414131)／[Cloud #39128414196](https://github.com/simonliu1118-byte/CYapps/actions/runs/39128414196)／Governance 成功；#494 [Windows #39135608021](https://github.com/simonliu1118-byte/CYapps/actions/runs/39135608021)／[Cloud #39135608039](https://github.com/simonliu1118-byte/CYapps/actions/runs/39135608039)／Governance 成功。這是**隔離 Source 驗證，不等同真正多 Windows／實際 DPI／線上 D1 已驗收**。
 - [x] **過時交接清理**：#493 刪 2026-09-29 舊聊天交接及 3.0 歷史 MCP 切換清單；[#495](https://github.com/simonliu1118-byte/CYapps/pull/495) 刪重複 400 行的舊 Cloud 工作交接並更新 12 處目前文件入口。現在僅 [V3_1_HANDOFF.md](V3_1_HANDOFF.md) 為此階段交接、[TODO.md](TODO.md) 為唯一待辦；原歷史在 Git 可稽核。
 - [x] **3.1 唯讀回查資料最小化（[#497](https://github.com/simonliu1118-byte/CYapps/pull/497)）**：Worker 的管理員單筆 `get` 僅回傳 Windows CAS 所需七欄，內部員工／Device／審核與時間等資料留在原 D1 的稽核事件及工作項目表，不外傳；兩條隔離 API 測試都要求固定欄位集。本項僅 Source，並未套用 0016 或啟用 Worker。
 - [x] **恢復版本遞進／工程版 V3.0.1 Build 0**：此前 #482～#497 累積 3.1 Source 但漏推 VERSION；自 #498 工程批次補登為一個可追溯 Patch，不補造假歷史。已同步 VERSION、CHANGELOG、使用說明、README、工程版內容及交接；往後獨立工作 Patch +1、同項返修 Build +1、原版本重跑 CI 不升版；**正式 Release 仍停在 V3.0.0**。
 - [x] **3.1 單筆管理員查回資料最小化**：[#497](https://github.com/simonliu1118-byte/CYapps/pull/497) 已完成 Worker `get` 僅需七欄，Windows client 拒絕多餘員工／Device／audit 欄位，完整 D1 Audit 原樣保留。Cloud／Windows／Governance CI 全通過，無 Cloudflare 部署。
-- [x] **V3.0.2／跨機待辦視窗欄寬**：獨立 Patch（非 V3.0.1 返修），將七欄舊固定寬度改為按 ListView 實際寬度配置；WinForms 真實控制項 smoke 驗證預設 920×500 和最小 740×400 視窗、保留 ID 欄與捲軸空間。僅工程 CI，不冒充 DPI 或真人驗收。
-- [x] **V3.0.3／非折讓跨機回報按鈕資格判定**：檢視紙本未收回作廢／上傳技術異常的實際本機流程，兩者已接入「上傳問題」需使用者明確確認的跨機回報。修正 Cloud 模式下不支援的折讓／已結案／未知項目曾能誤按「回報跨機」的 UI 缺口，只讓 V3.1 支援的未結案非折讓例外且 Device／Workspace／CYID 員工權限準備好時啟用；Core 契約測試涵蓋所有允許／拒絕類型。獨立 Patch V3.0.3 Build 0。
+- [x] **（已由 V3.2.0 Build 2 移除，見 V3.3 跨機問題）V3.0.2／跨機待辦視窗欄寬**：獨立 Patch（非 V3.0.1 返修），將七欄舊固定寬度改為按 ListView 實際寬度配置；WinForms 真實控制項 smoke 驗證預設 920×500 和最小 740×400 視窗、保留 ID 欄與捲軸空間。僅工程 CI，不冒充 DPI 或真人驗收。
+- [x] **（已由 V3.2.0 Build 2 移除，見 V3.3 跨機問題）V3.0.3／非折讓跨機回報按鈕資格判定**：檢視紙本未收回作廢／上傳技術異常的實際本機流程，兩者已接入「上傳問題」需使用者明確確認的跨機回報。修正 Cloud 模式下不支援的折讓／已結案／未知項目曾能誤按「回報跨機」的 UI 缺口，只讓 V3.1 支援的未結案非折讓例外且 Device／Workspace／CYID 員工權限準備好時啟用；Core 契約測試涵蓋所有允許／拒絕類型。獨立 Patch V3.0.3 Build 0。
 - [ ] **3.1 真人驗收（使用者批准發行後續補）**：統一由 [POST_RELEASE_ACCEPTANCE.md](POST_RELEASE_ACCEPTANCE.md) 管理；不要因正式發行而勾成完成。
 - [x] **3.1-D 已由本機 MCP 回報完成**：原資料庫升至 schema16／原 Worker 功能受控啟用；本段是完工摘要，細節只留私有證據，不重做遷移。真人跨機驗收留 [合併清單](POST_RELEASE_ACCEPTANCE.md)。
 - [x] **V3.1.0 正式發行已獲當次明確授權，開始發布準備**：從 `main` 重驗 VERSION／BUILD、Windows／Cloud／治理／正式封裝和 SHA-256，`cyinvoice-v3.1.0` tag／Release 由正式 workflow 建立；成功事實以該 run 為準，不因打勾就宣稱 Release 已存在。
@@ -409,6 +410,8 @@ Workspace／protected Device identity、pairing／invitation、whole-device tran
 
 
 ### 7.5 跨機 Work Item / Sync
+
+> 2026-12-10：V3.1 跨機處理目標未達成，手動「回報跨機」已移除；跨機問題改依上方「V3.3 跨機問題」三類設計，本節 Work Item 舊構想以該設計為準。
 
 災難復原不獨立先行，與 §7.4 的 CYWEB 邀請／Device registry／actor 共用 V3 設計。新機加入不代表未上雲的舊機 pending 已找回，也不觸發 AMEGO 自動重送。
 

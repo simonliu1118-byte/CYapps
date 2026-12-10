@@ -31,6 +31,8 @@ provider environment contract is unchanged. Historical development-provider
 preparation/activation sections below are dated checkpoints, not current
 consumer configuration. See Cloudflare's [version metadata documentation](https://developers.cloudflare.com/workers/runtime-apis/bindings/version-metadata/).
 
+> **2026-12-10**：V3.1 的 Work Item 路由已於 V3.2.0 Build 2 移除，`/v1/work-items/*` 一律回 410 `WORK_ITEMS_RETIRED`；`work_items`／`work_item_audit_events` 表保留、不改 schema。下方 Work Item 敘述為歷史。
+
 > **2026-10-18 歷史 Source checkpoint**：CYInvoice V3.0.0 Build 0 已正式發布；3.1 的非折讓 Work Item 程式已按 #482／#483／#485／#486／#487／#489／#490／#491 合併 `main`，包括 VOID／UPLOAD_ISSUE、管理員跨機待辦與 append-only 稽核草稿。**3.1 的 `cloud/drafts/0016_non_allowance_work_items.sql` 尚未成為正式 migration、遠端原 D1 未因 Source 合併而升級，`WORK_ITEMS_ENABLED` 預設關閉。** 3.1 真正 D1／Worker 升級要留到開發最後，由使用者本機 Cloudflare MCP 處理。以下 V2.6.19／Cloud 0.9.3 段落為歷史快照；現況以 [3.1 交接](../docs/V3_1_HANDOFF.md) 為準。
 
 Cloudflare Worker + D1 reference implementation for CYInvoice coordination. **V3.0 source supports CYID-only online Employee authority; Local requires no Worker.** Requests with missing or disabled CYID authority fail closed before any Device or legacy account mutation. Built-in/self-hosted deployments are historical and are no longer available as current V3.0 Worker operation. Prior releases, migrations and historical records remain preserved; this code change does not delete any D1 tables.

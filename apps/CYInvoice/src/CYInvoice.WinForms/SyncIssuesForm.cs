@@ -14,12 +14,7 @@ internal sealed class SyncIssuesForm : Form
     private static readonly int[] DefaultWidths = [145, 130, 110, 150, 0, 90];
 
     private readonly bool processing;
-    private readonly List<CloudWorkItemSummary> cloudWorkItems = [];
     private readonly CancellationTokenSource lifetime = new();
-    private readonly Button moreWorkItems = UiControls.StandardButton("載入更多");
-    private CloudWorkItemCursor? nextWorkItemCursor;
-    private Settings? cloudReadSettings;
-    private string cloudReadNotice = string.Empty;
     private string allowanceReadNotice = string.Empty;
     private readonly LocalRepository repository;
     private readonly InvoiceSyncIssueStore issueStore;
@@ -55,7 +50,6 @@ internal sealed class SyncIssuesForm : Form
     };
     private readonly Button deleteFailed = UiControls.StandardButton("刪除勾選");
     private readonly Button clearFailed = UiControls.StandardButton("清除開立失敗紀錄");
-    private readonly Button reportCrossDevice = UiControls.StandardButton("回報跨機");
 
     private readonly Panel loading = new() { Dock=DockStyle.Fill, BackColor=Color.White, Visible=false };
     private bool loadingRows;
@@ -104,7 +98,7 @@ internal sealed class SyncIssuesForm : Form
         Shown += async (_, _) =>
         {
             FitToRows();
-            if (!startupSmokeTest) await RefreshQueueAsync(reset: true, synchronize: true);
+            if (!startupSmokeTest) await RefreshQueueAsync();
         };
         FormClosing += (_, _) => lifetime.Cancel();
     }
@@ -121,9 +115,8 @@ internal sealed class SyncIssuesForm : Form
         reload.Click += async (_, _) =>
         {
             if (manualReviewBusy) return;
-            await RefreshQueueAsync(reset: true, synchronize: true);
+            await RefreshQueueAsync();
         };
-        reportCrossDevice.Click += async (_, _) => await ReportCrossDeviceAsync();
         list.DoubleClick += async (_, _) => await ShowSelectedIssueDetailsAsync();
         list.ItemCheck += (_, eventArgs) =>
         {
@@ -132,7 +125,6 @@ internal sealed class SyncIssuesForm : Form
                 eventArgs.NewValue = CheckState.Unchecked;
         };
         list.ItemChecked += (_, _) => BeginInvoke((Action)UpdateFailedButtons);
-        list.SelectedIndexChanged += (_, _) => { UpdateCrossDeviceButton();  };
         list.ClientSizeChanged += (_, _) => LayoutColumns();
         list.ColumnWidthChanging += (_, eventArgs) =>
         {
@@ -151,16 +143,12 @@ internal sealed class SyncIssuesForm : Form
         var close = UiControls.StandardButton("關閉");
         close.Click += (_, _) => Close();
 
-        var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, Margin = Padding.Empty };
+        var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = Padding.Empty };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         header.Controls.Add(summary, 0, 0);
-        reportCrossDevice.Margin = new Padding(0, 0, 6, 0);
-        header.Controls.Add(reportCrossDevice, 1, 0);
         reload.Anchor = AnchorStyles.Right | AnchorStyles.Top;
-        header.Controls.Add(reload, 3, 0);
+        header.Controls.Add(reload, 1, 0);
 
         var bottom = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = Padding.Empty };
         bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -177,17 +165,6 @@ internal sealed class SyncIssuesForm : Form
         {
             failedActions.Controls.Add(deleteFailed);
             failedActions.Controls.Add(clearFailed);
-        }
-        else
-        {
-            moreWorkItems.Visible = false;
-            moreWorkItems.Click += async (_, _) => await RefreshQueueAsync(reset: false);
-            failedActions.Controls.Add(moreWorkItems);
-            var menu = new ContextMenuStrip();
-            menu.Items.Add("依工作項目 ID 查回", null, async (_, _) => await LookupCloudWorkItemAsync());
-            menu.Opening += (_, eventArgs) => eventArgs.Cancel = !CanReadCloudWorkItems(repository.Settings.LoadOrCreate());
-            list.ContextMenuStrip = menu;
-            empty.ContextMenuStrip = menu;
         }
         close.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         close.Margin = new Padding(0, 4, 0, 0);
@@ -217,11 +194,11 @@ internal sealed class SyncIssuesForm : Form
         Resize += (_, _) => LayoutColumns();
     }
 
-    private static bool CanReadCloudWorkItems(Settings value) =>
+    private static bool CanSyncCloud(Settings value) =>
         value.CloudMode != CloudModes.LocalOnly && value.CloudIdentityProvider == "CYID" &&
         value.CloudEmployeeAuthorityReady && value.CloudWorkspaceId.Length != 0 && value.CloudDeviceId.Length != 0;
 
-    private bool SameWorkItemScope(Settings requested) =>
+    private bool SameCloudScope(Settings requested) =>
         ServiceConnectivity.SameCloudScope(requested, repository.Settings.LoadOrCreate());
 
     internal void ApplyAllowanceSyncResult(ServiceConnectionState state)
@@ -231,64 +208,25 @@ internal sealed class SyncIssuesForm : Form
         if (!manualReviewBusy) ReloadAll();
     }
 
-    private void ClearCloudWorkItems(string notice)
+    private async Task RefreshQueueAsync()
     {
-        cloudWorkItems.Clear();
-        cloudReadSettings = null;
-        nextWorkItemCursor = null;
-        cloudReadNotice = notice;
-    }
-
-    private async Task RefreshQueueAsync(bool reset, bool synchronize = false)
-    {
-        if ((!processing && !synchronize) || manualReviewBusy || lifetime.IsCancellationRequested || !reset && nextWorkItemCursor is null) return;
+        if (manualReviewBusy || lifetime.IsCancellationRequested) return;
         var requested = repository.Settings.LoadOrCreate();
-        if (!CanReadCloudWorkItems(requested))
+        if (!CanSyncCloud(requested))
         {
             allowanceReadNotice = string.Empty;
-            ClearCloudWorkItems(string.Empty);
             SetLoading(false);
             return;
         }
-        if (!reset && cloudReadSettings is not null && !SameWorkItemScope(cloudReadSettings))
-        {
-            ClearCloudWorkItems("雲端待辦需重新確認");
-            ReloadAll();
-            return;
-        }
-        var cursor = reset ? null : nextWorkItemCursor;
-        if (processing && reset) ClearCloudWorkItems("讀取雲端待辦中");
         SetManualReviewBusy(true);
         SetLoading(true);
-        var checkingAllowances = synchronize;
+        var checkingAllowances = true;
         try
         {
-            if (synchronize)
-            {
-                allowanceReadNotice = string.Empty;
-                var state = await repository.Connections.CheckAsync(lifetime.Token);
-                if (!state.CloudAvailable && SameWorkItemScope(requested)) allowanceReadNotice = "待核准折讓未能更新";
-                checkingAllowances = false;
-            }
-            if (!processing || IsDisposed || lifetime.IsCancellationRequested || !SameWorkItemScope(requested)) return;
-            using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
-            var client = new CloudWorkItemClient(http, new Uri(requested.CloudBaseUrl),
-                repository.Settings.CloudDeviceToken(requested), requested.CloudWorkspaceId);
-            var page = await client.ListAsync(limit: 20, cursor: cursor, cancellationToken: lifetime.Token);
-            if (IsDisposed || lifetime.IsCancellationRequested) return;
-            if (!SameWorkItemScope(requested))
-            {
-                ClearCloudWorkItems("雲端待辦需重新確認");
-                return;
-            }
-            cloudReadSettings = requested;
-            foreach (var item in page.Items)
-            {
-                cloudWorkItems.RemoveAll(previous => previous.ItemId == item.ItemId);
-                cloudWorkItems.Add(item);
-            }
-            nextWorkItemCursor = page.NextCursor;
-            cloudReadNotice = page.NextCursor is null ? string.Empty : "尚有待辦可載入";
+            allowanceReadNotice = string.Empty;
+            var state = await repository.Connections.CheckAsync(lifetime.Token);
+            if (!state.CloudAvailable && SameCloudScope(requested)) allowanceReadNotice = "待核准折讓未能更新";
+            checkingAllowances = false;
         }
         catch (OperationCanceledException diagnosticError1) when (lifetime.IsCancellationRequested)
         {
@@ -297,13 +235,6 @@ internal sealed class SyncIssuesForm : Form
         {
             CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"SyncIssuesForm");
             if (checkingAllowances) allowanceReadNotice = "待核准折讓未能更新";
-            ClearCloudWorkItems(error is CloudApiException api ? api.Code switch {
-                "WORK_ITEMS_NOT_READY" => "雲端待辦尚未啟用",
-                "INVALID_LOGIN_REQUEST" or "EMPLOYEE_AUTH_REQUIRED" => "雲端待辦功能待更新",
-                "ACCESS_DENIED" => "雲端待辦讀取權限不足",
-                "DEVICE_INVALID" => "目前裝置授權已失效",
-                _ => "雲端待辦讀取失敗，請重新整理",
-            } : "雲端待辦讀取失敗，請重新整理");
         }
         finally
         {
@@ -313,167 +244,6 @@ internal sealed class SyncIssuesForm : Form
                 SetLoading(false);
             }
         }
-    }
-
-
-    private async Task ShowCloudWorkItemDetailsAsync(CloudWorkItemSummary item)
-    {
-        using var login = new EmployeeAdminLoginForm(repository, requireOnline: true);
-        if (login.ShowDialog(this) != DialogResult.OK) return;
-        using var detail = new ManualReviewDetailForm("待辦詳情", [
-            new("建立時間", item.CreatedAtUtc.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss")),
-            new("類型", item.Kind == "VOID" ? "紙本作廢覆核" : "上傳問題"),
-            new("環境", item.Environment == "production" ? "正式" : "測試"),
-            new("工作項目 ID", item.ItemId),
-            new("回報內容", item.IssueCode is null ? "紙本作廢覆核" : DisplayType(item.IssueCode)),
-            new("人工狀態", item.Status == "open" ? "待處理" : "覆核中"),
-            new("說明", "此為跨機人工追蹤；封存不代表發票已作廢或上傳成功。")
-        ], "人工封存");
-        if (detail.ShowDialog(this) == DialogResult.OK && detail.SelectedAction == ManualReviewDetailAction.Primary)
-            await ArchiveCloudWorkItemAsync(item, login);
-    }
-
-    private async Task ArchiveCloudWorkItemAsync(CloudWorkItemSummary chosen, EmployeeAdminLoginForm login)
-    {
-        if (manualReviewBusy || chosen.Status is not ("open" or "review") ||
-            cloudReadSettings is null || !SameWorkItemScope(cloudReadSettings)) return;
-        var employeeNo = login.EnteredEmployeeNo;
-        var password = login.AuthenticatedPassword;
-        var requested = cloudReadSettings;
-        SetManualReviewBusy(true);
-        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
-        CloudWorkItemClient? client = null;
-        string? outcome = null;
-        try
-        {
-            client = new CloudWorkItemClient(http, new Uri(requested.CloudBaseUrl),
-                repository.Settings.CloudDeviceToken(requested), requested.CloudWorkspaceId);
-            var current = await client.GetAsync(chosen.ItemId, employeeNo, password, lifetime.Token);
-            if (IsDisposed || lifetime.IsCancellationRequested) return;
-            if (!SameWorkItemScope(requested) || current is null || current.Environment != chosen.Environment ||
-                current.Kind != chosen.Kind || current.Revision != chosen.Revision || current.Status != chosen.Status)
-            {
-                outcome = "工作項目已變更，未封存。";
-                return;
-            }
-            var reason = current.Kind == "UPLOAD_ISSUE" ? AskResolutionCode() : null;
-            if (current.Kind == "UPLOAD_ISSUE" && reason is null) return;
-            if (MessageBox.Show(this, "確認人工處置並封存這筆回報？\n這不代表原發票已作廢或上傳成功。",
-                "確認人工處置", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
-                MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            if (!SameWorkItemScope(requested)) { outcome = "裝置或環境已變更，未封存。"; return; }
-            if (current.Status == "open")
-            {
-                await client.TransitionManualAsync(current, "review", employeeNo, password, cancellationToken: lifetime.Token);
-                current = current with { Status = "review", Revision = current.Revision + 1 };
-            }
-            await client.TransitionManualAsync(current, "closed", employeeNo, password, reason, lifetime.Token);
-            outcome = "已人工封存；原發票仍以官方查證結果為準。";
-        }
-        catch (OperationCanceledException diagnosticError2) when (lifetime.IsCancellationRequested)
-        {
-            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError2,"SyncIssuesForm"); }
-        catch (Exception diagnosticError3)
-        {
-            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError3,"SyncIssuesForm");
-            try
-            {
-                if (client is null) throw new InvalidOperationException();
-                var latest = await client.GetAsync(chosen.ItemId, employeeNo, password, lifetime.Token);
-                outcome = latest is null ? "查無原工作項目；未重送操作。" :
-                    $"已查回原項目：{(latest.Status == "closed" ? "已人工封存" : "尚未封存")}；未重送操作。";
-            }
-            catch (Exception diagnosticError4)
-        {
-            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError4,"SyncIssuesForm"); outcome = "結果尚未確認；請依原工作項目 ID 查回，程式沒有重送。"; }
-        }
-        finally
-        {
-            if (!IsDisposed && !lifetime.IsCancellationRequested)
-            {
-                SetManualReviewBusy(false);
-                if (SameWorkItemScope(requested)) await RefreshQueueAsync(reset: true);
-                else { ClearCloudWorkItems("雲端待辦需重新確認"); ReloadAll(); }
-                if (!IsDisposed && outcome is not null)
-                    MessageBox.Show(this, outcome, "待辦", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
-        }
-    }
-
-    private async Task LookupCloudWorkItemAsync()
-    {
-        if (manualReviewBusy || lifetime.IsCancellationRequested) return;
-        var requested = repository.Settings.LoadOrCreate();
-        if (!CanReadCloudWorkItems(requested)) return;
-        using var dialog = new Form { Text = "依工作項目 ID 查回", StartPosition = FormStartPosition.CenterParent,
-            ClientSize = new Size(420,100), FormBorderStyle = FormBorderStyle.FixedDialog,
-            MaximizeBox = false, MinimizeBox = false, ShowIcon = false, ShowInTaskbar = false, Font = Font };
-        var id = new TextBox { Dock = DockStyle.Top, MaxLength = 100, PlaceholderText = "wi_ 開頭的工作項目 ID" };
-        var lookup = UiControls.StandardButton("查回");
-        lookup.DialogResult = DialogResult.OK;
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, FlowDirection = FlowDirection.RightToLeft };
-        actions.Controls.Add(lookup); dialog.Controls.Add(id); dialog.Controls.Add(actions);
-        dialog.AcceptButton = lookup;
-        if (dialog.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(id.Text)) return;
-        using var login = new EmployeeAdminLoginForm(repository, requireOnline: true);
-        if (login.ShowDialog(this) != DialogResult.OK) return;
-        var employeeNo = login.EnteredEmployeeNo;
-        var password = login.AuthenticatedPassword;
-        SetManualReviewBusy(true);
-        try
-        {
-            using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
-            var client = new CloudWorkItemClient(http, new Uri(requested.CloudBaseUrl),
-                repository.Settings.CloudDeviceToken(requested), requested.CloudWorkspaceId);
-            var item = await client.GetAsync(id.Text.Trim(), employeeNo, password, lifetime.Token);
-            if (IsDisposed || lifetime.IsCancellationRequested) return;
-            if (!SameWorkItemScope(requested)) throw new InvalidOperationException();
-            MessageBox.Show(this, item is null ? "查無此工作項目。" :
-                $"工作項目：{item.ItemId}\n狀態：{(item.Status == "closed" ? "已封存" : item.Status == "open" ? "待處理" : "覆核中")}\n版次：{item.Revision}\n僅人工追蹤，不代表官方發票狀態。",
-                "原項目查回", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
-        catch (OperationCanceledException diagnosticError5) when (lifetime.IsCancellationRequested)
-        {
-            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError5,"SyncIssuesForm"); }
-        catch (Exception diagnosticError6)
-        {
-            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError6,"SyncIssuesForm");
-            ClearCloudWorkItems("雲端待辦需重新確認");
-            if (!IsDisposed) MessageBox.Show(this, "查回失敗；請檢查 ID、權限與連線。程式沒有重送。", "原項目查回");
-        }
-        finally
-        {
-            if (!IsDisposed && !lifetime.IsCancellationRequested) { SetManualReviewBusy(false); ReloadAll(); }
-        }
-    }
-
-    private string? AskResolutionCode()
-    {
-        using var dialog = new Form { Text = "上傳問題封存原因", StartPosition = FormStartPosition.CenterParent,
-            ClientSize = new Size(320, 130), FormBorderStyle = FormBorderStyle.FixedDialog,
-            MaximizeBox = false, MinimizeBox = false, ShowIcon = false,
-            Font = new Font("Microsoft JhengHei UI", 10F) };
-        var reasons = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList,
-            Margin = new Padding(10) };
-        reasons.Items.AddRange(["已於本機解決", "已確認官方狀態", "重複報告",
-            "不需處理", "仍需追蹤"]);
-        reasons.SelectedIndex = 4;
-        var ok = UiControls.StandardButton("確定");
-        ok.DialogResult = DialogResult.OK;
-        var panel = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 42,
-            FlowDirection = FlowDirection.RightToLeft };
-        panel.Controls.Add(ok);
-        dialog.Controls.Add(new Label { Dock = DockStyle.Top, Height = 40,
-            Text = "請選擇人工封存原因（不改變官方狀態）", TextAlign = ContentAlignment.MiddleLeft });
-        dialog.Controls.Add(reasons);
-        dialog.Controls.Add(panel);
-        dialog.AcceptButton = ok;
-        if (dialog.ShowDialog(this) != DialogResult.OK) return null;
-        return reasons.SelectedIndex switch
-        {
-            0 => "resolved_locally", 1 => "checked_official", 2 => "duplicate_report",
-            3 => "not_actionable", _ => "needs_followup"
-        };
     }
 
     private void ConfigureList()
@@ -491,8 +261,6 @@ internal sealed class SyncIssuesForm : Form
         try
         {
             var selectedTag = list.SelectedItems.Count == 1 ? list.SelectedItems[0].Tag : null;
-            if (cloudReadSettings is not null && !SameWorkItemScope(cloudReadSettings))
-                ClearCloudWorkItems("雲端待辦需重新確認。 ");
             lastRead = stateStore.LastSuccess(accountKey, ReadStateScope);
             var queue = new InvoiceWorkQueue(repository).Load();
             var issues = processing ? queue.ProcessingIssues : queue.UploadIssues;
@@ -566,32 +334,6 @@ internal sealed class SyncIssuesForm : Form
                 }
             }
 
-            if (processing)
-            {
-                var localReports = new HashSet<string>(StringComparer.Ordinal);
-                if (cloudWorkItems.Count != 0 && cloudReadSettings is not null)
-                {
-                    var token = repository.Settings.CloudDeviceToken(cloudReadSettings);
-                    foreach (var issue in issues.Where(issue => CloudLocalWorkItemReferences.IsSupportedIssueType(issue.IssueType)))
-                        if (token.Length != 0) localReports.Add(CloudLocalWorkItemReferences.FromLocalIssue(issue, token).ItemId);
-                }
-                var environment = repository.Settings.LoadOrCreate().Environment == Environments.Test ? "test" : "production";
-                foreach (var item in cloudWorkItems.Where(item => item.Environment == environment &&
-                    item.Status is "open" or "review" && !localReports.Contains(item.ItemId)))
-                {
-                    var time = item.CreatedAtUtc.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss");
-                    var row = new ListViewItem(ShortIssueTime(time));
-                    row.SubItems.Add(item.Kind == "VOID" ? "跨機作廢覆核" : "跨機上傳問題");
-                    row.SubItems.Add(string.Empty);
-                    row.SubItems.Add(string.Empty);
-                    row.SubItems.Add((item.IssueCode is null ? "紙本作廢覆核" : DisplayType(item.IssueCode)) + "｜僅人工追蹤");
-                    row.SubItems.Add(item.Status == "open" ? "待處理" : "覆核中");
-                    row.SubItems[5].ForeColor = Color.Firebrick;
-                    row.Tag = item;
-                    rows.Add((time, row));
-                }
-            }
-
             foreach (var record in failed)
             {
                 var time = FullIssueTime(record);
@@ -630,18 +372,13 @@ internal sealed class SyncIssuesForm : Form
                     {
                         (InvoiceSyncIssue before, InvoiceSyncIssue after) => before.Id == after.Id,
                         (InvoiceProcessingItem before, InvoiceProcessingItem after) => before.Record.Id == after.Record.Id && before.Kind == after.Kind,
-                        (CloudWorkItemSummary before, CloudWorkItemSummary after) => before.ItemId == after.ItemId,
                         _ => false,
                     };
             var unresolved = issues.Count(issue => issue.ResolvedUtc is null);
-            summary.Text = (processing ? $"處理中：{list.Items.Count} 項" +
-                (cloudReadNotice.Length == 0 ? string.Empty : "｜" + cloudReadNotice)
+            summary.Text = (processing ? $"處理中：{list.Items.Count} 項"
                 : $"尚未解決：{unresolved} 項｜開立失敗：{failed.Count} 筆") +
                 (allowanceReadNotice.Length == 0 ? string.Empty : "｜" + allowanceReadNotice);
-            moreWorkItems.Visible = processing && nextWorkItemCursor is not null;
-            moreWorkItems.Enabled = !manualReviewBusy;
             UpdateFailedButtons();
-            UpdateCrossDeviceButton();
 
             FitToRows();
             LayoutColumns();
@@ -729,17 +466,7 @@ internal sealed class SyncIssuesForm : Form
                 });
             var store = new InvoiceSyncIssueStore(sampleRepository.DataDirectory);
             store.Record("test|12345678", "AA00000001", "AA00000001", InvoiceVoidIssueTypes.ManualReview, "等待主管", now);
-            var issue = store.Unresolved("test|12345678").Single();
-            var reportedId = CloudLocalWorkItemReferences.FromLocalIssue(issue, token).ItemId;
             using var sample = new SyncIssuesForm(sampleRepository, processing: true, startupSmokeTest: true);
-            sample.cloudReadSettings = settings;
-            sample.cloudWorkItems.AddRange([
-                new(reportedId, "test", "VOID", null, "open", 1, now, now),
-                new("wi_synthetic_first", "test", "UPLOAD_ISSUE", "query_failed", "open", 1, now, now),
-                new("wi_synthetic_second", "test", "UPLOAD_ISSUE", "query_failed", "review", 2, now, now),
-                new("wi_synthetic_closed", "test", "VOID", null, "closed", 2, now, now),
-                new("wi_synthetic_other_environment", "production", "VOID", null, "open", 1, now, now),
-            ]);
             sample.Show();
             sample.ReloadAll();
             Application.DoEvents();
@@ -751,13 +478,12 @@ internal sealed class SyncIssuesForm : Form
             sample.SetLoading(false);
             if (sample.loading.Visible || !sample.listHost.Visible || sample.summary.Text.Contains("載入中"))
                 throw new InvalidOperationException("載入結束必須一次呈現完成清單。");
-            if (sample.list.Items.Count != 4 || sample.listHost.VisibleRowCapacity() != 4 ||
+            if (sample.list.Items.Count != 2 || sample.listHost.VisibleRowCapacity() != 2 ||
                 sample.list.Items.Cast<ListViewItem>().Count(row => row.Tag is InvoiceSyncIssue) != 1 ||
-                sample.list.Items.Cast<ListViewItem>().Count(row => row.Tag is InvoiceProcessingItem) != 1 ||
-                sample.list.Items.Cast<ListViewItem>().Count(row => row.Tag is CloudWorkItemSummary) != 2)
-                throw new InvalidOperationException("本機待辦、官方處理中與跨機回報必須同列原生清單；只依原回報 ID 去重，不能合併不同操作或混入已封存／其他環境。");
+                sample.list.Items.Cast<ListViewItem>().Count(row => row.Tag is InvoiceProcessingItem) != 1)
+                throw new InvalidOperationException("本機待辦與官方處理中必須同列原生清單。");
             foreach (ListViewItem row in sample.list.Items)
-                if (row.Tag is InvoiceSyncIssue or CloudWorkItemSummary && row.SubItems[5].ForeColor != Color.Firebrick)
+                if (row.Tag is InvoiceSyncIssue && row.SubItems[5].ForeColor != Color.Firebrick)
                     throw new InvalidOperationException("需人工處理的待辦狀態必須顯示紅字。");
             foreach (var verifyPending in new[] { false, true })
             {
@@ -782,16 +508,15 @@ internal sealed class SyncIssuesForm : Form
                     throw new InvalidOperationException("只有待辦開啟詳情須驗證管理員；一般處理中資料直接唯讀開啟。");
             }
             foreach (ListViewItem row in sample.list.Items) row.Selected = false;
-            var selected = sample.list.Items.Cast<ListViewItem>().Single(row => row.Tag is CloudWorkItemSummary { ItemId: "wi_synthetic_second" });
+            var selected = sample.list.Items.Cast<ListViewItem>().Single(row => row.Tag is InvoiceSyncIssue);
+            var selectedId = ((InvoiceSyncIssue)selected.Tag!).Id;
             selected.Selected = true;
             sample.ReloadAll();
-            if (sample.list.SelectedItems.Count != 1 || sample.list.SelectedItems[0].Tag is not CloudWorkItemSummary { ItemId: "wi_synthetic_second" })
-                throw new InvalidOperationException("合併清單重新整理不得遺失所選原待辦。");
-            sample.ClearCloudWorkItems("雲端待辦讀取失敗");
-            sample.ReloadAll();
             Application.DoEvents();
-            if (sample.list.Items.Count != 2 || sample.listHost.VisibleRowCapacity() != 2 || !sample.summary.Text.Contains("雲端待辦讀取失敗"))
-                throw new InvalidOperationException("雲端待辦讀取失敗必須清除舊雲端結果，保留本機清單並明示未確認。");
+            if (sample.list.SelectedItems.Count != 1 || sample.list.SelectedItems[0].Tag is not InvoiceSyncIssue kept || kept.Id != selectedId)
+                throw new InvalidOperationException("清單重新整理不得遺失所選原待辦。");
+            if (sample.list.Items.Count != 2 || sample.listHost.VisibleRowCapacity() != 2)
+                throw new InvalidOperationException("重新整理後清單筆數與可視列數必須維持。");
             store.ApplyCloudAllowance("test|12345678", "application_synthetic_cloud", "issue", "processing", "open", "",
                 originalInvoiceNumber: "AA00000001", originalOrderId: "SYNTHETIC_ORDER");
             sample.ReloadAll();
@@ -881,11 +606,6 @@ internal sealed class SyncIssuesForm : Form
     private async Task ShowSelectedIssueDetailsAsync()
     {
         if (manualReviewBusy) return;
-        if (list.SelectedItems.Count == 1 && list.SelectedItems[0].Tag is CloudWorkItemSummary workItem)
-        {
-            await ShowCloudWorkItemDetailsAsync(workItem);
-            return;
-        }
         if (list.SelectedItems.Count == 1 && list.SelectedItems[0].Tag is InvoiceProcessingItem item)
         {
             ShowProcessingDetails(item);
@@ -1678,96 +1398,6 @@ internal sealed class SyncIssuesForm : Form
             detail.RefreshAllowanceState();
     }
 
-    private void UpdateCrossDeviceButton()
-    {
-        if (IsDisposed) return;
-        var settings = repository.Settings.LoadOrCreate();
-        var selected = SelectedIssue();
-        // Paper/manager waits moved from Upload Issues to Processing; keep
-        // the original non-allowance cross-device report capability reachable.
-        reportCrossDevice.Visible = settings.CloudMode != CloudModes.LocalOnly &&
-            settings.CloudIdentityProvider == "CYID" &&
-            (!processing || selected is { ResolvedUtc: null } &&
-                CloudLocalWorkItemReferences.IsSupportedIssueType(selected.IssueType));
-        reportCrossDevice.Enabled = reportCrossDevice.Visible && !manualReviewBusy &&
-            settings.CloudEmployeeAuthorityReady &&
-            settings.CloudWorkspaceId.Length > 0 && settings.CloudDeviceId.Length > 0 &&
-            selected is { ResolvedUtc: null } &&
-            CloudLocalWorkItemReferences.IsSupportedIssueType(selected.IssueType);
-    }
-
-    private async Task ReportCrossDeviceAsync()
-    {
-        var issue = SelectedIssue();
-        if (manualReviewBusy || issue is null || issue.ResolvedUtc is not null ||
-            !CloudLocalWorkItemReferences.IsSupportedIssueType(issue.IssueType)) return;
-        var settings = repository.Settings.LoadOrCreate();
-        if (settings.CloudMode == CloudModes.LocalOnly || settings.CloudIdentityProvider != "CYID" ||
-            !settings.CloudEmployeeAuthorityReady || settings.CloudWorkspaceId.Length == 0 ||
-            settings.CloudDeviceId.Length == 0 || string.IsNullOrWhiteSpace(settings.CloudBaseUrl)) return;
-        if (!issueStore.Unresolved(accountKey).Any(x => x.Id == issue.Id && x.IssueType == issue.IssueType))
-        {
-            MessageBox.Show(this, "這筆異常已更新或結案，請重新整理。", "回報跨機",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-        var token = repository.Settings.CloudDeviceToken(settings);
-        CloudLocalWorkItemReference source;
-        try { source = CloudLocalWorkItemReferences.FromLocalIssue(issue, token); }
-        catch (ArgumentException diagnosticError10)
-        {
-            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError10,"SyncIssuesForm");
-            MessageBox.Show(this, "此筆不是 3.1 支援的非折讓例外，無法回報跨機。", "回報跨機",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-        var purpose = source.Kind == "VOID" ? "未收回紙本作廢覆核" : "上傳問題";
-        if (MessageBox.Show(this,
-                $"是否回報「{purpose}」給其他 CYID 管理員？\n\n" +
-                "僅傳問題類型與不可反查的摘要，不傳發票、買方或訂單資料。\n" +
-                "不會執行光貿作廢、重送上傳或變更官方狀態。",
-                "回報跨機", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
-                MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-        using var login = new EmployeeAdminLoginForm(repository, requiredRole: null, requireOnline: true);
-        if (login.ShowDialog(this) != DialogResult.OK) return;
-        SetManualReviewBusy(true);
-        UpdateCrossDeviceButton();
-        try
-        {
-            using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
-            var client = new CloudWorkItemClient(http,
-                new Uri(settings.CloudBaseUrl, UriKind.Absolute), token, settings.CloudWorkspaceId);
-            var environment = settings.Environment == Environments.Test ? "test" : "production";
-            if (source.Kind == "VOID")
-                await client.SubmitVoidReviewAsync(new CloudVoidReviewRequest(
-                    source.ItemId, environment, source.ReferenceHash),
-                    login.EnteredEmployeeNo, login.AuthenticatedPassword);
-            else
-                await client.ReportUploadIssueAsync(new CloudUploadIssueReport(
-                    source.ItemId, environment, source.ReferenceHash, source.IssueCode!),
-                    login.EnteredEmployeeNo, login.AuthenticatedPassword);
-            MessageBox.Show(this,
-                "已建立跨機人工待辦（非官方作廢／上傳成功）。\n工作項目 ID：" + source.ItemId,
-                "回報完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
-        catch (Exception error)
-        {
-            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"SyncIssuesForm");
-            // Network/DB reply unknown: do NOT send another mutation.
-            // The same HMAC-derived ID is available for manager readback.
-            var notReady = error is CloudApiException cloud && cloud.Code == "WORK_ITEMS_NOT_READY";
-            MessageBox.Show(this,
-                notReady ? "3.1 跨機功能尚未啟用，等待本機 MCP 最後升級。"
-                    : "結果尚未確認或來源重複，請由管理員依原 ID 查回，勿重送：\n" + source.ItemId,
-                "回報跨機", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        }
-        finally
-        {
-            SetManualReviewBusy(false);
-            UpdateCrossDeviceButton();
-        }
-    }
-
     private InvoiceSyncIssue? SelectedIssue() =>
         list.SelectedItems.Count == 1 ? list.SelectedItems[0].Tag as InvoiceSyncIssue : null;
 
@@ -1775,7 +1405,6 @@ internal sealed class SyncIssuesForm : Form
     {
         manualReviewBusy = busy;
         list.Enabled = !busy;
-        moreWorkItems.Enabled = !busy && nextWorkItemCursor is not null;
     }
 
     private IReadOnlyList<KeyValuePair<string, string>> VoidDetailRows(InvoiceSyncIssue issue)
