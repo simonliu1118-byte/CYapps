@@ -850,8 +850,13 @@ internal sealed class SyncIssuesForm : Form
                 throw new InvalidOperationException("系統退回結案在管理員確認前必須留在上傳問題並顯示原因。");
             store.ApplyCloudAllowance("test|12345678", returnedId, "issue", "completed", "withdrawn", "");
             uploadIssues.ReloadAll();
-            if (uploadIssues.list.Items.Cast<ListViewItem>().Any(row => row.Tag is InvoiceSyncIssue item && item.OrderId == returnedId))
-                throw new InvalidOperationException("管理員確認後，退回結案必須離開上傳問題。");
+            // The list keeps resolved history; the acknowledged return must be closed
+            // and no longer await an administrator.
+            var acknowledged = uploadIssues.list.Items.Cast<ListViewItem>().SingleOrDefault(row =>
+                row.Tag is InvoiceSyncIssue item && item.OrderId == returnedId);
+            if (store.All("test|12345678").Any(item => item.OrderId == returnedId && item.ResolvedUtc is null) ||
+                acknowledged?.SubItems[5].Text == "待管理員確認")
+                throw new InvalidOperationException("管理員確認後，退回結案必須結案且不再待管理員確認。");
             uploadIssues.Close();
             sample.Close();
         }
