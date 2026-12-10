@@ -2,7 +2,7 @@ import {loadEncryptedCloudAllowance,allowanceParticipantText,type AllowanceActor
 import {loadCloudAllowanceVoidForManager} from "./allowance-void-applications";
 import {decryptCompanyBusinessData} from "./company-settings";
 import {parseAllowanceFinancialJson} from "./allowance-decimal";
-import {approvalSteps,describePreApproval} from "./allowance-approval-display";
+import {approvalSteps,describePreApproval,describeExecutionProblem} from "./allowance-approval-display";
 
 type Table={title:string;columns:string[];rows:string[][]};
 type Target={workspaceId:string;applicationId:string;deviceId:string};
@@ -60,11 +60,16 @@ export async function allowanceView(db:D1Database,target:Target,ctx:CloudAllowan
  if(response)add("光貿受理回覆",accepted?"已明確接收":response.provider_code===null?"回覆不明，依原號查證":"尚無明確受理回覆");
  if(approvalProblem){
   add("失敗步驟",approvalProblem.step);add("問題原因",approvalProblem.reason);add("下一步",approvalProblem.next);
- }else if(state.last_error){add("問題原因",state.last_error);add("下一步",grant?"保留原申請與原號，由程式接續查證；不可退回或重新送出":"尚未核准，請主管確認申請或填寫原因退回");}
+ }else if(state.last_error&&!state.returned_at){
+  if(grant){const problem=describeExecutionProblem(state.last_error);add("問題原因",problem.reason);add("下一步",problem.next);}
+  else{add("問題原因",state.last_error);add("下一步","尚未核准，請主管確認申請或填寫原因退回");}
+ }
  if (pending && frozen.status==="review" && !approvalProblem) add("核准權限",reviewOwner?`請由原覆核主管 ${reviewOwner} 核准`:"請由原覆核主管核准");
  if(state.return_ciphertext){
   const returned=JSON.parse(await decryptCompanyBusinessData(ctx.encryptionKeyHex,target.workspaceId,"allowance-return/"+operation+"/"+target.applicationId,state.return_ciphertext));
-  add("退回原因",returned.reason);add("退回主管",returned.participant??"姓名未取得");add("退回時間",state.returned_at);
+  add("退回原因",returned.reason);
+  if(returned.actorId==="system")add("退回者",returned.participant??"系統");else add("退回主管",returned.participant??"姓名未取得");
+  add("退回時間",state.returned_at);
  }
  let template:string|undefined;
  if(!isVoid)template=(frozen as Awaited<ReturnType<typeof loadEncryptedCloudAllowance>>).unnumberedTemplateJson;

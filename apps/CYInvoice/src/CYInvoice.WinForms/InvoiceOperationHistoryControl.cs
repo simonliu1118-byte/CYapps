@@ -161,7 +161,7 @@ internal sealed class InvoiceOperationHistoryControl : UserControl
                 IssueDiagnosticLog.RecordCloud(local.DataDirectory,"history","read_failed","history-"+Guid.NewGuid().ToString("N"),error:error);
                 requestRows=(requestRows??[]).Append(new("讀取狀態","最新申請資料暫未取得，保留已知歷程")).ToArray();
             }
-            if(voidRows is not null)requestRows=(requestRows??[]).Concat(voidRows.Where(row=>row.Key is "申請員工" or "申請時間" or "作廢原因" or "覆核主管" or "核准時間" or "處理狀態" or "退回原因" or "退回主管" or "退回時間")
+            if(voidRows is not null)requestRows=(requestRows??[]).Concat(voidRows.Where(row=>row.Key is "申請員工" or "申請時間" or "作廢原因" or "覆核主管" or "核准時間" or "處理狀態" or "退回原因" or "退回主管" or "退回者" or "退回時間")
                 .Select(row=>new KeyValuePair<string,string>(row.Key.StartsWith("作廢",StringComparison.Ordinal)?row.Key:"作廢"+row.Key,row.Value))).ToArray();
         }
         if (IsDisposed) return;

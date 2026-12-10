@@ -170,6 +170,7 @@ public sealed class CloudAllowanceClient
             code switch {
                 "ALLOWANCES_NOT_READY" => "折讓功能尚未啟用。",
                 "OFFICIAL_SEND_DISABLED" => "折讓送出功能尚未啟用。",
+                "ALLOWANCE_EXECUTION_UPDATE_REQUIRED" => "雲端資料庫尚未更新到此版本，暫時無法核准；請聯絡系統管理員。",
                 "LOGIN_FAILED" or "AUTH_INVALID" => "帳號或密碼錯誤。",
                 "ACCESS_DENIED" or "MANAGER_AUTH_REQUIRED" or "MANAGER_REQUIRED" or "ALLOWANCE_APPROVAL_MANAGER_REQUIRED" => "權限不足。",
                 "ALLOWANCE_APPROVAL_REVIEWER_REQUIRED" => "這筆折讓已由另一位主管覆核，請由原覆核主管重新核准。",
@@ -226,8 +227,12 @@ public sealed class CloudAllowanceClient
         var status=Required(root,"status");
         var revision=RequiredRevision(root);
         var claimed=claim.GetBoolean();
-        if(status is not ("open" or "approved" or "withdrawn") || revision!=(status=="approved"?2:1) ||
-           (status=="withdrawn" && (claimed||official.GetBoolean())) || only.GetBoolean()!=claimed || (requireOpen&&(status!="open"||claimed)))
+        // A returned void may also be an approved one that AMEGO definitively
+        // refused (schema 24 system return): revision 2 and possibly claimed.
+        if(status is not ("open" or "approved" or "withdrawn") ||
+           (status=="withdrawn" ? revision is not (1 or 2) : revision!=(status=="approved"?2:1)) ||
+           (status=="withdrawn" && (official.GetBoolean() || (revision==1 && claimed))) ||
+           only.GetBoolean()!=claimed || (requireOpen&&(status!="open"||claimed)))
             throw new InvalidDataException("Cloud g0501 application state is inconsistent.");
         return new CloudAllowanceVoidState(id,status,revision,claimed,claimed);
     }

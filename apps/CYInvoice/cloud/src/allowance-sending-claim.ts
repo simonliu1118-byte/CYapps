@@ -60,15 +60,6 @@ function sameManager(a:AllowanceActor|null,b:AllowanceActor|null,ws:string):bool
  return isManager(a,ws)&&isManager(b,ws)&&
  a.employeeId===b.employeeId&&a.workspaceRole===b.workspaceRole;
 }
-async function activeDevice(db:D1Database,t:CloudAllowanceSendingTarget){
- const row=await db.prepare(`SELECT d.device_id FROM devices d
- JOIN workspaces w ON w.workspace_id=d.workspace_id
- WHERE d.device_id=?1 AND d.workspace_id=?2
- AND d.status='active' AND d.employee_authority_state='cloud'
- AND w.status='active' LIMIT 1`)
-  .bind(t.deviceId,t.workspaceId).first<{device_id:string}>();
- return !!row;
-}
 function nowUtc(clock:()=>Date):Date{
  const value=clock();
  if(!(value instanceof Date)||!Number.isFinite(value.getTime()))
@@ -90,8 +81,10 @@ export async function claimCloudAllowanceOneShotSending(
  clock:()=>Date=()=>new Date()
 ):Promise<CloudAllowanceSendingClaim>{
  validate(t);
+ // The persisted approval is the decision; the approving device's later
+ // state is not re-checked here (schema24).
  const first=await authority.revalidate();
- if(!isManager(first,t.workspaceId)||!await activeDevice(db,t))
+ if(!isManager(first,t.workspaceId))
   throw new Error("ALLOWANCE_SENDING_MANAGER_REQUIRED");
  const frozen=await loadEncryptedCloudAllowance(db,t,ctx,authority);
  if(frozen.status!=="approved"||frozen.revision!==t.expectedRevision||
@@ -125,8 +118,7 @@ export async function claimCloudAllowanceOneShotSending(
   throw new Error("ALLOWANCE_SENDING_GRANT_MISMATCH");
  const company=await loadAmegoCompanySettingsForGateway(
  db,t.workspaceId,ctx.encryptionKeyHex);
- if(company.sellerInvoice!==frozen.sellerInvoice||
- company.revision!==frozen.companyRevision)
+ if(company.sellerInvoice!==frozen.sellerInvoice)
   throw new Error("ALLOWANCE_SENDING_COMPANY_CHANGED");
  // Do NOT accept browser-supplied official balances. Make new signed
  // invoice_query + allowance_query read-only calls for ALL historical numbers.
@@ -135,23 +127,23 @@ export async function claimCloudAllowanceOneShotSending(
  },transport,clock);
  const date=nowUtc(clock),at=date.toISOString();
  const checked=Date.parse(proof.officialCheckedAtUtc);
+ // Only the business fact matters at send time: the original invoice is still
+ // allowable and its official remaining amount still covers this request
+ // (the proof throws EXCEEDS_OFFICIAL_REMAINING / INVOICE_CANCELLED otherwise).
+ // Unrelated changes in AMEGO's raw response are not a reason to stop.
  if(proof.applicationId!==t.applicationId||
  proof.originalInvoiceNumber!==frozen.originalInvoiceNumber||
- proof.officialEvidenceHash!==grant.official_snapshot_hash||
  proof.requestedGross!==(BigInt(frozen.requestedGross)*10000000n).toString()||
  proof.approvalRecorded!==false||proof.numberReserved!==false||
  !Number.isFinite(checked)||checked>date.valueOf()+1000||
  date.valueOf()-checked>60_000)
-  throw new Error("ALLOWANCE_SENDING_OFFICIAL_CHANGED_OR_GRANT_EXPIRED");
+  throw new Error("ALLOWANCE_SENDING_OFFICIAL_PROOF_INVALID");
  const second=await authority.revalidate();
- if(!sameManager(first,second,t.workspaceId)||
- !await activeDevice(db,t))
+ if(!sameManager(first,second,t.workspaceId))
   throw new Error("ALLOWANCE_SENDING_AUTH_CHANGED");
  const currentCompany=await loadAmegoCompanySettingsForGateway(
   db,t.workspaceId,ctx.encryptionKeyHex);
- if(currentCompany.revision!==company.revision||
- currentCompany.sellerInvoice!==company.sellerInvoice||
- currentCompany.amegoAppKey!==company.amegoAppKey)
+ if(currentCompany.sellerInvoice!==frozen.sellerInvoice)
   throw new Error("ALLOWANCE_SENDING_COMPANY_CHANGED");
  // Single SQL-time CAS is the only transition owner.
  // Existing C2 schema trigger also forbids simultaneous 'sending' attempts
@@ -165,26 +157,24 @@ export async function claimCloudAllowanceOneShotSending(
  AND allowance_number=?5 AND status='reserved'
  AND request_hash=?6 AND created_by_device_id=?7
  AND seller_invoice=?8 AND environment=?9 AND allowance_day=?10
- AND sequence=?11 AND attempt=?16 AND collision_code IS NULL
+ AND sequence=?11 AND attempt=?14 AND collision_code IS NULL
  AND EXISTS (
   SELECT 1 FROM allowance_applications a
   JOIN allowance_frozen_requests f ON f.application_id=a.application_id
     AND f.workspace_id=a.workspace_id
   JOIN allowance_execution_approvals p ON p.application_id=a.application_id
-  JOIN devices d ON d.device_id=?7 AND d.workspace_id=a.workspace_id
   JOIN workspaces w ON w.workspace_id=a.workspace_id
   JOIN company_settings c ON c.workspace_id=a.workspace_id
   WHERE a.application_id=?4 AND a.workspace_id=?3
-   AND a.status='approved' AND a.revision=?12
+   AND a.status='approved' AND a.returned_at IS NULL AND a.revision=?12
    AND a.request_hash=?6 AND a.manager_actor_id=?13
    AND f.request_hash=?6 AND f.environment=?9 AND f.allowance_day=?10
-   AND f.seller_invoice=?8 AND f.company_settings_revision=?14
-   AND c.seller_invoice=?8 AND c.revision=?14
+   AND f.seller_invoice=?8
+   AND c.seller_invoice=?8
    AND c.amego_app_key_ciphertext IS NOT NULL
    AND p.reviewed_revision=?12-1
    AND p.manager_actor_id=?13 AND p.manager_device_id=?7
-   AND p.request_hash=?6 AND p.official_snapshot_hash=?15
-   AND d.status='active' AND d.employee_authority_state='cloud'
+   AND p.request_hash=?6
    AND w.status='active'
   )
  AND NOT EXISTS (
@@ -197,11 +187,12 @@ export async function claimCloudAllowanceOneShotSending(
   JOIN allowance_number_ledger other ON other.application_id=competing.application_id
     AND other.status='sending'
   WHERE original.application_id=?4
+   AND NOT EXISTS(SELECT 1 FROM allowance_provider_outcomes o WHERE o.ledger_id=other.ledger_id)
  )`)
   .bind(at,t.ledgerId,t.workspaceId,t.applicationId,t.allowanceNumber,
    frozen.requestHash,t.deviceId,frozen.sellerInvoice,frozen.environment,
    frozen.allowanceDay,ledger.sequence,t.expectedRevision,first.employeeId,
-   frozen.companyRevision,proof.officialEvidenceHash,ledger.attempt).run();
+   ledger.attempt).run();
  }catch{
   // A D1 timeout may happen AFTER status moved to sending. In that case
   // every new invocation fails read-only at the ledger guard above.
@@ -210,7 +201,7 @@ export async function claimCloudAllowanceOneShotSending(
  if((!Number.isSafeInteger(result.meta.changes)||result.meta.changes<=0))
   throw new Error("ALLOWANCE_SENDING_READBACK_ONLY");
  const after=await authority.revalidate();
- if(!sameManager(first,after,t.workspaceId)||!await activeDevice(db,t))
+ if(!sameManager(first,after,t.workspaceId))
   throw new Error("ALLOWANCE_SENDING_READBACK_ONLY");
  return {approvedRequest:frozen,managerActorId:first.employeeId,managerWorkspaceRole:first.workspaceRole,
   applicationId:t.applicationId,ledgerId:t.ledgerId,

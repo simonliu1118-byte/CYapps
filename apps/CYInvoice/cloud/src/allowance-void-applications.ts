@@ -189,9 +189,12 @@ export async function loadCloudAllowanceVoidForManager(
  if(scope&&(scope.workspaceId!==t.workspaceId||scope.applicationId!==t.applicationId||scope.operation!=="void"))
   throw new Error("APPROVED_OPERATION_SCOPE_MISMATCH");
  validateTarget(t.workspaceId,t.applicationId,t.deviceId);
+ // Executing an already approved void: no re-check of the approving device or
+ // AMEGO card version (the seller must still match).
+ const execution=!!scope;
  const first=deviceRead?null:await authority.revalidate();
  if((!deviceRead&&(!validActor(first,t.workspaceId)||!isManager(first)))||
-  !await activeVoidDevice(db,t.workspaceId,t.deviceId))
+  (!execution&&!await activeVoidDevice(db,t.workspaceId,t.deviceId)))
   throw new Error("VOID_PREVIEW_MANAGER_REQUIRED");
  const row=await db.prepare("SELECT application_id,workspace_id,environment,"+
   "seller_invoice,company_revision,allowance_fingerprint,request_hash,"+
@@ -205,7 +208,7 @@ export async function loadCloudAllowanceVoidForManager(
   throw new Error("VOID_PREVIEW_NOT_FOUND_OR_CORRUPT");
  const settings=await company(db,t.workspaceId);
  if(settings.seller_invoice!==row.seller_invoice||
-  (!deviceRead&&settings.revision!==row.company_revision))
+  (!deviceRead&&!execution&&settings.revision!==row.company_revision))
   throw new Error("VOID_PREVIEW_COMPANY_CHANGED");
  let frozen:{v?:unknown;allowanceNumber?:unknown;
   originalInvoiceNumber?:unknown;reason?:unknown;requester?:unknown};
@@ -230,11 +233,11 @@ export async function loadCloudAllowanceVoidForManager(
  if(numberHash!==row.allowance_fingerprint||requestHash!==row.request_hash)
   throw new Error("VOID_PREVIEW_FROZEN_MISMATCH");
  const second=deviceRead?null:await authority.revalidate();
- if((!deviceRead&&!sameActor(first,second,t.workspaceId))||!await activeVoidDevice(db,t.workspaceId,t.deviceId))
+ if((!deviceRead&&!sameActor(first,second,t.workspaceId))||(!execution&&!await activeVoidDevice(db,t.workspaceId,t.deviceId)))
   throw new Error("VOID_PREVIEW_AUTH_CHANGED");
  const current=await company(db,t.workspaceId);
- if(current.revision!==settings.revision||current.seller_invoice!==settings.seller_invoice||
-  current.amego_app_key_ciphertext!==settings.amego_app_key_ciphertext)
+ if(current.seller_invoice!==settings.seller_invoice||(!execution&&(current.revision!==settings.revision||
+  current.amego_app_key_ciphertext!==settings.amego_app_key_ciphertext)))
   throw new Error("VOID_PREVIEW_COMPANY_CHANGED");
  if((row.status!=="open"&&row.status!=="approved")||
    (row.revision!==1&&row.revision!==2))

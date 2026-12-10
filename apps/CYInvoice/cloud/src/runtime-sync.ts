@@ -48,7 +48,7 @@ function describeAllowance(row: Record<string, unknown>) {
   if(row.returnedAt)row.status="withdrawn";
   const approval=describePreApproval(row.status,row.execution_state,row.last_error,row.approvalStage);
   row.progress=row.status==="withdrawn"?"已退回":row.execution_state==="completed"?(row.operation==="void"?"已作廢":"已完成"):
-    row.execution_state==="problem"?approval?.label??"處理未完成":row.status==="open"||row.status==="review"?"待主管核准":
+    row.execution_state==="problem"?approval?.label??(row.last_error==="AMEGO_UPLOAD_FAILED"?"上傳財政部失敗":"處理未完成"):row.status==="open"||row.status==="review"?"待主管核准":
     row.providerCode===0||row.providerCode===4050141?(row.operation==="void"?"光貿已接收，等待作廢處理":"光貿已接收，等待處理"):
     row.allowanceNumber?"正在依原單號送出／查證":"主管已核准，程式自動配號中";
   if (approval) row.approvalProblem=approval;

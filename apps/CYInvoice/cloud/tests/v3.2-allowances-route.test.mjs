@@ -19,6 +19,7 @@ const {reserveApprovedCloudAllowanceNumber:reserve}=
  await bundle("allowance-number-reservation.ts");
 const {createEncryptedCloudAllowance:create}=await bundle("allowance-frozen-store.ts");
 const {encryptCompanyBusinessData:seal}=await bundle("company-settings.ts");
+const {returnApprovedRequest}=await bundle("allowance-one-shot-coordinator.ts");
 
 const ws="ws_c3c2",devA="dev_11111111-1111-4111-8111-111111111111",
  devB="dev_22222222-2222-4222-8222-222222222222";
@@ -65,7 +66,7 @@ function fakeOfficial(row=invoiceRecord,onCall=()=>{}){
 }
 // Entirely synthetic transport: no Cloudflare, no AMEGO network access.
 function fakeOneShotProvider(allowanceNumber,collision=false,expectedKey="sHeq7t8G1wiQvhAuIM27"){
- const calls=[];
+ const calls=[];let posted=false;
  const product={original_invoice_number:collision?"CD87654321":invoice,original_invoice_date:20261019,
   original_description:"FAKE ITEM",quantity:1,unit_price:50,
   amount:50,tax:0,tax_type:1};
@@ -85,7 +86,14 @@ function fakeOneShotProvider(allowanceNumber,collision=false,expectedKey="sHeq7t
    return Response.json({code:0,data:[invoiceRecord]});
   if(url.endsWith("/g0401")){
    assert.equal(JSON.parse(form.get("data"))[0].AllowanceNumber,allowanceNumber);
+   if(!collision)posted=true;
    return Response.json({code:collision?4040161:0});
+  }
+  if(url.endsWith("/allowance_status")){
+   const asked=JSON.parse(form.get("data"))[0].AllowanceNumber;
+   assert.equal(asked,allowanceNumber);
+   return Response.json({code:0,msg:"",data:[posted?{allowance_number:asked,type:"D0401",status:99,tax_amount:0,total_amount:50}:
+    {allowance_number:asked,type:"NOT_FOUND",status:-1}]});
   }
   if(url.endsWith("/allowance_query")){
    assert.equal(JSON.parse(form.get("data")).allowance_number,allowanceNumber);
@@ -97,7 +105,7 @@ function fakeOneShotProvider(allowanceNumber,collision=false,expectedKey="sHeq7t
 async function fixture(){
  const sql=new DatabaseSync(":memory:");
  const migrations=readdirSync("migrations").filter(x=>/^\d{4}_.*\.sql$/.test(x)).sort();
- assert.equal(migrations.at(-1),"0023_allowance_return_decision.sql");
+ assert.equal(migrations.at(-1),"0024_allowance_approved_outcomes.sql");
  for(const f of migrations.filter(x=>x<"0014"))
   sql.exec(readFileSync("migrations/"+f,"utf8"));
  sql.prepare("INSERT INTO workspaces(workspace_id,display_name) VALUES(?,'Synthetic')").run(ws);
@@ -174,7 +182,7 @@ const principal=(role,id)=>({workspaceId:"identity_workspace",employeeId:id,
  employeeNo:"1234",displayName:"Synthetic",workspaceRole:role,
  isIdentityAdmin:false,emailVerified:true,
  isWorkspaceSuperAdmin:role==="SUPER_ADMIN",credentialVersion:1,employeeRevision:1});
-function config(db,user,allowanceFlag="true",schema="23"){
+function config(db,user,allowanceFlag="true",schema="24"){
  return {DB:db,APP_ENV:"development",SCHEMA_VERSION:schema,
  ALLOWANCE_API_ENABLED:allowanceFlag,COMPANY_SETTINGS_KEY_HEX:context.encryptionKeyHex,
  CYID_ENABLED:"true",IDENTITY:{},
@@ -369,7 +377,7 @@ try{
  // Manager cancellation retains the immutable grant and reserved number.
  const cancelledId="application_cancel_unsent";
  await f.prepare(cancelledId);
- const manager22=config(db,principal("ADMIN","manager"),"true","23");
+ const manager22=config(db,principal("ADMIN","manager"),"true","24");
  const returnInput={applicationId:cancelledId,expectedRevision:3,operation:"issue",reason:"合成退回原因"};
  const ownId="application_requester_return";
  assert.equal((await call(employee,"create",{...input(ownId),workspaceId:undefined,deviceId:undefined},rawDevA)).status,200);
@@ -397,6 +405,25 @@ try{
  assert.equal(returnedView.status,200,JSON.stringify(returnedView));
  assert.ok(returnedView.body.rows.some(r=>r.label==="退回原因"&&r.value==="合成退回原因"));
  assert.equal(returnedView.body.canWithdraw,false);
+ assert.ok(returnedView.body.rows.some(r=>r.label==="退回主管"),"a manager return keeps the 退回主管 row");
+ assert.ok(!returnedView.body.rows.some(r=>r.label==="退回者"));
+ // Approve / void-approve need schema 24; schema 23 gets a fixed update-required answer before anything else.
+ for(const flags of [{},{ALLOWANCE_G0401_SEND_ENABLED:"true",ALLOWANCE_G0501_SEND_ENABLED:"true"}]){
+  const old=await call({...config(db,principal("ADMIN","manager"),"true","23"),...flags},"approve",{applicationId:pendingId,expectedRevision:1},rawDevB);
+  assert.equal(old.status,503);assert.equal(old.body.error.code,"ALLOWANCE_EXECUTION_UPDATE_REQUIRED");
+  const oldVoid=await call({...config(db,principal("ADMIN","manager"),"true","23"),...flags},"void-approve",{applicationId:"void_any_id_01",expectedRevision:1},rawDevB);
+  assert.equal(oldVoid.status,503);assert.equal(oldVoid.body.error.code,"ALLOWANCE_EXECUTION_UPDATE_REQUIRED");
+ }
+ // A system return (AMEGO refused the approved request) is shown as 退回者 = 系統（依光貿回覆）.
+ const systemId="application_system_return";await f.prepare(systemId);
+ await returnApprovedRequest(db,context,{workspaceId:ws,applicationId:systemId},"issue","光貿回覆 4040171：折讓金額已大於原發票開立金額；申請已退回結案。","AMEGO_4040171","request_system",clock);
+ const systemView=await call(manager22,"view",{applicationId:systemId,operation:"issue"},rawDevB);
+ assert.equal(systemView.status,200,JSON.stringify(systemView));
+ assert.ok(systemView.body.rows.some(r=>r.label==="退回者"&&r.value==="系統（依光貿回覆）"));
+ assert.ok(!systemView.body.rows.some(r=>r.label==="退回主管"));
+ assert.ok(systemView.body.rows.some(r=>r.label==="退回原因"&&/4040171/.test(r.value)));
+ assert.equal(systemView.body.canWithdraw,false);assert.equal(systemView.body.status,"withdrawn");
+ assert.equal(sql.prepare("SELECT actor_id FROM allowance_applications WHERE application_id=?").get(systemId).actor_id,"system");
  assert.equal((await call({...manager22,ALLOWANCE_G0401_SEND_ENABLED:"true"},"approve",{applicationId:pendingId,expectedRevision:2},rawDevB)).status,409);
  const sendingId="application_cancel_sending";await f.prepare(sendingId);
  sql.prepare("UPDATE allowance_number_ledger SET status='sending' WHERE application_id=?").run(sendingId);

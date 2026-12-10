@@ -248,9 +248,13 @@ export async function loadEncryptedCloudAllowance(db:D1Database,
   if(scope&&(scope.workspaceId!==target.workspaceId||scope.applicationId!==target.applicationId||scope.operation!=="issue"))
     throw new Error("APPROVED_OPERATION_SCOPE_MISMATCH");
   checkScope(target.workspaceId,target.applicationId,target.deviceId);
+  // Executing an already approved operation: the approval is the decision, so
+  // the approving device's later state and the AMEGO card version are not
+  // re-checked (the seller must still match). Interactive reads keep them.
+  const execution=!!scope;
   const first=deviceRead?null:await authority.revalidate();
   if((!deviceRead&&!validated(first,target.workspaceId))||
-      !await activeDevice(db,target.workspaceId,target.deviceId))
+      (!execution&&!await activeDevice(db,target.workspaceId,target.deviceId)))
     throw new Error("ALLOWANCE_READ_AUTH_REQUIRED");
   const row=await db.prepare(`SELECT a.application_id,a.workspace_id,a.environment,a.status,
       a.revision,a.requester_actor_id,a.opened_by_device_id,
@@ -269,7 +273,7 @@ export async function loadEncryptedCloudAllowance(db:D1Database,
   if(!row||ctx.environment!==row.environment||!SHA.test(row.request_hash)||
       row.request_hash!==row.frozen_hash||
       row.company_seller!==row.seller_invoice||
-      (!deviceRead&&row.company_revision!==row.company_settings_revision))
+      (!deviceRead&&!execution&&row.company_revision!==row.company_settings_revision))
     throw new Error("ALLOWANCE_FROZEN_UNAVAILABLE");
   if(first?.workspaceRole==="USER"&&
       (first.employeeId!==row.requester_actor_id||
@@ -314,10 +318,10 @@ export async function loadEncryptedCloudAllowance(db:D1Database,
     throw new Error("ALLOWANCE_FROZEN_BINDING_MISMATCH");
   const second=deviceRead?null:await authority.revalidate();
   if((!deviceRead&&!sameActor(first,second,target.workspaceId))||
-      !await activeDevice(db,target.workspaceId,target.deviceId))
+      (!execution&&!await activeDevice(db,target.workspaceId,target.deviceId)))
     throw new Error("ALLOWANCE_READ_AUTH_CHANGED");
   const company=await configuredCompany(db,target.workspaceId);
-  if((!deviceRead&&company.revision!==row.company_revision)||
+  if((!deviceRead&&!execution&&company.revision!==row.company_revision)||
       company.seller_invoice!==row.seller_invoice)
     throw new Error("ALLOWANCE_COMPANY_CHANGED");
   return {applicationId:row.application_id,workspaceId:row.workspace_id,

@@ -93,7 +93,9 @@ export async function reconcileOfficialAllowanceForOriginal(
   originalInvoiceNumber:frozen.originalInvoiceNumber
  },transport,clock);
  checkedAt(snapshot.checkedAtUtc,clock());
- if(snapshot.uploadStatus!==99||snapshot.cancelDate!==0||
+ // A voided original invoice can never take this allowance: terminal.
+ if(snapshot.cancelDate!==0)fail("INVOICE_CANCELLED");
+ if(snapshot.uploadStatus!==99||
     snapshot.voidPending||snapshot.hasUnsettledMutation||
     !snapshot.allowanceSummaryPresent||!snapshot.productItemsPresent||
     snapshot.existingAllowanceCount>16)

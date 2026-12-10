@@ -1,3 +1,5 @@
+import { amegoCodeText, g0401Disposition, g0501Disposition } from "./amego-allowance-codes";
+
 export const approvalSteps = [
   "approval_started", "approval_request_check", "approval_official_check", "approval_official_checked",
   "approval_save_started", "approval_saved", "void_approval_official_check", "void_approval_saved",
@@ -44,4 +46,25 @@ export function describePreApproval(status: unknown, state: unknown, code: unkno
         : "這次核准沒有留下可辨識的步驟。請重新整理查看原申請狀態。",
     next,
   };
+}
+
+// Problems after approval (the request is carried out by the program).
+export function describeExecutionProblem(code: string): { reason: string; next: string } {
+  if (code === "AMEGO_UPLOAD_FAILED") return {
+    reason: "光貿已收下，但上傳財政部失敗。",
+    next: "請管理員與光貿聯繫處理；光貿狀態恢復正常後，系統會自動確認並結案。",
+  };
+  if (code === "ALLOWANCE_NUMBER_CONTENT_MISMATCH") return {
+    reason: "光貿已有這個折讓號碼，但內容與申請不一致。",
+    next: "為避免重複開立，系統不會自動重送或換號；請管理員到光貿後台核對。",
+  };
+  const amego = /^AMEGO_(\d+)$/.exec(code);
+  if (amego) {
+    const value = Number(amego[1]);
+    const text = amegoCodeText(value);
+    return g0401Disposition(value) === "configuration" || g0501Disposition(value) === "configuration"
+      ? { reason: text + "，光貿未收下這次送出。", next: "請管理員修正公司設定中的光貿帳號資料；修正後系統會自動重送。" }
+      : { reason: text + "，光貿未收下這次送出。", next: "系統會自動重送，不需要人工處理。" };
+  }
+  return { reason: code, next: "系統會繼續自動查證與處理。" };
 }

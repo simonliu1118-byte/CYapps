@@ -95,6 +95,9 @@ export async function handleAllowances(req:Request,env:Env,context?:ExecutionCon
    action!=="list"&&!id(input.applicationId))return reply(400,{error:{code:"INVALID_REQUEST"}});
  if(["approve","void-approve","withdraw"].includes(action)&&!rev(input.expectedRevision))
   return reply(400,{error:{code:"INVALID_REVISION"}});
+ // Approved execution and its return-and-close exit need schema24.
+ if((action==="approve"||action==="void-approve")&&Number(env.SCHEMA_VERSION)<24)
+  return reply(503,{error:{code:"ALLOWANCE_EXECUTION_UPDATE_REQUIRED"}});
  if((action==="approve"&&env.ALLOWANCE_G0401_SEND_ENABLED!=="true")||
     (action==="void-approve"&&env.ALLOWANCE_G0501_SEND_ENABLED!=="true"))
   return reply(503,{error:{code:"OFFICIAL_SEND_DISABLED"}});
@@ -242,8 +245,10 @@ export async function handleAllowances(req:Request,env:Env,context?:ExecutionCon
    };
    await reportStage("approval_started");
    const grant=await approveCloudAllowanceAfterOfficialProof(env.DB,target,ctx,authority,fetch,()=>new Date(),reportStage);
-   const executionAuthority=context?approvedExecutionAuthority(env,target.workspaceId,grant.authoritySnapshot??null,
-    grant.managerActorId,{applicationId:target.applicationId,operation:"issue"}):authority;
+   // From here the saved approval is the authority (schema24): no re-check of
+   // this manager or device while the approved request is carried out.
+   const executionAuthority=approvedExecutionAuthority(env,target.workspaceId,grant.authoritySnapshot??null,
+    grant.managerActorId,{applicationId:target.applicationId,operation:"issue"});
    const work=executeApprovedCloudAllowance(env.DB,{...target,expectedRevision:grant.approvedRevision},ctx,executionAuthority,fetch,()=>new Date(),requestId);
    if(context){
     // The existing execution owner continues after the durable decision. Runtime sync resumes interruptions.
@@ -273,7 +278,7 @@ export async function handleAllowances(req:Request,env:Env,context?:ExecutionCon
    const saved=await env.DB.prepare("SELECT manager_actor_id,authority_snapshot FROM allowance_void_approvals WHERE application_id=?1 AND workspace_id=?2").bind(target.applicationId,target.workspaceId)
     .first<{manager_actor_id:string;authority_snapshot:string|null}>();
    if(!saved)throw new Error("VOID_APPROVAL_UNCONFIRMED_READBACK_ONLY");
-   const executionAuthority=context?approvedExecutionAuthority(env,target.workspaceId,saved.authority_snapshot,saved.manager_actor_id,{applicationId:target.applicationId,operation:"void"}):authority;
+   const executionAuthority=approvedExecutionAuthority(env,target.workspaceId,saved.authority_snapshot,saved.manager_actor_id,{applicationId:target.applicationId,operation:"void"});
    const work=executeCloudVoidOnce(env.DB,{...target,expectedRevision:2},ctx,executionAuthority,fetch,()=>new Date(),true,requestId);
    if(context){context.waitUntil(work);return reply(200,{applicationId:target.applicationId,status:"approved",revision:2,executionState:"processing"});}
    return reply(200,{status:"approved",revision:2,...await work});
