@@ -163,7 +163,7 @@ internal sealed partial class ItemQueryService
 
         progress.Report("讀取匯出資料…");
         var sheets = await ExportFiles.ReadAsync(path, cancellationToken);
-        var (fields, warehouses) = Invi02Export.Parse(sheets, code);
+        var (fields, warehouses) = Invi02Export.Parse(sheets, code, detailRequired: _exportHadDetail);
         var result = new ItemQueryResult(code, fields, warehouses, watch.Elapsed);
         _log.Info("query", $"done item={_log.Value(code)} fields={fields.Count} warehouses={warehouses.Count} elapsed_ms={watch.ElapsedMilliseconds}");
         return result;
@@ -1017,12 +1017,26 @@ internal sealed partial class ItemQueryService
         if (page is null) LogChildren(dialog, "export-dialog");
         if (!NativeMethods.GetWindowRect(dialog, out var d))
             throw new InvalidOperationException("讀不到匯出設定視窗位置。");
+        _exportHadDetail = true;
         foreach (var tab in headerOnly ? Invi02Layout.ExportFieldTabs.Order.Take(1) : Invi02Layout.ExportFieldTabs.Order)
         {
-            await ShowExportTabAsync(dialog, page, d.ToRectangle(), tab, cancellationToken);
+            try
+            {
+                await ShowExportTabAsync(dialog, page, d.ToRectangle(), tab, cancellationToken);
+            }
+            catch (InvalidOperationException) when (tab != Invi02Layout.ExportFieldTabs.Order[0] && Win32Automation.FindTabSheet(dialog, tab) is null)
+            {
+                // A 品號 with no 庫別 has no 單身 tab at all (V1.4.2 LOG 2026-12-10: every such item failed).
+                _log.Info("export", $"no export tab={tab}: the item has no 庫別");
+                _exportHadDetail = false;
+                continue;
+            }
             await PressSelectAllAsync(dialog, tab, cancellationToken);
         }
     }
+
+    /// <summary>Whether the last 品號 export had its 單身 (庫別) tab; an item with no 庫別 has none.</summary>
+    private bool _exportHadDetail = true;
 
     private async Task ShowExportTabAsync(nint dialog, WindowControl? page, Rectangle dialogRect, string tab, CancellationToken cancellationToken)
     {
@@ -1814,13 +1828,13 @@ internal sealed partial class ItemQueryService
             {
                 progress.Report("ERP：查各批庫存量…");
                 var sheets = await RunInvq01QueryAsync(invq, page, Invq01Layout.BatchTab, null, cancellationToken);
-                result = result with { Batches = Invq01Export.ParseBatches(sheets, code), BatchManaged = true };
+                result = result with { Batches = sheets.Count == 0 ? [] : Invq01Export.ParseBatches(sheets, code), BatchManaged = true };
             }
             if (history is not null)
             {
                 progress.Report($"ERP：查歷史異動（{Invq01Layout.ErpDate(history.From)}～{Invq01Layout.ErpDate(history.To)}）…");
                 var sheets = await RunInvq01QueryAsync(invq, page, Invq01Layout.HistoryTab, history, cancellationToken);
-                result = result with { History = Invq01Export.ParseHistory(sheets, code), HistoryRange = history };
+                result = result with { History = sheets.Count == 0 ? [] : Invq01Export.ParseHistory(sheets, code), HistoryRange = history };
             }
 
             progress.Report("ERP：關閉庫存狀況查詢作業…");
@@ -1905,7 +1919,7 @@ internal sealed partial class ItemQueryService
 
         await RibbonClickAsync(invq, Invq01Layout.StartQuery, "工具列的「開始查詢」", cancellationToken, group: Invq01Layout.RunGroup);
         _log.Info("invq01", $"開始查詢 clicked tab={tab}");
-        await WaitInvq01QueryAsync(invq, tab, cancellationToken);
+        if (!await WaitInvq01QueryAsync(invq, tab, cancellationToken)) return [];
 
         var path = ExportFiles.NewPath(Invq01Layout.FormCode);
         try
@@ -2059,7 +2073,8 @@ internal sealed partial class ItemQueryService
     /// After 開始查詢 ERP names the query in the caption (…-查各批庫存量) and shows 查詢結果. A
     /// message box raised by the query (one with a button that stays) stops the wait.
     /// </summary>
-    private async Task WaitInvq01QueryAsync(nint invq, string tab, CancellationToken cancellationToken)
+    /// <returns>False when ERP answered 「沒有任何符合的資料」 (the box is closed): nothing to export.</returns>
+    private async Task<bool> WaitInvq01QueryAsync(nint invq, string tab, CancellationToken cancellationToken)
     {
         var before = Win32Automation.VisibleProcessWindows(invq);
         var result = Win32Automation.FindTabSheet(invq, Invq01Layout.ResultTab);
@@ -2079,6 +2094,15 @@ internal sealed partial class ItemQueryService
                     FindButton(h, c => c.StartsWith("確定", StringComparison.Ordinal) || c == "OK") is null) continue;
                 var since = messageSince.TryGetValue(h, out var t) ? t : messageSince[h] = Environment.TickCount64;
                 if (Environment.TickCount64 - since < 1500) continue;
+                // A 批號 item with no batch left, or no 異動 in the range (V1.4.2 LOG 2026-12-10: the box was left
+                // open and every later query failed): close it and report nothing.
+                var text = await ReadErpMessageAsync(h);
+                if (SalesReportLayout.IsNoData(text) || text.Replace(" ", "").Contains("沒有任何符合", StringComparison.Ordinal))
+                {
+                    _log.Info("invq01", $"no data tab={tab}; message closed");
+                    await DismissMessageAsync(h, cancellationToken);
+                    return false;
+                }
                 await ThrowErpMessageAsync(h, $"「{tab}」開始查詢後");
             }
             if (Environment.TickCount64 > deadline)
@@ -2089,6 +2113,7 @@ internal sealed partial class ItemQueryService
         }
         _log.Info("invq01", $"query shown tab={tab} after_ms={Environment.TickCount64 - started}");
         await Pace.Delay(600, cancellationToken); // let the result grid and the Ribbon settle
+        return true;
     }
 
     /// <summary>

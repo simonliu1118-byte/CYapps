@@ -153,6 +153,14 @@ public class Invi02ExportTests
     }
 
     [Fact]
+    public void ItemWithoutWarehousesHasNoDetailSheet()
+    {
+        var (fields, warehouses) = Invi02Export.Parse(Read(FakeExport(withDetail: false)), "T0001", detailRequired: false);
+        Assert.Equal("T0001", fields.Single(f => f.Name == "品號").Value);
+        Assert.Empty(warehouses);
+    }
+
+    [Fact]
     public void OtherItemCodeIsRejected() =>
         Assert.Throws<InvalidDataException>(() => Invi02Export.Parse(Read(FakeExport(withDetail: true, code: "T0002")), "T0001"));
 
