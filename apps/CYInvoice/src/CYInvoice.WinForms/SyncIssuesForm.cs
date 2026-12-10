@@ -320,7 +320,7 @@ internal sealed class SyncIssuesForm : Form
     {
         using var login = new EmployeeAdminLoginForm(repository, requireOnline: true);
         if (login.ShowDialog(this) != DialogResult.OK) return;
-        using var detail = new ManualReviewDetailForm("跨機待辦詳情", [
+        using var detail = new ManualReviewDetailForm("待辦詳情", [
             new("建立時間", item.CreatedAtUtc.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss")),
             new("類型", item.Kind == "VOID" ? "紙本作廢覆核" : "上傳問題"),
             new("環境", item.Environment == "production" ? "正式" : "測試"),
@@ -395,7 +395,7 @@ internal sealed class SyncIssuesForm : Form
                 if (SameWorkItemScope(requested)) await RefreshQueueAsync(reset: true);
                 else { ClearCloudWorkItems("雲端待辦需重新確認"); ReloadAll(); }
                 if (!IsDisposed && outcome is not null)
-                    MessageBox.Show(this, outcome, "跨機待辦", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show(this, outcome, "待辦", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
     }

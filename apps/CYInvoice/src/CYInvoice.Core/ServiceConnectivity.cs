@@ -205,11 +205,17 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
                     foreach (var item in unclosed.EnumerateArray())
                     {
                         if (item.GetProperty("environment").GetString() != Environments.ToCloud(current.Environment) ||
-                            item.GetProperty("status").GetString() is not ("open" or "review"))
+                            !(item.GetProperty("status").GetString() is "open" or "review" ||
+                              item.GetProperty("status").GetString() == "approved" &&
+                              item.GetProperty("execution_state").GetString() is "processing" or "problem"))
                             throw new InvalidDataException("雲端未結案折讓環境或狀態不符。");
                         var key = AllowanceKey(item);
+                        // The unclosed row is the live, in-progress view of this application. Keep a
+                        // historical projection only when it is already final (returned, rejected or
+                        // completed); the prior-state guard below also stops it reopening local final state.
                         if (!projections.TryGetValue(key, out var historical) ||
-                            historical.GetProperty("status").GetString() is ("open" or "review"))
+                            !(historical.GetProperty("status").GetString() is "withdrawn" or "rejected" ||
+                              historical.GetProperty("execution_state").GetString() == "completed"))
                             projections[key] = item;
                     }
                 }
@@ -255,6 +261,7 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
                     // replace a decision already applied by this desktop.
                     if (prior is not null &&
                         (status is ("open" or "review") && (prior.Status is "approved" or "withdrawn" or "rejected" || prior.ExecutionState == "completed") ||
+                         status == "approved" && prior.Status is "withdrawn" or "rejected" ||
                          state != "completed" && prior.ExecutionState == "completed"))
                         continue;
                     var diagnosticSaved = true;

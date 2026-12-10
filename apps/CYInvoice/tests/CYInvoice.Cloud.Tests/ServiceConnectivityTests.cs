@@ -11,6 +11,7 @@ internal static class ServiceConnectivityTests
     public static async Task RunAsync()
     {
         await AggregateSyncAsync();
+        await ApprovedUnclosedAndPermissionRoundAsync();
         using var temporary = new AuthorityTemporaryDirectory();
         var services = new Services();
         using var http = new HttpClient(services);
@@ -249,6 +250,93 @@ internal static class ServiceConnectivityTests
             status = "revoked", workspaceStatus = "active", revokedAt = "2026-10-10T00:00:00Z" } };
         Check((await connection.CheckAsync()).CloudRejected && LocalResetCoordinator.IsRevokedDeviceResetPending(temporary.Path)
             && File.Exists(Path.Combine(temporary.Path, "Logs", "test.log")), "explicit same-Device revoke persists recovery before shutdown or deletion");
+    }
+
+    private static object Round(object[] allowances, object[] unclosed, string[]? invalidated = null) => new {
+        ok=true,
+        device=new {workspaceId="ws_services",deviceId="dev_services",status="active",workspaceStatus="active"},
+        binding=new {provider="CYID",workspaceId="ws_services",identityWorkspaceId="identity_services",applicationId="CYINVOICE",consumerVersion="1.0.3"},
+        permissions=new {ok=true,invalidated=invalidated ?? Array.Empty<string>()},
+        allowances,
+        unclosedAllowances=unclosed
+    };
+
+    private static async Task ApprovedUnclosedAndPermissionRoundAsync()
+    {
+        using var temporary = new AuthorityTemporaryDirectory();
+        var services = new Services();
+        using var http = new HttpClient(services);
+        var protector = new TestProtector();
+        var repository = LocalRepository.Open(temporary.Path, protector, http);
+        var settings = repository.Settings.LoadOrCreate();
+        settings.CloudBaseUrl = "https://cloud.example.test/";
+        settings.CloudWorkspaceId = "ws_services";
+        settings.CloudDeviceId = "dev_services";
+        repository.Settings.SetCloudDeviceToken(settings, "cydev_" + new string('a', 64));
+        var binding = new CyIdBinding(settings.CloudBaseUrl,settings.CloudWorkspaceId,settings.CloudDeviceId,"identity_services","CYINVOICE","1.0.3",
+            CyIdGateway.TokenDigest(repository.Settings.CloudDeviceToken(settings)));
+        repository.Settings.ConfirmCyIdConfiguration(settings, binding);
+        repository.Settings.MarkCloudEmployeeAuthorityReady(settings);
+        repository.Settings.Save(settings);
+        var connection = repository.Connections;
+        // Same encrypted file the repository's connection reads for its authority round.
+        var offline = new CyIdOfflineCache(repository.DataDirectory, protector);
+        var staff = new AppPrincipal("emp_revoked","0007","Synthetic Staff","synthetic@example.invalid",AppRole.User,true,IdentityProviderKind.CyId,1)
+            { WorkspaceId = "identity_services" };
+        offline.Remember(binding, staff, "SyntheticPass1");
+        var credentials = new IdentityAuthenticationRequest("0007", "SyntheticPass1");
+        Check(offline.Authenticate(binding, credentials) is not null, "precondition: the offline proof exists");
+
+        object Row(string id, string operation, string status, string state, string error = "") => new {
+            application_id=id,operation,environment="test",status,execution_state=state,last_error=error};
+        var processingIssue = Row("application_approved_proc","issue","approved","processing");
+        var problemVoid = Row("void_approved_problem","void","approved","problem","AMEGO_UPLOAD_FAILED");
+
+        // One synchronize call carries both permission invalidation and allowance projections.
+        services.Reply = Round([], [processingIssue, problemVoid], ["emp_revoked"]);
+        services.Synchronizations.Clear();
+        Check((await connection.CheckAsync()).CloudAvailable, "round with approved unclosed rows succeeds");
+        Check(services.Synchronizations.SequenceEqual(new[] { true }), "the round is a single synchronize call");
+        Check(offline.Authenticate(binding, credentials) is null && offline.AuthorityChecks(binding).Length == 0,
+            "the same round applied the permission invalidation to the offline proof");
+        var queue = new InvoiceWorkQueue(repository).Load();
+        Check(queue.ProcessingIssues.Any(i => i.OrderId == "application_approved_proc" && i.ResolvedUtc is null),
+            "an approved processing row creates a processing issue on a machine that never saw it");
+        Check(queue.UploadIssues.Any(i => i.OrderId == "void_approved_problem" && i.ResolvedUtc is null),
+            "an approved problem row creates a problem issue on a machine that never saw it");
+
+        // A completed projection resolves the processing issue; the unclosed list no longer holds it.
+        services.Reply = Round([Row("application_approved_proc","issue","approved","completed"),
+            Row("void_approved_problem","void","approved","completed")], []);
+        await connection.CheckAsync();
+        queue = new InvoiceWorkQueue(repository).Load();
+        Check(queue.ProcessingIssues.All(i => i.OrderId != "application_approved_proc"), "a completed projection resolves the processing issue");
+        Check(queue.UploadIssues.All(i => i.OrderId != "void_approved_problem" || i.ResolvedUtc is not null),
+            "a completed projection resolves the problem issue");
+
+        // A stale unclosed row (read just before completion) must not reopen finished work, with or
+        // without a completed historical projection in the same response.
+        services.Reply = Round([], [processingIssue, problemVoid]);
+        await connection.CheckAsync();
+        services.Reply = Round([Row("application_approved_proc","issue","approved","completed")], [processingIssue]);
+        await connection.CheckAsync();
+        queue = new InvoiceWorkQueue(repository).Load();
+        Check(queue.ProcessingIssues.All(i => i.OrderId != "application_approved_proc"),
+            "an approved unclosed row arriving after a completed projection does not reopen it");
+        Check(queue.UploadIssues.All(i => i.OrderId != "void_approved_problem" || i.ResolvedUtc is not null),
+            "a stale approved problem row does not reopen a completed void");
+
+        // Returned (withdrawn) work is final too.
+        services.Reply = Round([Row("application_approved_returned","issue","withdrawn","completed")], []);
+        await connection.CheckAsync();
+        services.Reply = Round([], [Row("application_approved_returned","issue","approved","processing")]);
+        await connection.CheckAsync();
+        Check(new InvoiceWorkQueue(repository).Load().ProcessingIssues.All(i => i.OrderId != "application_approved_returned"),
+            "an approved unclosed row does not reopen a returned application");
+
+        // Approved rows must be unfinished: a completed approved row in the unclosed list is invalid.
+        services.Reply = Round([], [Row("application_bad_unclosed","issue","approved","completed")]);
+        Check(!(await connection.CheckAsync()).CloudAvailable, "an approved completed row in the unclosed list is rejected");
     }
 
     private static void Check(bool value, string message) { if (!value) throw new InvalidOperationException(message); }

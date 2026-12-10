@@ -139,10 +139,14 @@ static async Task TestLocalOneClickVoidAsync()
     Equal(2L, Convert.ToInt64(query.ExecuteScalar()));
     var resolved = new InvoiceSyncIssueStore(setup.Repository.DataDirectory)
         .All(issue.AccountKey).Single(x => x.Id == issue.Id);
-    var diagnostic = IssueDiagnosticLog.Export(setup.Repository.DataDirectory, resolved);
-    Equal(true, diagnostic.Contains("accepted_unconfirmed", StringComparison.Ordinal));
-    Equal(true, diagnostic.Contains("official_void_observed_unattributed", StringComparison.Ordinal));
-    Equal(false, diagnostic.Contains("ALW-001", StringComparison.Ordinal));
+    using var kinds = db.CreateCommand();
+    kinds.CommandText = "SELECT o.kind FROM allowance_void_local_claims c JOIN allowance_void_local_observations o ON o.approval_id=c.approval_id WHERE c.issue_id=$issue AND c.account_key=$account ORDER BY o.audit_id";
+    kinds.Parameters.AddWithValue("$issue", resolved.Id);
+    kinds.Parameters.AddWithValue("$account", resolved.AccountKey);
+    var observed = new List<string>();
+    using (var reader = kinds.ExecuteReader()) while (reader.Read()) observed.Add(reader.GetString(0));
+    Equal(true, observed.Contains("accepted_unconfirmed"));
+    Equal(true, observed.Contains("official_void_observed_unattributed"));
 }
 
 static async Task TestLocalVoidSafeRetryAsync()

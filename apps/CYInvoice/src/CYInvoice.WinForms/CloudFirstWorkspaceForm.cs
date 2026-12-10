@@ -396,8 +396,8 @@ internal sealed class CloudFirstWorkspaceForm : Form
         "OTP_RESEND_COOLDOWN" => "驗證碼剛寄出，請稍後再重新寄送。",
         "OTP_RATE_LIMITED" => "驗證碼寄送次數過多，請稍後再試。",
         "BOOTSTRAP_FORBIDDEN" => "雲端初始化碼錯誤。",
-        "BOOTSTRAP_FAILED" => "Cloud 無法建立雲端空間，且未寫入 Workspace 或裝置資料。請重新寄送驗證碼後再試；若持續發生請執行系統診斷。",
-        "CLOUD_INVALID_RESPONSE" => "Cloud 回應格式異常，請稍後重試；若持續發生請執行系統診斷。",
+        "BOOTSTRAP_FAILED" => "Cloud 無法建立雲端空間，且未寫入 Workspace 或裝置資料。請重新寄送驗證碼後再試；若持續發生，問題已自動記錄於程式同目錄 log，請聯絡系統管理員。",
+        "CLOUD_INVALID_RESPONSE" => "Cloud 回應格式異常，請稍後重試；若持續發生，問題已自動記錄於程式同目錄 log，請聯絡系統管理員。",
         "EMAIL_PROVIDER_NOT_CONFIGURED" => "Cloud 尚未完成 Email 寄送服務設定。",
         _ => $"Cloud API 錯誤：{error.Code}\n{error.Message}"
     };

@@ -62,10 +62,6 @@ internal static class AllowanceDiagnosticsTests
         store.ApplyCloudAllowance(issue.AccountKey,issue.OrderId,"issue","problem","open","SYNTHETIC_ERROR");
         Check(store.Unresolved(issue.AccountKey).Single().IssueType=="cloud_allowance_issue_problem"&&
             store.CloudProjection(issue.AccountKey,issue.OrderId)?.OriginalInvoiceNumber=="AA00000001","failure classification retains identity");
-        // Old issue files remain exportable, without moving or rewriting them.
-        var legacy=Path.Combine(data,"Logs","IssueDiagnostics");Directory.CreateDirectory(legacy);
-        File.WriteAllText(Path.Combine(legacy,issue.Id+".jsonl"),"{\"AtUtc\":\"2026-10-28T00:00:00Z\",\"Stage\":\"old_evidence\",\"IssueType\":\"sync_issue\",\"Code\":\"0\"}");
-        Check(IssueDiagnosticLog.Export(data,issue).Contains("old_evidence"),"legacy evidence remains read-only accessible");
         using var blocked=new AuthorityTemporaryDirectory();var blockedData=Path.Combine(blocked.Path,"Data");Directory.CreateDirectory(blockedData);
         File.WriteAllText(Path.Combine(blocked.Path,"log"),"blocked");
         handler.Mode="ok";var blockedApi=new CloudAllowanceClient(http,new Uri("https://example.invalid/"),"cydev_"+new string('a',64),blockedData);

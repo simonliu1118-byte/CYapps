@@ -72,7 +72,7 @@ async function readUnclosedAllowances(env: Env, workspaceId: string, environment
           AND e.request_id=a.request_id AND e.stage IN (SELECT value FROM json_each(?3))
         ORDER BY e.event_id DESC LIMIT 1) END AS approvalStage
     FROM allowance_applications a INDEXED BY idx_allowance_applications_workspace_status
-    WHERE a.workspace_id=?1 AND a.environment=?2 AND a.status IN ('open','review') AND a.returned_at IS NULL
+    WHERE a.workspace_id=?1 AND a.environment=?2 AND a.status IN ('open','review','approved') AND (a.status<>'approved' OR a.execution_state<>'completed') AND a.returned_at IS NULL
     UNION ALL
     SELECT a.application_id,a.environment,a.status,a.execution_state,a.last_error,a.request_id,'void' AS operation,
       CASE WHEN a.execution_state='problem' THEN (
@@ -81,7 +81,7 @@ async function readUnclosedAllowances(env: Env, workspaceId: string, environment
           AND e.request_id=a.request_id AND e.stage IN (SELECT value FROM json_each(?3))
         ORDER BY e.event_id DESC LIMIT 1) END AS approvalStage
     FROM allowance_void_requests a INDEXED BY idx_allowance_void_workspace_queue
-    WHERE a.workspace_id=?1 AND a.environment=?2 AND a.status='open' AND a.returned_at IS NULL
+    WHERE a.workspace_id=?1 AND a.environment=?2 AND a.status IN ('open','approved') AND (a.status='open' OR a.execution_state<>'completed') AND a.returned_at IS NULL
   `).bind(workspaceId,environment,JSON.stringify(approvalSteps)).all<Record<string,unknown>>();
   return rows.results;
 }

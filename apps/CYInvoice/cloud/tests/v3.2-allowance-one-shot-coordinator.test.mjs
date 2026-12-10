@@ -639,4 +639,61 @@ for(const status of [1,2,3,31,32]){
  assert.deepEqual(outcomes(f).map(o=>[o.outcome,o.provider_code]),[["voided_at_provider",null]]);
  await resumeApprovedCloudAllowances(resumeEnv(f),ws,api.transport,at(600_000));assert.equal(api.posts,1);f.close();
 }
+// Scheduling: next_check_at = now+60 s after a processing result, now+300 s after a problem result;
+// resume skips rows whose next_check_at is still in the future.
+const nextCheck=(f,table,id)=>f.sql.prepare(`SELECT next_check_at FROM ${table} WHERE application_id=?`).get(id).next_check_at;
+for(const [plan,state,delay] of [[10,"processing",60_000],[11,"problem",300_000]]){
+ const f=await fixture(true);const t=await f.prepare(app1);const api=provider({plan:[plan]});
+ const first=await execute(f.db,t,context,approved(app1),api.transport,clock);
+ assert.equal(first.executionState,state);
+ assert.equal(nextCheck(f,"allowance_applications",app1),new Date(time.valueOf()+delay).toISOString(),"issue next_check_at after "+state);
+ await resumeApprovedCloudAllowances(resumeEnv(f),ws,api.transport,at(delay-1_000));
+ assert.equal(api.posts,1,"resume skips an issue whose next_check_at is in the future ("+state+")");
+ await resumeApprovedCloudAllowances(resumeEnv(f),ws,api.transport,at(delay));
+ assert.equal(api.posts,2,"resume picks the issue up once next_check_at is reached ("+state+")");f.close();
+}
+for(const [code,state,delay] of [[10,"processing",60_000],[16,"problem",300_000]]){
+ const f=await fixture(true),api=voidProvider({plan:[code],keepOpen:true});const t=await preparedVoid(f,api);
+ const first=await executeVoid(f.db,t,context,authority(),api.transport,clock,true);
+ assert.equal(first.executionState,state);
+ assert.equal(nextCheck(f,"allowance_void_requests",voidId),new Date(time.valueOf()+delay).toISOString(),"void next_check_at after "+state);
+ await resumeApprovedCloudAllowances(resumeEnv(f),ws,api.transport,at(delay-1_000));
+ assert.equal(api.posts,1,"resume skips a void whose next_check_at is in the future ("+state+")");
+ await resumeApprovedCloudAllowances(resumeEnv(f),ws,api.transport,at(delay));
+ assert.equal(api.posts,2,"resume picks the void up once next_check_at is reached ("+state+")");f.close();
+}
+{
+ // One resume round executes at most 10 issue + 10 void rows; the rest wait for the next round.
+ const f=await fixture(true);
+ const issueIds=Array.from({length:12},(_,i)=>"application_resume_"+String(i).padStart(2,"0"));
+ const voidIds=Array.from({length:12},(_,i)=>"void_resume_"+String(i).padStart(2,"0"));
+ const issueApi=provider();const voided=new Set();let g0501=0;
+ const voidApi={transport:async(url,opts)=>{
+  const data=JSON.parse(new URLSearchParams(opts.body).get("data"));
+  const entry=(number)=>({allowance_number:number,type:voided.has(number)?"D0501":"D0401",status:99,tax_amount:0,total_amount:50});
+  if(url.endsWith("/allowance_status"))return Response.json({code:0,msg:"",data:[entry(data[0].AllowanceNumber)]});
+  if(url.endsWith("/allowance_query"))return Response.json({code:0,data:{...entry(data.allowance_number),invoice_status:99,invoice_type:voided.has(data.allowance_number)?"D0501":"D0401",
+   allowance_type:2,cancel_date:voided.has(data.allowance_number)?20261019:0,buyer_identifier:"0000000000",buyer_name:"FAKE BUYER",wait:[],
+   product_item:[{original_invoice_number:invoice,original_invoice_date:20261019,original_description:"FAKE ITEM",quantity:1,unit_price:50,amount:50,tax:0,tax_type:1}]}});
+  if(url.endsWith("/g0501")){g0501++;voided.add(data[0].CancelAllowanceNumber);return Response.json({code:0});}
+  throw new Error("unexpected void request "+url);
+ }};
+ const mixed=async(url,opts)=>{
+  const data=JSON.parse(new URLSearchParams(opts.body).get("data"));
+  const number=url.endsWith("/allowance_status")?data[0].AllowanceNumber:url.endsWith("/allowance_query")?data.allowance_number:null;
+  return (url.endsWith("/g0501")||number?.startsWith("ALW-")?voidApi:issueApi).transport(url,opts);
+ };
+ for(const id of issueIds)await f.prepare(id);
+ for(const [i,id] of voidIds.entries()){
+  const target={workspaceId:ws,applicationId:id,deviceId:devB,expectedRevision:2};
+  await createVoid(f.db,{...target,deviceId:devA,environment:"test",allowanceNumber:"ALW-"+String(i+1).padStart(3,"0"),originalInvoiceNumber:invoice,reason:"SYNTHETIC RETURN"},context,authority(employee));
+  const proof=await previewVoid(f.db,target,context,authority(),mixed,clock);
+  await approveVoid(f.db,{...target,expectedRevision:1,requestHash:proof.requestHash,expectedOfficialSnapshotHash:proof.officialSnapshotHash},context,authority(),mixed,clock);
+ }
+ await resumeApprovedCloudAllowances(resumeEnv(f),ws,mixed,at(600_000));
+ assert.equal(issueApi.posts,10,"one round sends at most 10 issue rows");assert.equal(g0501,10,"one round sends at most 10 void rows");
+ await resumeApprovedCloudAllowances(resumeEnv(f),ws,mixed,at(600_000));
+ assert.equal(issueApi.posts,12,"the remaining issue rows are picked up next round");assert.equal(g0501,12,"the remaining void rows are picked up next round");
+ f.close();
+}
 console.log("Cloud single-approval automatic execution, 25 collisions, unknown/restart recovery and bounded void retry passed.");

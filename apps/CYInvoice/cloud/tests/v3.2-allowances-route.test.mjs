@@ -263,6 +263,32 @@ try{
  const voidReadbackId=voidIds.at(-2);
  environmentSql.prepare("UPDATE allowance_void_requests SET execution_state='problem',last_error='VOID_APPROVAL_UNCONFIRMED_READBACK_ONLY' WHERE application_id=?")
   .run(voidReadbackId);
+ // Approved but unfinished work is part of the cross-machine unclosed set;
+ // approved completed rows are not (system-returned rows are covered by the pending-return test below).
+ const approvedProcessingId=issueIds[0],approvedCompletedId=issueIds[1];
+ const approvedProblemVoidId=voidIds[0],approvedCompletedVoidId=voidIds[1];
+ const approveIssue=(id,state,error="")=>{
+  environmentSql.prepare(`UPDATE allowance_applications SET status='review',revision=2,manager_actor_id='manager',actor_id='manager',updated_by_device_id=? WHERE application_id=?`).run(devB,id);
+  environmentSql.prepare(`INSERT INTO allowance_execution_approvals(approval_id,application_id,workspace_id,reviewed_revision,request_hash,
+   official_snapshot_hash,official_checked_at,manager_actor_id,manager_device_id,approved_at,valid_until_utc)
+   SELECT 'grant_'||application_id,application_id,workspace_id,2,request_hash,?1,?2,'manager',?3,?2,'2099-01-01T00:00:00.000Z'
+   FROM allowance_applications WHERE application_id=?4`).run("c".repeat(64),time.toISOString(),devB,id);
+  environmentSql.prepare(`UPDATE allowance_applications SET status='approved',revision=3,actor_id='manager',updated_by_device_id=? WHERE application_id=?`).run(devB,id);
+  environmentSql.prepare("UPDATE allowance_applications SET execution_state=?,last_error=? WHERE application_id=?").run(state,error,id);
+ };
+ const approveVoid=(id,state,error="")=>{
+  environmentSql.prepare(`INSERT INTO allowance_void_approvals(application_id,workspace_id,request_hash,official_snapshot_hash,
+   manager_actor_id,manager_device_id,approved_at,valid_until_utc)
+   SELECT application_id,workspace_id,request_hash,?1,'manager',?2,?3,'2026-10-19T08:10:00.000Z'
+   FROM allowance_void_requests WHERE application_id=?4`).run("c".repeat(64),devB,time.toISOString(),id);
+  environmentSql.prepare(`UPDATE allowance_void_requests SET status='approved',revision=2,manager_actor_id='manager' WHERE application_id=?`).run(id);
+  environmentSql.prepare("UPDATE allowance_void_requests SET execution_state=?,last_error=? WHERE application_id=?").run(state,error,id);
+ };
+ approveIssue(approvedProcessingId,"processing");
+ approveIssue(approvedCompletedId,"completed");
+ approveVoid(approvedProblemVoidId,"problem","AMEGO_UPLOAD_FAILED");
+ approveVoid(approvedCompletedVoidId,"completed");
+ const excludedUnclosed=[approvedCompletedId,approvedCompletedVoidId];
  const runtimeEnv={...environmentManager,API_VERSION:"1",IDENTITY_AUTHORITY:{invalidateCache:async body=>{
   assert.deepEqual(body.authorities,[]);
   return {workspaceId:"identity_workspace",applicationId:"CYINVOICE",available:true,invalidated:[]};
@@ -274,8 +300,14 @@ try{
  assert.equal(testPending.permissions.ok,true,JSON.stringify(testPending.permissions));
  assert.ok(testPending.allowanceCursors.issue&&testPending.allowanceCursors.void&&testPending.allowanceEventCursor>0);
  assert.equal(testPending.allowances.length,50);
- assert.deepEqual(new Set(testPending.unclosedAllowances.map(row=>row.application_id)),new Set([testOnProdId,...issueIds,...voidIds]));
+ assert.deepEqual(new Set(testPending.unclosedAllowances.map(row=>row.application_id)),new Set([testOnProdId,...issueIds,...voidIds].filter(id=>!excludedUnclosed.includes(id))));
  const find=id=>testPending.unclosedAllowances.find(row=>row.application_id===id);
+ assert.equal(find(approvedProcessingId).status,"approved");
+ assert.equal(find(approvedProcessingId).execution_state,"processing");
+ assert.equal(find(approvedProcessingId).progress,"主管已核准，程式自動配號中");
+ assert.equal(find(approvedProblemVoidId).execution_state,"problem");
+ assert.equal(find(approvedProblemVoidId).progress,"上傳財政部失敗");
+ assert.equal(find(approvedProblemVoidId).operation,"void");
  assert.equal(find(failedId).originalInvoiceNumber,invoice);
  assert.equal(find(failedId).execution_state,"problem");
  assert.equal(find(failedId).approvalProblem.label,"核准未完成");
@@ -424,6 +456,19 @@ try{
  assert.ok(systemView.body.rows.some(r=>r.label==="退回原因"&&/4040171/.test(r.value)));
  assert.equal(systemView.body.canWithdraw,false);assert.equal(systemView.body.status,"withdrawn");
  assert.equal(sql.prepare("SELECT actor_id FROM allowance_applications WHERE application_id=?").get(systemId).actor_id,"system");
+ // The return closed the request and released the original-invoice send fence: a NEW application for the
+ // same original invoice can be created through the route, approved and sent, while the returned row stays closed.
+ const reuseId="application_after_system_return";
+ const reuseCreate=await call(employee,"create",{...input(reuseId),workspaceId:undefined,deviceId:undefined},rawDevA);
+ assert.equal(reuseCreate.status,200,JSON.stringify(reuseCreate));
+ const reuseFetch=globalThis.fetch,reuseProvider=fakeOneShotProvider("A20261019"+String(sql.prepare("SELECT COALESCE(MAX(sequence),0)+1 AS n FROM allowance_number_ledger WHERE allowance_day='20261019'").get().n).padStart(3,"0"));globalThis.fetch=reuseProvider.transport;
+ try{
+  const reuseApprove=await call({...manager22,ALLOWANCE_G0401_SEND_ENABLED:"true"},"approve",{applicationId:reuseId,expectedRevision:1},rawDevB);
+  assert.equal(reuseApprove.status,200,JSON.stringify(reuseApprove));
+  assert.equal(reuseApprove.body.executionState,"completed","the new application sends: the returned one no longer holds the invoice");
+  assert.equal(reuseProvider.calls.filter(x=>x.endsWith("/g0401")).length,1);
+ }finally{globalThis.fetch=reuseFetch;}
+ assert.equal(sql.prepare("SELECT status FROM allowance_applications WHERE application_id=?").get(systemId).status,"withdrawn","the returned application stays closed");
  // The system return stays a company problem until an administrator acknowledges it.
  assert.ok(systemView.body.rows.some(r=>r.label==="退回確認"&&r.value==="待管理員確認"));
  assert.equal(systemView.body.canAcknowledgeReturn,false,"device view carries no administrator");

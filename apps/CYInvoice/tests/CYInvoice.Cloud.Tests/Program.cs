@@ -10,6 +10,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("allowance log privacy, correlation, contract and state projection", AllowanceDiagnosticsTests.RunAsync),
     ("Cloud allowance submit preserves task and original ID after lost receipt", CloudAllowanceSubmissionWorkflowTests.RunAsync),
     ("single-company automatic Device synchronization and atomic DPAPI update", CloudCompanySynchronizationTests.RunAsync),
+    ("company card is fetched on first use, reconnection and settings events, never by the periodic round", CompanyCardRefresherTests.RunAsync),
     ("cloud settings default to local-only with no endpoint", TestSettingsAsync),
     ("revoked-device durable recovery wipes Logs and portable runtime", LocalResetCoordinatorTests.RunAsync),
     ("identity runtime supports Local and CYID only and refuses retired Built-in authority", IdentityProviderFoundationTests.RunAsync),

@@ -654,20 +654,7 @@ internal sealed class InvoiceEntryControl : UserControl
 
     private async Task RefreshCompanyForUseAsync(bool requiresMoPassword = false)
     {
-        var before = repository.Settings.LoadOrCreate();
-        // MO imports also need the single company password in test mode.
-        if (before.CloudMode == CloudModes.LocalOnly || before.Environment == Environments.Test && !requiresMoPassword) return;
-        try
-        {
-            var card = await repository.RefreshCompanyCardAsync();
-            if (card is not null && (!card.HasAmegoAppKey || !card.HasMoExcelPassword))
-                throw new InvalidOperationException("公司卡尚未完整設定，請由超管補齊。");
-        }
-        catch (Exception error) when (repository.Connections.Current is { UsesExistingFallback: true } &&
-            (error is HttpRequestException or TaskCanceledException || error is CYInvoice.Core.Cloud.CloudApiException { StatusCode: >= System.Net.HttpStatusCode.InternalServerError }))
-        {
-            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceEntryControl"); /* Existing protected offline rules still authorize the operation itself. */ }
-        RefreshEnvironment();
+        if (await repository.CompanyCards.RefreshForUseAsync(requiresMoPassword)) RefreshEnvironment();
     }
 
     private static OpenFileDialog FileDialog(string filter) => new() { Filter = filter, CheckFileExists = true, Multiselect = false, RestoreDirectory = true };
