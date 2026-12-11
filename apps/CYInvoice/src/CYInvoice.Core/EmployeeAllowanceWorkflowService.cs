@@ -133,6 +133,8 @@ public sealed class EmployeeAllowanceWorkflowService
                 InvoiceVoidIssueTypes.ManualReview,
                 InvoiceVoidSyncIssueTypes.PendingConfirmation))
             throw new InvalidOperationException("這張發票已有作廢作業待處理，不能提出折讓");
+        if (InvoiceActionGate.For(fresh, issueStore, accountKey).AllowanceBlockedReason is { } blockedByCloudVoid)
+            throw new InvalidOperationException(blockedByCloudVoid);
 
         var existing = ReadManualReview(fresh);
         if (existing is not null)
@@ -274,10 +276,13 @@ public sealed class EmployeeAllowanceWorkflowService
         return review;
     }
 
+    // The approval is the single decision. Reservation checks only business
+    // facts about the original invoice; it never re-asks who approved, which
+    // device/credential they used, or whether AMEGO's allowance history still
+    // hashes to what the manager saw (that history legitimately changes).
     internal async Task<LocalAllowanceReservation> ReserveApprovedDraftAsync(
-        InvoiceSyncIssue issue, string managerNo, CancellationToken cancellationToken = default)
+        InvoiceSyncIssue issue, CancellationToken cancellationToken = default)
     {
-        var manager = EmployeeOperationAuthentication.RequireApprovedLocalManager(repository, managerNo);
         RequireManualReviewIssue(issue);
         if (!issueStore.HasUnresolved(CurrentAccountKey(), issue.InvoiceNumber,
                 issue.OrderId, InvoiceAllowanceIssueTypes.ManualReview))
@@ -285,44 +290,22 @@ public sealed class EmployeeAllowanceWorkflowService
         var original = FindIssueRecord(issue);
         var review = ReadManualReview(original)
             ?? throw new InvalidDataException("已核准折讓的申請資料遺失");
-        RequireFrozenApproval(original, review, manager.EmployeeNo);
+        RequireApproved(review);
         var account = CurrentAccount();
         var ledger = new LocalAllowanceNumberStore(repository.DataDirectory);
 
-        // Read-only idempotent restart path: do not mint another number or
-        // re-send, even when today's local date has advanced since approval.
+        // Idempotent restart path: do not mint another number, even when today's
+        // local date has advanced since approval.
         var existing = ledger.FindLatest(account.SellerInvoice, account.Environment, issue.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        if (existing is not null)
-        {
-            if (existing.Status != "reserved" ||
-                existing.ApprovedAtUtc != review.LocalApprovedUtc ||
-                existing.ApproverEmployeeNo != manager.EmployeeNo)
-                throw new InvalidOperationException(
-                    "折讓單號已進入送出或結果待查狀態，不能重新配號");
-            return existing;
-        }
+        if (existing is not null) return existing;
 
-        // Prior to FIRST reservation, require live official history to still
-        // exactly match what this same manager approved. Do not update the
-        // old approval automatically when other devices have issued allowances.
         var fresh = await detailRefreshService.RefreshAsync(original, cancellationToken)
             .ConfigureAwait(false);
         ValidateCurrentAccount(fresh);
         review = ReadManualReview(fresh)
             ?? throw new InvalidDataException("光貿查回後核准草稿遺失");
-        RequireFrozenApproval(fresh, review, manager.EmployeeNo);
-        ValidateEligible(fresh, review.TaxInclusiveAmount);
-        var remaining = InvoiceAllowanceMetadata.RemainingGross(fresh);
-        if (FixedDecimal.FromInt64(review.TaxInclusiveAmount).ScaledValue > remaining.ScaledValue)
-            throw new InvalidOperationException("光貿當前剩餘可折額已不足，不能配號");
-        AllowanceDraftValidator.Validate(review.DraftItems!, fresh.InvoiceNumber,
-            fresh.InvoiceDate, review.TaxInclusiveAmount);
-        var officialHash = OfficialApprovalHash(fresh,
-            InvoiceAllowanceMetadata.ReadOfficial(fresh), remaining);
-        if (!string.Equals(officialHash, review.LocalApprovalOfficialHash,
-                StringComparison.Ordinal))
-            throw new InvalidOperationException(
-                "光貿資料已異於管理員核准時；請先重新覆核，不得用舊核准配號");
+        RequireApproved(review);
+        RequireBusinessFacts(fresh, review);
 
         var items = review.DraftItems!.Select(item => item with {
             // Extra editor-only metadata must NOT leak into the eventual AMEGO
@@ -343,7 +326,29 @@ public sealed class EmployeeAllowanceWorkflowService
         var date = DateOnly.ParseExact(template.AllowanceDate, "yyyyMMdd",
             System.Globalization.CultureInfo.InvariantCulture);
         return ledger.Reserve(account.SellerInvoice, account.Environment, issue.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            date, template, manager.EmployeeNo, review.LocalApprovedUtc!.Value);
+            date, template, review.LocalApproverEmployeeNo, review.LocalApprovedUtc!.Value);
+    }
+
+    // Business facts only (never identity, device, settings revision or raw
+    // evidence): the original invoice must still exist uncancelled and the
+    // remaining allowable amount must still cover the approved amount.
+    private static void RequireBusinessFacts(InvoiceRecord fresh, InvoiceAllowanceManualReview review)
+    {
+        if (fresh.InvoiceState == InvoiceStates.Voided)
+            throw new LocalAllowanceReturnedException("原發票已作廢");
+        if (fresh.InvoiceState != InvoiceStates.Opened || fresh.UploadStatus != UploadStatuses.Complete ||
+            InvoiceVoidService.HasPendingMarker(fresh))
+            throw new LocalAllowanceWaitException("原發票目前尚不是可折讓狀態，系統等光貿確認後會自動再試");
+        FixedDecimal remaining;
+        try { remaining = InvoiceAllowanceMetadata.RemainingGross(fresh); }
+        catch (InvalidOperationException error)
+        {
+            // AMEGO's allowance summary is incomplete or has an unfinished
+            // allowance: the remaining amount cannot be known yet.
+            throw new LocalAllowanceWaitException(error.Message);
+        }
+        if (FixedDecimal.FromInt64(review.TaxInclusiveAmount).ScaledValue > remaining.ScaledValue)
+            throw new LocalAllowanceReturnedException("原發票可折讓餘額不足");
     }
 
     // UI status reads are local-only. A reservation is never official proof.
@@ -373,7 +378,9 @@ public sealed class EmployeeAllowanceWorkflowService
     }
 
     // The canonical post-approval execution owner, also called by automatic
-    // sync after restart. No password, second decision or new work item.
+    // sync after restart. No password, second decision or new work item. Every
+    // run drives the approved request toward an exit: confirmed, returned and
+    // closed, or retried on the next run. It never ends in a permanent block.
     public async Task<LocalAllowanceSendResult> ExecuteApprovedLocalDraftAsync(
         InvoiceSyncIssue issue, IAmegoAllowanceGateway? gateway = null,
         Action<string>? progress = null, CancellationToken cancellationToken = default)
@@ -384,15 +391,29 @@ public sealed class EmployeeAllowanceWorkflowService
             RequireManualReviewIssue(issue);
             var record = FindIssueRecord(issue);
             var review = ReadManualReview(record) ?? throw new InvalidDataException("核准資料遺失");
-            var manager = EmployeeOperationAuthentication.RequireApprovedLocalManager(repository, review.LocalApproverEmployeeNo);
-            RequireFrozenApproval(record, review, manager.EmployeeNo);
+            RequireApproved(review);
             var ledger = new LocalAllowanceNumberStore(repository.DataDirectory);
             progress?.Invoke("正在依原核准查證並配號");
-            var reservation = LocalReservationFor(issue) ?? await ReserveApprovedDraftAsync(
-                issue, manager.EmployeeNo, cancellationToken).ConfigureAwait(false);
+            LocalAllowanceReservation reservation;
+            try
+            {
+                reservation = LocalReservationFor(issue) ?? await ReserveApprovedDraftAsync(
+                    issue, cancellationToken).ConfigureAwait(false);
+            }
+            catch (LocalAllowanceReturnedException returned)
+            {
+                return ReturnAndClose(issue, new(LocalAllowanceSendOutcome.ReturnedAndClosed,
+                    string.Empty, returned.Reason, returned.ProviderCode));
+            }
+            catch (LocalAllowanceWaitException wait)
+            {
+                SetConfirmationProblem(FindIssueRecord(issue), false);
+                issueStore.UpdateMessage(issue.Id, wait.Message);
+                return new(LocalAllowanceSendOutcome.PendingOfficialReadback, string.Empty, wait.Message);
+            }
             progress?.Invoke("折讓單號："+reservation.AllowanceNumber+"\n正在送交光貿");
             var sender = new LocalAllowanceOneShotService(ledger, gateway ?? CreateAllowanceGateway(account),
-                (frozen, token) => ValidateLocalSendPreflightAsync(issue, manager.EmployeeNo, frozen, token),
+                (frozen, token) => RequireLocalBusinessFactsAsync(issue, token),
                 (stage, code, error) => IssueDiagnosticLog.Record(repository.DataDirectory, issue.Id, stage,
                     InvoiceAllowanceIssueTypes.ManualReview, code, error: error,
                     attempt: ledger.AttemptNumber(account.SellerInvoice, account.Environment, reservation.WorkItemId),
@@ -409,6 +430,8 @@ public sealed class EmployeeAllowanceWorkflowService
                 ClearManualReview(fresh);
                 syncRepository.UpsertMany([fresh], completedIssue: issue);
             }
+            else if (result.Outcome == LocalAllowanceSendOutcome.ReturnedAndClosed)
+                return ReturnAndClose(issue, result);
             else
             {
                 SetConfirmationProblem(FindIssueRecord(issue), result.Outcome == LocalAllowanceSendOutcome.Problem);
@@ -420,12 +443,13 @@ public sealed class EmployeeAllowanceWorkflowService
         {
             CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"EmployeeAllowanceWorkflowService");
             // Persist the original operation before presenting an error. A
-            // cancelled request may already have left the machine.
+            // cancelled request may already have left the machine. The next
+            // automatic run reads the same number back; nothing is locked.
             var failed = FindIssueRecord(issue);
             if (ReadManualReview(failed) is not null)
             {
                 SetConfirmationProblem(failed, true);
-                issueStore.UpdateMessage(issue.Id, "折讓自動處理未完成：" + error.Message);
+                issueStore.UpdateMessage(issue.Id, "折讓自動處理未完成，系統會再試：" + error.Message);
             }
             IssueDiagnosticLog.Record(repository.DataDirectory, issue.Id, "execution_failed",
                 InvoiceAllowanceIssueTypes.ManualReview, error: error);
@@ -433,52 +457,39 @@ public sealed class EmployeeAllowanceWorkflowService
         }
     }
 
-    private async Task ValidateLocalSendPreflightAsync(
-        InvoiceSyncIssue issue, string managerNo, LocalAllowanceReservation frozen, CancellationToken token)
+    // Local return-and-close: there is no "back to requester". AMEGO refused (or
+    // the original invoice can no longer be allowed), so the application is
+    // closed, its invoice lock released, and an upload problem is recorded that
+    // stays until an administrator closes it in 上傳問題.
+    private LocalAllowanceSendResult ReturnAndClose(InvoiceSyncIssue issue, LocalAllowanceSendResult result)
     {
-        var manager = EmployeeOperationAuthentication.RequireApprovedLocalManager(repository, managerNo);
-        RequireReservedApproval(issue, manager.EmployeeNo, frozen);
-        var currentInvoice = await detailRefreshService.RefreshAsync(FindIssueRecord(issue), token).ConfigureAwait(false);
-        ValidateCurrentAccount(currentInvoice);
-        var review = ReadManualReview(currentInvoice) ?? throw new InvalidDataException("光貿回查後核准草稿遺失");
-        RequireFrozenApproval(currentInvoice, review, manager.EmployeeNo);
-        if (review.LocalApprovedUtc != frozen.ApprovedAtUtc)
-            throw new InvalidOperationException("折讓主管核准版本已改變");
-        ValidateEligible(currentInvoice, review.TaxInclusiveAmount);
-        var remaining = InvoiceAllowanceMetadata.RemainingGross(currentInvoice);
-        if (FixedDecimal.FromInt64(review.TaxInclusiveAmount).ScaledValue > remaining.ScaledValue)
-            throw new InvalidOperationException("光貿當前可折餘額不足，禁止操作");
-        AllowanceDraftValidator.Validate(review.DraftItems!, currentInvoice.InvoiceNumber,
-            currentInvoice.InvoiceDate, review.TaxInclusiveAmount);
-        if (OfficialApprovalHash(currentInvoice, InvoiceAllowanceMetadata.ReadOfficial(currentInvoice), remaining)
-            != review.LocalApprovalOfficialHash)
-            throw new InvalidOperationException("光貿資料已不同於原主管核准，已停止送出並保存問題");
-        EmployeeOperationAuthentication.RequireApprovedLocalManager(repository, managerNo);
+        var record = FindIssueRecord(issue);
+        var prefix = result.ProviderCode is null ? "系統已退回結案：" : "光貿拒絕，系統已退回結案：";
+        // Record the problem FIRST: a crash before the close below simply repeats both.
+        issueStore.Record(CurrentAccountKey(), record.InvoiceNumber.Trim(), EffectiveOrderId(record),
+            InvoiceSyncIssueTypes.AllowanceSystemReturned, prefix + result.Message + "；請確認後結案", now());
+        if (ReadManualReview(record) is { } review)
+        {
+            record.ExtensionData![HandledReviewMetadataKey] = JsonSerializer.SerializeToElement(
+                review with { ReturnReason = result.Message, ReturnedByName = "系統（依光貿回覆）" });
+            ClearPending(record);
+            ClearManualReview(record);
+            syncRepository.UpsertMany([record], completedIssue: issue);
+        }
+        IssueDiagnosticLog.Record(repository.DataDirectory, issue.Id, "returned_by_system",
+            InvoiceAllowanceIssueTypes.ManualReview, result.ProviderCode);
+        return result;
     }
 
-    private LocalAllowanceReservation RequireReservedApproval(
-        InvoiceSyncIssue issue, string managerNo,
-        LocalAllowanceReservation? expected = null)
+    // Send-time business facts for the one-shot owner (see RequireBusinessFacts).
+    private async Task RequireLocalBusinessFactsAsync(InvoiceSyncIssue issue, CancellationToken token)
     {
-        ArgumentNullException.ThrowIfNull(issue);
         RequireManualReviewIssue(issue);
-        if (!issueStore.HasUnresolved(CurrentAccountKey(), issue.InvoiceNumber,
-                issue.OrderId, InvoiceAllowanceIssueTypes.ManualReview))
-            throw new InvalidOperationException("本機折讓待辦已失效，禁止執行");
-        var record = FindIssueRecord(issue);
-        var review = ReadManualReview(record)
-            ?? throw new InvalidDataException("已核准折讓資料遺失");
-        RequireFrozenApproval(record, review, managerNo);
-        var account = CurrentAccount();
-        var reservation = new LocalAllowanceNumberStore(repository.DataDirectory)
-            .FindLatest(account.SellerInvoice, account.Environment,
-                issue.Id.ToString(System.Globalization.CultureInfo.InvariantCulture))
-            ?? throw new InvalidOperationException("請先由同一位管理員預留折讓單號");
-        if (reservation.ApproverEmployeeNo != managerNo ||
-            reservation.ApprovedAtUtc != review.LocalApprovedUtc ||
-            (expected is not null && reservation != expected))
-            throw new InvalidDataException("原配號與管理員核准版本不一致");
-        return reservation;
+        var current = await detailRefreshService.RefreshAsync(FindIssueRecord(issue), token).ConfigureAwait(false);
+        ValidateCurrentAccount(current);
+        var review = ReadManualReview(current) ?? throw new InvalidDataException("光貿回查後核准草稿遺失");
+        RequireApproved(review);
+        RequireBusinessFacts(current, review);
     }
 
     private IAmegoAllowanceGateway CreateAllowanceGateway(Account account)
@@ -493,19 +504,13 @@ public sealed class EmployeeAllowanceWorkflowService
         return new AmegoClient(account.SellerInvoice, appKey);
     }
 
-    private static void RequireFrozenApproval(
-        InvoiceRecord record, InvoiceAllowanceManualReview review, string approver)
+    // The approval itself is the authority. Only its completeness is required;
+    // approver identity/credential and the draft hash are NOT re-checked.
+    private static void RequireApproved(InvoiceAllowanceManualReview review)
     {
         if (review.LocalApprovedUtc is null || review.AwaitingConfirmation ||
-            review.ManualCompletedUtc is not null ||
-            review.LocalApproverEmployeeNo != approver ||
-            review.DraftItems is not { Count: > 0 } ||
-            string.IsNullOrWhiteSpace(review.LocalApprovalOfficialHash) ||
-            string.IsNullOrWhiteSpace(review.LocalApprovalDraftHash))
-            throw new InvalidOperationException("折讓尚未由這位 Local 管理員完整核准");
-        if (!string.Equals(ApprovalDraftHash(record, review),
-                review.LocalApprovalDraftHash, StringComparison.Ordinal))
-            throw new InvalidDataException("核准後原發票或折讓明細已改動，不得配號");
+            review.ManualCompletedUtc is not null || review.DraftItems is not { Count: > 0 })
+            throw new InvalidOperationException("折讓尚未由 Local 管理員完整核准");
     }
 
     private static string ApprovalDraftHash(

@@ -14,6 +14,10 @@ public static class InvoiceSyncIssueTypes
     public const string ReconciliationFailed = "reconciliation_failed";
     public const string AmbiguousMatch = "ambiguous_match";
     public const string LocalWriteFailed = "local_write_failed";
+    // Local mode: AMEGO refused an approved allowance (or allowance void) for good and
+    // the system closed it ("退回結案"). Stays in 上傳問題 until an administrator closes it.
+    public const string AllowanceSystemReturned = "allowance_system_returned";
+    public const string AllowanceVoidSystemReturned = "allowance_void_system_returned";
 }
 
 public sealed record InvoiceSyncIssue(
@@ -26,12 +30,25 @@ public sealed record InvoiceSyncIssue(
     DateTimeOffset CreatedUtc,
     DateTimeOffset? ResolvedUtc);
 
+public sealed record CloudAllowanceApprovalProblem(string Label, string Step, string Reason, string Next)
+{
+    public string Summary => string.Join("｜", Step, Reason, Next);
+
+    public static CloudAllowanceApprovalProblem Read(JsonElement problem) => new(
+        problem.GetProperty("label").GetString() ?? "", problem.GetProperty("step").GetString() ?? "",
+        problem.GetProperty("reason").GetString() ?? "", problem.GetProperty("next").GetString() ?? "");
+}
+
 // Read-only UI projection in the existing sync_state. Never an execution or authority owner.
 public sealed record CloudAllowanceProjection(string Status, string ExecutionState,
     string OriginalInvoiceNumber = "", string OriginalOrderId = "")
 {
     public string AllowanceNumber { get; init; } = "";
     public string Progress { get; init; } = "";
+    // System return-and-close that no administrator has acknowledged yet: it
+    // stays a problem (not resolved) until a projection without the flag arrives.
+    public bool ReturnAcknowledgementRequired { get; init; }
+    public CloudAllowanceApprovalProblem? ApprovalProblem { get; init; }
     public IReadOnlyList<KeyValuePair<string,string>> DetailRows { get; init; } = [];
     public IReadOnlyList<BusinessDetailTable> Tables { get; init; } = [];
 }
@@ -224,10 +241,38 @@ public sealed class InvoiceSyncIssueStore
         return string.IsNullOrEmpty(json) ? null : JsonSerializer.Deserialize<CloudAllowanceProjection>(json);
     }
 
+    // cloud_allowance_issue_ / cloud_allowance_void_ / cloud_invoice_void_ (+processing|problem).
+    public static string CloudIssuePrefix(string operation) => operation switch
+    {
+        "void" => "cloud_allowance_void_",
+        "invoice_void" => "cloud_invoice_void_",
+        _ => "cloud_allowance_issue_",
+    };
+
+    // Every synced Cloud operation projection of one account: (operation, applicationId, projection).
+    public IReadOnlyList<(string Operation, string ApplicationId, CloudAllowanceProjection Projection)> CloudProjections(string accountKey)
+    {
+        using var db = Open(SqliteOpenMode.ReadOnly);
+        using var query = db.CreateCommand();
+        query.CommandText = "SELECT scope,checkpoint_json FROM sync_state WHERE account_key=$account AND scope LIKE 'cloud-allowance:%'";
+        query.Parameters.AddWithValue("$account", accountKey);
+        var result = new List<(string, string, CloudAllowanceProjection)>();
+        using var reader = query.ExecuteReader();
+        while (reader.Read())
+        {
+            var parts = reader.GetString(0).Split(':');
+            if (parts.Length != 3 || parts[1] is not ("issue" or "void" or "invoice_void")) continue;
+            var projection = JsonSerializer.Deserialize<CloudAllowanceProjection>(reader.GetString(1));
+            if (projection is not null) result.Add((parts[1], parts[2], projection));
+        }
+        return result;
+    }
+
     public void ApplyCloudAllowance(string accountKey, string applicationId, string operation,
         string state, string status, string error, string? previousAccountKey = null,
         string? originalInvoiceNumber = null, string? originalOrderId = null,
-        string? allowanceNumber = null, string? progress = null)
+        string? allowanceNumber = null, string? progress = null, CloudAllowanceApprovalProblem? approvalProblem = null,
+        bool returnAcknowledgementRequired = false)
     {
         var previous = CloudProjection(accountKey, applicationId, operation);
         var projection = (previous ?? new CloudAllowanceProjection(status, state)) with {
@@ -235,12 +280,14 @@ public sealed class InvoiceSyncIssueStore
             OriginalInvoiceNumber=originalInvoiceNumber ?? previous?.OriginalInvoiceNumber ?? "",
             OriginalOrderId=originalOrderId ?? previous?.OriginalOrderId ?? "",
             AllowanceNumber=allowanceNumber ?? previous?.AllowanceNumber ?? "",
-            Progress=progress ?? previous?.Progress ?? ""
+            Progress=progress ?? previous?.Progress ?? "",
+            ReturnAcknowledgementRequired=returnAcknowledgementRequired,
+            ApprovalProblem=approvalProblem ?? (previous?.Status==status && previous?.ExecutionState==state ? previous?.ApprovalProblem : null)
         };
         new InvoiceSyncStateStore(dataDirectory).SaveCheckpoint(accountKey,
             "cloud-allowance:" + operation + ":" + applicationId, JsonSerializer.Serialize(projection));
-        var type = "cloud_allowance_" + (operation == "void" ? "void_" : "issue_") +
-            (state == "problem" ? "problem" : "processing");
+        var type = CloudIssuePrefix(operation) +
+            (state == "problem" || returnAcknowledgementRequired ? "problem" : "processing");
         InvoiceSyncIssue? existing;
         using (var lookup = Open(SqliteOpenMode.ReadOnly))
         using (var query = lookup.CreateCommand())
@@ -250,25 +297,49 @@ public sealed class InvoiceSyncIssueStore
                 FROM sync_issues WHERE account_key=$account AND order_id=$application
                   AND issue_type IN ($processing,$problem) ORDER BY local_id DESC LIMIT 1
                 """;
-            var prefix = "cloud_allowance_" + (operation == "void" ? "void_" : "issue_");
+            var prefix = CloudIssuePrefix(operation);
             query.Parameters.AddWithValue("$account", accountKey);
             query.Parameters.AddWithValue("$application", applicationId);
             query.Parameters.AddWithValue("$processing", prefix + "processing");
             query.Parameters.AddWithValue("$problem", prefix + "problem");
             existing = Read(query).FirstOrDefault();
         }
-        if (state == "completed" || status is "withdrawn" or "rejected")
+        if (returnAcknowledgementRequired)
+        {
+            // The request is closed, so its invoice lock is released at once;
+            // the issue stays open until an administrator acknowledges it.
+            if(operation=="issue")new InvoiceStore(dataDirectory).ClearCloudAllowancePending(accountKey,projection.OriginalInvoiceNumber,applicationId);
+            if(operation=="invoice_void")new InvoiceStore(dataDirectory).ClearCloudAllowancePending(accountKey,projection.OriginalInvoiceNumber,applicationId,CYInvoice.Core.Cloud.CloudInvoiceVoidPending.Key);
+            var message = progress is {Length:>0} ? progress : "光貿拒絕，系統已退回結案：" + error;
+            if (existing is null || existing.ResolvedUtc is not null && previous?.ReturnAcknowledgementRequired != true)
+                Record(accountKey, "", applicationId, type, message, DateTimeOffset.UtcNow);
+            else if (existing.ResolvedUtc is null)
+            {
+                using var db = Open(SqliteOpenMode.ReadWrite);
+                Configure(db);
+                using var sql = db.CreateCommand();
+                sql.CommandText = "UPDATE sync_issues SET issue_type=$type,message=$message WHERE local_id=$id AND TRIM(resolved_utc)='' AND (issue_type<>$type OR message<>$message)";
+                sql.Parameters.AddWithValue("$id", existing.Id);
+                sql.Parameters.AddWithValue("$type", type);
+                sql.Parameters.AddWithValue("$message", message);
+                sql.ExecuteNonQuery();
+            }
+        }
+        else if (state == "completed" || status is "withdrawn" or "rejected")
         {
             // Clear the exact confirmed operation before resolving its local
             // issue. A failed write leaves the issue recoverable; an unknown
             // response never enters this branch and cannot unlock an invoice.
             if(operation=="issue")new InvoiceStore(dataDirectory).ClearCloudAllowancePending(accountKey,projection.OriginalInvoiceNumber,applicationId);
+            // A completed invoice void keeps its marker until the local invoice has been
+            // re-read from AMEGO (CloudInvoiceVoidCompletion); a withdrawn/rejected one is closed now.
+            if(operation=="invoice_void"&&status is "withdrawn" or "rejected")new InvoiceStore(dataDirectory).ClearCloudAllowancePending(accountKey,projection.OriginalInvoiceNumber,applicationId,CYInvoice.Core.Cloud.CloudInvoiceVoidPending.Key);
             if (existing?.ResolvedUtc is null && existing is not null) Resolve(existing.Id, DateTimeOffset.UtcNow);
         }
         else
         {
-            var message = progress is {Length:>0} ? progress : state == "problem" ? "折讓處理未完成：" + error :
-                status is "open" or "review" ? "等待主管核准" : "主管已核准，系統自動處理中";
+            var message = projection.ApprovalProblem?.Summary ?? (progress is {Length:>0} ? progress : state == "problem" ? (operation == "invoice_void" ? "發票作廢處理未完成：" : "折讓處理未完成：") + error :
+                status is "open" or "review" ? "等待主管核准" : "主管已核准，系統自動處理中");
             if (existing is null)
             {
                 Record(accountKey, "", applicationId, type, message, DateTimeOffset.UtcNow);
@@ -297,7 +368,7 @@ public sealed class InvoiceSyncIssueStore
                 WHERE account_key=$previous AND order_id=$application
                   AND issue_type IN ($processing,$problem) AND TRIM(resolved_utc)=''
                 """;
-            var prefix = "cloud_allowance_" + (operation == "void" ? "void_" : "issue_");
+            var prefix = CloudIssuePrefix(operation);
             stale.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
             stale.Parameters.AddWithValue("$previous", previousAccountKey);
             stale.Parameters.AddWithValue("$application", applicationId);

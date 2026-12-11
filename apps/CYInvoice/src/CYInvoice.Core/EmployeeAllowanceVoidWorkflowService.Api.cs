@@ -136,6 +136,12 @@ public sealed partial class EmployeeAllowanceVoidWorkflowService
         return await ExecuteApprovedLocalVoidAsync(issue, api, cancellationToken).ConfigureAwait(false);
     }
 
+    // An approved void is ONE decision: no re-check of the approving manager,
+    // credential, company settings revision or AMEGO's allowance details. g0501
+    // on the same number is idempotent (4050132 = already voided), so there is
+    // no attempt cap; POSTs are only spaced 60 s apart. AMEGO's own status of the
+    // number decides what happens next, and a definite AMEGO refusal closes the
+    // request (退回結案) instead of leaving it stuck.
     public async Task<LocalAllowanceVoidResult> ExecuteApprovedLocalVoidAsync(
         InvoiceSyncIssue issue, IAmegoAllowanceVoidGateway? gateway = null,
         CancellationToken cancellationToken = default)
@@ -147,40 +153,20 @@ public sealed partial class EmployeeAllowanceVoidWorkflowService
         var api = gateway ?? ApiGateway();
         try
         {
-            EmployeeOperationAuthentication.RequireApprovedLocalManager(repository, approval.ManagerEmployeeNo);
-            if (RequestHash(issue) != approval.RequestHash)
-                throw new InvalidOperationException("原核准內容或公司設定已改變");
-            // Always inspect the original official number before any retry.
-            var status = await api.ReadAllowanceVoidStatusAsync(approval.AllowanceNumber, cancellationToken).ConfigureAwait(false);
-            if (status.AllowanceNumber != approval.AllowanceNumber)
-                throw new InvalidDataException("官方查回的折讓號碼不符");
-            if (status.OfficiallyVoided)
-            {
-                if (!approval.Claimed) store.Claim(approval, now());
-                store.Observe(approval, "official_void_observed_unattributed", Hash(status), approval.ManagerEmployeeNo, now());
-                CompleteLocalVoidIssue(issue);
-                return new(approval.AllowanceNumber, true, true, "官方確認原折讓已作廢，已自動結案");
-            }
-            if (status.Type != "D0401" || status.Status != UploadStatuses.Complete)
-            {
-                var waiting = InvoiceWorkQueue.IsPendingUpload(status.Status);
-                SetLocalVoidProblem(issue, !waiting, waiting ? "官方處理中，系統會自動追蹤" : "官方狀態不符，已停止送出");
-                return new(approval.AllowanceNumber, false, true, waiting ? "官方處理中" : "官方狀態異常，請查看上傳問題");
-            }
-            var target = await InspectVoidTargetAsync(issue, api, cancellationToken).ConfigureAwait(false);
-            if (Hash(target) != approval.OfficialHash) throw new InvalidOperationException("原折讓內容已異於主管核准，已停止送出");
-            EmployeeOperationAuthentication.RequireApprovedLocalManager(repository, approval.ManagerEmployeeNo);
-            if (RequestHash(issue) != approval.RequestHash)
-                throw new InvalidOperationException("核准內容已改變");
-            if (!approval.Claimed) store.Claim(approval, now());
-            var attempt = store.StartAttempt(approval, now(), !approval.Claimed);
+            ApiRequest(issue); // the issue must still be open for this company/environment
+            // A return-and-close that was interrupted after its record: just finish it.
+            if (approval.LastObservation == "system_returned_closed")
+                return ReturnAndCloseVoid(issue, approval, store.LastObservationDetail(approval), false);
+            var before = await FollowVoidAsync(issue, approval, store, api, cancellationToken).ConfigureAwait(false);
+            if (before is not null) return before;
+            // AMEGO still shows the allowance standing: send g0501 for the same number.
+            if (!approval.Claimed) { store.Claim(approval, now()); approval = approval with { Claimed = true }; }
+            var attempt = store.StartAttempt(approval, now());
             if (attempt == 0)
             {
-                var count = store.AttemptCount(approval);
-                var problem = count is 0 or >= 3 || store.LastProviderCode(approval) is not (null or 0 or 4050132 or 4050141);
-                var message = problem ? "原號仍未作廢；歷史送出缺少嘗試證據、官方明確拒絕或已達安全重試上限，請查看程式同目錄 log" : "等待官方結果與下一次安全查證";
-                SetLocalVoidProblem(issue, problem, message);
-                return new(approval.AllowanceNumber, false, true, message);
+                const string wait = "等待下一次安全送出（兩次送出至少間隔 60 秒）";
+                SetLocalVoidProblem(issue, false, wait);
+                return new(approval.AllowanceNumber, false, true, wait);
             }
             IssueDiagnosticLog.Record(repository.DataDirectory, issue.Id, "send_started", InvoiceAllowanceVoidIssueTypes.ManualReview, attempt: attempt, responseReceived: false);
             int? code = null;
@@ -192,7 +178,7 @@ public sealed partial class EmployeeAllowanceVoidWorkflowService
             catch (AmegoApiException error)
         {
             CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"EmployeeAllowanceVoidWorkflowService.Api"); code = error.Code; }
-            catch (Exception error) when (error is HttpRequestException or OperationCanceledException or IOException or JsonException)
+            catch (Exception error) when (error is HttpRequestException or OperationCanceledException or IOException or JsonException or InvalidDataException)
         {
             CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"EmployeeAllowanceVoidWorkflowService.Api");
                 IssueDiagnosticLog.Record(repository.DataDirectory, issue.Id, "response_unknown", InvoiceAllowanceVoidIssueTypes.ManualReview, error: error, attempt: attempt, responseReceived: false);
@@ -200,26 +186,109 @@ public sealed partial class EmployeeAllowanceVoidWorkflowService
             if (code is not null) store.RecordResponse(approval, attempt, code);
             IssueDiagnosticLog.Record(repository.DataDirectory, issue.Id, "response_observed", InvoiceAllowanceVoidIssueTypes.ManualReview, code, attempt: attempt, responseReceived: code is not null);
             store.Observe(approval, code == 0 ? "accepted_unconfirmed" : code is null ? "unknown_result" : "rejected_unconfirmed", "", approval.ManagerEmployeeNo, now());
-            var after = await api.ReadAllowanceVoidStatusAsync(approval.AllowanceNumber, cancellationToken).ConfigureAwait(false);
-            if (after.AllowanceNumber != approval.AllowanceNumber) throw new InvalidDataException("作廢原號不符");
-            if (after.OfficiallyVoided)
-            {
-                store.Observe(approval, "official_void_observed_unattributed", Hash(after), approval.ManagerEmployeeNo, now());
-                CompleteLocalVoidIssue(issue);
-                return new(approval.AllowanceNumber, true, true, "原折讓已由官方確認作廢");
-            }
-            var normalWait = code is 0 or 4050141 || InvoiceWorkQueue.IsPendingUpload(after.Status);
-            var messageAfter = code is 0 or 4050141 ? "光貿已接收，等待作廢處理" : normalWait ? "官方尚在處理作廢，系統會自動查回" : "作廢結果查證仍未確認；原號及嘗試證據已保存，系統會依安全條件查回／有限重試";
-            SetLocalVoidProblem(issue, !normalWait, messageAfter);
-            return new(approval.AllowanceNumber, false, true, messageAfter);
+            if (code is int answer)
+                switch (AmegoAllowanceCodes.G0501(answer))
+                {
+                    case AmegoG0501Disposition.AlreadyVoided:
+                        // 4050132: AMEGO already voided this number, which is the goal.
+                        store.Observe(approval, "official_void_observed_unattributed", "", approval.ManagerEmployeeNo, now());
+                        CompleteLocalVoidIssue(issue);
+                        return new(approval.AllowanceNumber, true, true, "光貿回覆原折讓已作廢，已自動結案");
+                    case AmegoG0501Disposition.Returned:
+                        return ReturnAndCloseVoid(issue, approval, AmegoAllowanceCodes.CodeText(answer), true);
+                    case AmegoG0501Disposition.Configuration:
+                    {
+                        var message = AmegoAllowanceCodes.CodeText(answer) + "；請管理員修正公司設定，系統會再送同一折讓單號的作廢";
+                        SetLocalVoidProblem(issue, true, message);
+                        return new(approval.AllowanceNumber, false, true, message);
+                    }
+                    case AmegoG0501Disposition.Retry or AmegoG0501Disposition.Wait:
+                    {
+                        var message = AmegoAllowanceCodes.CodeText(answer) + "；光貿尚在處理，系統會自動再試";
+                        SetLocalVoidProblem(issue, false, message);
+                        return new(approval.AllowanceNumber, false, true, message);
+                    }
+                }
+            // Accepted, already voided, or no readable answer: AMEGO's status decides.
+            var after = await FollowVoidAsync(issue, approval, store, api, cancellationToken).ConfigureAwait(false);
+            if (after is not null) return after;
+            const string processing = "光貿已接收，等待作廢處理；系統會自動查回";
+            SetLocalVoidProblem(issue, false, processing);
+            return new(approval.AllowanceNumber, false, true, processing);
         }
         catch (Exception error)
         {
             CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"EmployeeAllowanceVoidWorkflowService.Api");
-            SetLocalVoidProblem(issue, true, "折讓作廢自動處理未完成：" + error.Message);
+            // The next automatic run reads the same number back; nothing is locked.
+            SetLocalVoidProblem(issue, true, "折讓作廢自動處理未完成，系統會再試：" + error.Message);
             IssueDiagnosticLog.Record(repository.DataDirectory, issue.Id, "execution_failed", InvoiceAllowanceVoidIssueTypes.ManualReview, error: error);
             throw;
         }
+    }
+
+    // AMEGO's own status of the original allowance number. Null = the allowance
+    // is still standing (D0401/99), so a g0501 may be sent.
+    private async Task<LocalAllowanceVoidResult?> FollowVoidAsync(InvoiceSyncIssue issue,
+        LocalAllowanceVoidApproval approval, LocalAllowanceVoidStore store, IAmegoAllowanceVoidGateway api,
+        CancellationToken cancellationToken)
+    {
+        var status = await api.ReadAllowanceVoidStatusAsync(approval.AllowanceNumber, cancellationToken).ConfigureAwait(false);
+        if (status.AllowanceNumber != approval.AllowanceNumber)
+            throw new InvalidDataException("官方查回的折讓號碼不符");
+        if (status.OfficiallyVoided)
+        {
+            if (!approval.Claimed) store.Claim(approval, now());
+            store.Observe(approval, "official_void_observed_unattributed", Hash(status), approval.ManagerEmployeeNo, now());
+            CompleteLocalVoidIssue(issue);
+            return new(approval.AllowanceNumber, true, true, "官方確認原折讓已作廢，已自動結案");
+        }
+        // AMEGO accepted, but the upload to the MOF platform failed: upload problem
+        // that stays until a later readback shows the final status.
+        if (status.Status == UploadStatuses.Error)
+        {
+            const string failed = "光貿已受理，但上傳財政部失敗；系統會持續查回，確認完成後自動解除";
+            SetLocalVoidProblem(issue, true, failed);
+            return new(approval.AllowanceNumber, false, true, failed);
+        }
+        if (status.NotFound)
+            return ReturnAndCloseVoid(issue, approval, "光貿查無此折讓單", false);
+        if (status.Type == "D0401" && status.Status == UploadStatuses.Complete) return null;
+        if (InvoiceWorkQueue.IsPendingUpload(status.Status))
+        {
+            const string waiting = "官方處理中，系統會自動追蹤";
+            SetLocalVoidProblem(issue, false, waiting);
+            return new(approval.AllowanceNumber, false, true, waiting);
+        }
+        var unexpected = "官方狀態不符（" + status.Type + "），系統會持續查回";
+        SetLocalVoidProblem(issue, true, unexpected);
+        return new(approval.AllowanceNumber, false, true, unexpected);
+    }
+
+    // Local return-and-close: no "back to requester". The void request is closed
+    // (its original-invoice lock released) and an upload problem is recorded that
+    // stays until an administrator closes it in 上傳問題.
+    private LocalAllowanceVoidResult ReturnAndCloseVoid(InvoiceSyncIssue issue,
+        LocalAllowanceVoidApproval approval, string reason, bool amegoRefused)
+    {
+        var store = new LocalAllowanceVoidStore(repository.DataDirectory);
+        var record = FindIssueRecord(issue);
+        var prefix = amegoRefused ? "光貿拒絕，系統已退回結案：" : "系統已退回結案：";
+        // Record the problem FIRST: a crash before the close below simply repeats both.
+        issueStore.Record(CurrentAccountKey(), record.InvoiceNumber.Trim(), EffectiveOrderId(record),
+            InvoiceSyncIssueTypes.AllowanceVoidSystemReturned, prefix + reason + "；請確認後結案", now());
+        if (approval.LastObservation != "system_returned_closed")
+        {
+            store.ObserveReturned(approval, reason, now());
+        }
+        if (ReadReview(record) is { } review)
+        {
+            record.ExtensionData!["cyinvoice_allowance_void_handled_" + issue.Id] = JsonSerializer.SerializeToElement(
+                review with { ReturnReason = reason, ReturnedUtc = now().ToUniversalTime(), ReviewerName = "系統（依光貿回覆）" });
+            ClearReview(record);
+            syncRepository.UpsertMany([record], completedIssue: issue);
+        }
+        IssueDiagnosticLog.Record(repository.DataDirectory, issue.Id, "returned_by_system", InvoiceAllowanceVoidIssueTypes.ManualReview);
+        return new(approval.AllowanceNumber, false, true, prefix + reason);
     }
 
     private void CompleteLocalVoidIssue(InvoiceSyncIssue issue)

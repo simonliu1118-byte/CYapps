@@ -238,7 +238,13 @@ internal sealed class RecordDetailForm : Form
                         reason,
                         confirm.PaperReceiptState);
 
-                    if (result.ManualReviewRequired)
+                    if (repository.IdentityProvider.Kind == IdentityProviderKind.CyId)
+                    {
+                        // Cross-machine request: the Cloud carries it out; every computer sees it.
+                        MessageBox.Show(this, result.Message, "發票作廢", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        refreshAfterFlow = true;
+                    }
+                    else if (result.ManualReviewRequired)
                     {
                         MessageBox.Show(
                             this,
@@ -480,9 +486,11 @@ internal sealed class RecordDetailForm : Form
         var voidManualReview = voidWorkflow.ManualReviewFor(record) is not null;
         var allowanceReview = allowanceWorkflow.ManualReviewFor(record);
         var cloudAllowancePending = CloudAllowanceSubmissionService.HasPending(record);
+        // Requests made on ANY machine arrive through the synced Cloud projections.
+        var gate = InvoiceActionGate.For(record, new InvoiceSyncIssueStore(repository.DataDirectory), record.Environment + "|" + record.SellerInvoice);
         var canOperateInvoice = CanShowVoidAction() && !latestStatusUnknown;
 
-        voidInvoice.Visible = canOperateInvoice || voidManualReview;
+        voidInvoice.Visible = canOperateInvoice || voidManualReview || gate.VoidBlocked;
         if (voidBusy)
         {
             voidInvoice.Text = "作廢確認中…";
@@ -490,11 +498,11 @@ internal sealed class RecordDetailForm : Form
         }
         else
         {
-            voidInvoice.Text = voidManualReview ? "申請已送出" : "作廢";
-            voidInvoice.Enabled = ameAvailable && canOperateInvoice && !allowanceBusy && !voidManualReview && allowanceReview is null && !cloudAllowancePending;
+            voidInvoice.Text = voidManualReview ? InvoiceActionGate.RequestSentText : gate.VoidButtonText;
+            voidInvoice.Enabled = ameAvailable && canOperateInvoice && !allowanceBusy && !voidManualReview && allowanceReview is null && !cloudAllowancePending && !gate.VoidBlocked;
         }
 
-        allowanceInvoice.Visible = canOperateInvoice || allowanceReview is not null || cloudAllowancePending;
+        allowanceInvoice.Visible = canOperateInvoice || allowanceReview is not null || cloudAllowancePending || gate.AllowanceBlocked;
         if (allowanceBusy)
         {
             allowanceInvoice.Text = "折讓申請中…";
@@ -502,10 +510,11 @@ internal sealed class RecordDetailForm : Form
         }
         else
         {
-            allowanceInvoice.Text = allowanceReview is null && !cloudAllowancePending
-                ? "折讓"
-                : "申請已送出";
-            allowanceInvoice.Enabled = ameAvailable && canOperateInvoice && !voidBusy && allowanceReview is null && !voidManualReview && !cloudAllowancePending;
+            allowanceInvoice.Text = gate.AllowanceBlocked ? gate.AllowanceButtonText
+                : allowanceReview is null && !cloudAllowancePending
+                ? gate.AllowanceButtonText
+                : InvoiceActionGate.RequestSentText;
+            allowanceInvoice.Enabled = ameAvailable && canOperateInvoice && !voidBusy && allowanceReview is null && !voidManualReview && !cloudAllowancePending && !gate.AllowanceBlocked;
         }
     }
 

@@ -42,7 +42,8 @@ public sealed class InvoiceStore
 
     // Compare the application identity inside the UPDATE. An older reply cannot
     // overwrite a newer pending marker or unrelated financial information.
-    internal void ClearCloudAllowancePending(string accountKey, string invoiceNumber, string applicationId)
+    internal void ClearCloudAllowancePending(string accountKey, string invoiceNumber, string applicationId,
+        string pendingKey = CYInvoice.Core.Cloud.CloudAllowanceSubmissionService.PendingKey)
     {
         var account = accountKey.Split('|', 2);
         if (account.Length != 2 || account.Any(string.IsNullOrWhiteSpace) ||
@@ -63,8 +64,8 @@ public sealed class InvoiceStore
             update.Parameters.AddWithValue("$seller", account[1]);
             update.Parameters.AddWithValue("$invoice", invoiceNumber);
             update.Parameters.AddWithValue("$application", applicationId);
-            update.Parameters.AddWithValue("$path", "$." + CYInvoice.Core.Cloud.CloudAllowanceSubmissionService.PendingKey);
-            update.Parameters.AddWithValue("$idpath", "$." + CYInvoice.Core.Cloud.CloudAllowanceSubmissionService.PendingKey + ".ApplicationId");
+            update.Parameters.AddWithValue("$path", "$." + pendingKey);
+            update.Parameters.AddWithValue("$idpath", "$." + pendingKey + ".ApplicationId");
             update.ExecuteNonQuery();
         }
     }

@@ -1008,9 +1008,8 @@ internal sealed partial class MainForm : Form
             LocalResetApplication.ScheduleRevokedDeviceRestart();
             return;
         }
-        if (state.CloudAvailable && !wasConnected)
         {
-            try { await repository.RefreshCompanyCardAsync(syncLifetime.Token); UpdateEnvironment(); invoicePage.RefreshEnvironment(); }
+            try { if (await repository.CompanyCards.RefreshOnConnectionRoundAsync(wasConnected, state, syncLifetime.Token)) { UpdateEnvironment(); invoicePage.RefreshEnvironment(); } }
             catch (Exception diagnosticError7)
         {
             CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError7,"MainForm"); SetRuntimeModeState("公司卡同步待確認", Color.FromArgb(166,107,16), "保留本機設定，正式操作前會再確認公司卡。"); }
@@ -1020,6 +1019,7 @@ internal sealed partial class MainForm : Form
         accountManagementButton.Visible = ownsAccountManagement;
         PositionHeaderButtons();
         ApplyConnectionControls(state);
+        foreach (var queue in Application.OpenForms.OfType<SyncIssuesForm>().ToArray()) queue.ApplyAllowanceSyncResult(state);
         foreach (var detail in Application.OpenForms.OfType<RecordDetailForm>().ToArray()) detail.ApplyServiceState();
         foreach (var import in Application.OpenForms.OfType<ImportConfirmationForm>().ToArray()) import.ApplyServiceState();
         SetAmegoConnectionState(state.AmegoAvailable ? "光貿連線正常" : "光貿連線異常",

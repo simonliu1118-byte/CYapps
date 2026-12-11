@@ -157,7 +157,11 @@ public sealed class InvoiceVoidService
 
             if (response is { Code: not 0 } rejection)
             {
-                if (CouldRepresentExistingVoid(rejection.Code))
+                // AMEGO answered, so this is never an "unknown" result. The code table decides:
+                // already voided / still processing keeps the wait state (readback closes it);
+                // every other code is a definite refusal that reopens the invoice.
+                var disposition = AmegoAllowanceCodes.F0501(rejection.Code);
+                if (disposition is AmegoF0501Disposition.AlreadyVoided or AmegoF0501Disposition.Wait)
                 {
                     ApplyPending(record, after);
                     var saveError = TryPersist(record);
@@ -166,19 +170,27 @@ public sealed class InvoiceVoidService
                         Reload(record),
                         RequestSent: true,
                         ApiCode: rejection.Code,
-                        Message: ApiMessage(rejection),
+                        Message: disposition == AmegoF0501Disposition.AlreadyVoided
+                            ? "光貿回覆這張發票已作廢，正在確認最新狀態"
+                            : AmegoAllowanceCodes.CodeText(rejection.Code) + "；光貿仍在處理，請稍後確認",
                         LocalSaveError: saveError);
                 }
 
+                var refusal = disposition switch
+                {
+                    AmegoF0501Disposition.Retry => AmegoAllowanceCodes.CodeText(rejection.Code) + "；光貿忙碌，請稍後再作廢一次",
+                    AmegoF0501Disposition.Configuration => AmegoAllowanceCodes.CodeText(rejection.Code) + "；請先更正公司設定後再作廢",
+                    _ => AmegoAllowanceCodes.InvoiceVoidReturnText(rejection.Code),
+                };
                 ClearPendingMarker(record);
-                ApplyOpen(record, after, ApiMessage(rejection));
+                ApplyOpen(record, after, refusal);
                 var rejectedSaveError = TryPersist(record);
                 return new InvoiceVoidResult(
-                    InvoiceVoidOutcome.Rejected,
+                    disposition == AmegoF0501Disposition.Retry ? InvoiceVoidOutcome.RetryReady : InvoiceVoidOutcome.Rejected,
                     Reload(record),
                     RequestSent: true,
                     ApiCode: rejection.Code,
-                    Message: ApiMessage(rejection),
+                    Message: refusal,
                     LocalSaveError: rejectedSaveError);
             }
 
@@ -436,11 +448,6 @@ public sealed class InvoiceVoidService
         if (record.InvoiceNumber.Trim().Length == 0) return;
         InvoiceCacheInvalidator.Invalidate(repository, record.Environment, record.InvoiceNumber);
     }
-
-    private static bool CouldRepresentExistingVoid(int code) => code is 3050122 or 3050123 or 3050131;
-
-    private static string ApiMessage(VoidResponse response) =>
-        response.Message.Trim().Length == 0 ? $"光貿拒絕作廢（{response.Code}）" : $"光貿拒絕作廢（{response.Code}）：{response.Message.Trim()}";
 
     private static bool IsVoidType(string value) =>
         string.Equals(value.Trim(), "C0501", StringComparison.OrdinalIgnoreCase);

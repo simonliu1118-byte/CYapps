@@ -7,7 +7,8 @@ export interface CyIdEnv {
   IDENTITY_APPLICATION_ID?: string;
   IDENTITY_WORKSPACE_ID?: string;
   IDENTITY_CYINVOICE_WORKSPACE_ID?: string;
-  cyIdContext?: { revalidate: () => Promise<CyIdPrincipal>; verifiedEmail: () => Promise<string> };
+  cyIdContext?: { revalidate: () => Promise<CyIdPrincipal>; verifiedEmail: () => Promise<string>;
+    employeeDisplay?: (employeeId: string) => Promise<string | undefined> };
 }
 
 export interface CyIdPrincipal {
@@ -96,7 +97,8 @@ async function identityRequest(env: CyIdEnv, path: string, body?: unknown, token
 // One lifecycle owner. Every call has a fresh CYID Session; no consumer session store,
 // no handler re-entry, no durable token, no retry that could replay a business mutation.
 export async function withCyIdSession<T>(env: CyIdEnv, employeeNo: unknown, password: unknown,
-  work: (principal: CyIdPrincipal, revalidate: () => Promise<CyIdPrincipal>, verifiedEmail: () => Promise<string>) => Promise<T>): Promise<T> {
+  work: (principal: CyIdPrincipal, revalidate: () => Promise<CyIdPrincipal>, verifiedEmail: () => Promise<string>,
+    employeeDisplay: (employeeId: string) => Promise<string | undefined>) => Promise<T>): Promise<T> {
   if (typeof employeeNo !== "string" || !/^\d{4}$/.test(employeeNo)
       || typeof password !== "string" || Array.from(password).length < 8 || Array.from(password).length > 16)
     throw new CyIdError(400, "INVALID_LOGIN_REQUEST");
@@ -120,23 +122,38 @@ export async function withCyIdSession<T>(env: CyIdEnv, employeeNo: unknown, pass
         throw new CyIdError(502, "IDENTITY_UNAVAILABLE");
       return principal;
     };
+    const workspaceEmployee = async (employeeId: string) => {
+      const snapshot = await identityRequest(env, "/v1/admin/identity/snapshot", undefined, token, "GET");
+      if (snapshot.workspaceId !== binding.identityWorkspaceId || !Array.isArray(snapshot.employees))
+        throw new CyIdError(502, "IDENTITY_UNAVAILABLE");
+      return snapshot.employees.map(object).find(e => e.employee_id === employeeId);
+    };
+    const employeeDisplay = async (employeeId: string) => {
+      const principal = await revalidate();
+      if (principal.workspaceRole === "USER") return undefined;
+      if (employeeId === principal.employeeId) return `${principal.employeeNo} ${principal.displayName}`;
+      // The existing administrator snapshot is only used for an authenticated
+      // review detail. No Employee directory is fetched during runtime sync.
+      const employee = await workspaceEmployee(employeeId);
+      if (employee && typeof employee.employee_no === "string" && /^\d{4}$/.test(employee.employee_no) &&
+          typeof employee.name === "string" && employee.name.trim())
+        return `${employee.employee_no} ${employee.name.trim()}`;
+      return undefined;
+    };
     let emailProfile:{revision:number;email:string}|undefined;
     const verifiedEmail = async () => {
       const principal = await revalidate();
       if (principal.workspaceRole !== "SUPER_ADMIN" || !principal.emailVerified)
         throw new CyIdError(403, "ACCESS_DENIED");
       if(emailProfile?.revision===principal.employeeRevision)return emailProfile.email;
-      const snapshot = await identityRequest(env, "/v1/admin/identity/snapshot", undefined, token, "GET");
-      if (!Array.isArray(snapshot.employees)) throw new CyIdError(502, "IDENTITY_UNAVAILABLE");
-      const employee = snapshot.employees.map(object).find(e => e.employee_id === principal.employeeId);
+      const employee = await workspaceEmployee(principal.employeeId);
       if (!employee || !employee.email_verified_at || typeof employee.email_normalized !== "string"
           || !employee.email_normalized.includes("@") || /[\r\n\s]/.test(employee.email_normalized))
         throw new CyIdError(502, "IDENTITY_UNAVAILABLE");
-      if (snapshot.workspaceId !== principal.workspaceId) throw new CyIdError(502, "IDENTITY_UNAVAILABLE");
       emailProfile={revision:principal.employeeRevision,email:employee.email_normalized};
       return emailProfile.email;
     };
-    return await work(await revalidate(), revalidate, verifiedEmail);
+    return await work(await revalidate(), revalidate, verifiedEmail, employeeDisplay);
   } finally {
     // Logout failure never changes/retries the business result. A lost token remains
     // server-only and expires/revokes under CYID policy, not a local "logged out" claim.

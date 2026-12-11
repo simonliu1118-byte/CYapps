@@ -7,6 +7,25 @@
 
 以下歷史完成紀錄中的本機開窗測試是過往事實，不是後續部署的操作指令。
 
+## 待授權維護：Cloud 0.9.18＋schema 24（V3.2.0 Build 2）
+
+本批為 [#659](https://github.com/simonliu1118-byte/CYapps/pull/659) V3.2.0 Build 2（Draft）。Cloud 0.9.18 在 0.9.17 之上修正核准後執行卡死，並新增系統退回待管理員確認（schema 24：`0024_allowance_approved_outcomes.sql`、只增不改表 `allowance_return_acknowledgements`、路由 `POST /v1/allowances/return-acknowledge`；2026-12-10 同一個 migration 另新增發票作廢跨機化的表 `invoice_void_requests`、`invoice_void_attempts`、`invoice_void_events`，欄位 `allowance_void_requests.original_invoice_fingerprint`，與路由 `POST /v1/invoice-voids/{create,approve,withdraw,status,detail,view,return-acknowledge}`，不新增旗標，沿用 `ALLOWANCE_API_ENABLED`＋公司設定金鑰；schema 未達 24 時這些路由回 503 `INVOICE_VOID_UPDATE_REQUIRED`）。schema 未達 24 時，雲端以 503 `ALLOWANCE_EXECUTION_UPDATE_REQUIRED` 拒絕新的折讓核准，因此**必須同批執行 migration 0024 並使用 marker `23:24`**（`cloud/scripts/deployment-preflight.mjs` 已接受 `23:24`，`.github/workflows/cyinvoice-cloud-dev-deploy.yml` 已有 `23:24` 選項）。V3.1.52 桌面搭配 0.9.17 仍可運作。尚未部署；部署、合併、發行只在使用者明確指示後進行。
+
+獲當批部署授權後：
+1. 前檢（唯讀）：確認 schema／marker 為 23、`d1_migrations` 為 23 筆且最後為 `0023_allowance_return_decision.sql`、無 schema 24 表；查 `allowance_applications` 與 `allowance_void_requests` 各狀態筆數及「核准但未完成」筆數，只回報數量，不貼內容；確認健康檢查、綁定與旗標。
+2. 備份：記錄 D1 Time Travel 書籤，保存原程式與設定（沿既有加密保存方式），回復版本為 0.9.17。
+3. 執行 migration 0024，marker 使用 `23:24`，沿原 before／deploy／after 流程部署 Cloud 0.9.18。
+4. 後檢：schema／marker 為 24、migration 為 24 筆、`allowance_return_acknowledgements`、`invoice_void_requests`、`invoice_void_attempts`、`invoice_void_events` 存在且為空、`allowance_void_requests` 有 `original_invoice_fingerprint` 欄、健康檢查正常、正式 CYID／綁定／旗標不變、原資料筆數一致；不執行真實光貿交易。
+5. 兩台 Windows 與本機模式驗收：發票作廢（A 電腦送出、B 電腦可見並由主管處理；與折讓互斥雙向確認），系統退回後原發票鎖定即解除、上傳問題顯示光貿原因、管理員「確認退回結案」後各台同步清除；核准後執行、狀態 91、查無原號等情境；本機模式「標記已解決」。
+
+## 已記錄：Cloud 0.9.17 已上線（2026-12-10 唯讀核對）
+
+2026-12-10 Claude 經 Cloudflare MCP 唯讀核對：原 Worker `cyinvoice-cloud-dev` 執行 Cloud 0.9.17，bundle 與 #659 Build 1 來源 `1f302b1` 的程式指紋相符，100% 流量。部署由使用者的 GPT 工作階段以本機 Cloudflare MCP 執行（確切日期未記錄，晚於 2026-12-06）；當時回報健康正常、schema／marker 23、原 D1、正式 CYID、25 個綁定及原旗標未變、部署前無卡住申請、D1 讀取 120 列、寫入 0，未執行 migration 或真實光貿交易。本次核對 D1：23 筆 migration，最後為 `0023_allowance_return_decision.sql`，無 schema 24 表；`allowance_applications` 4 筆（2 筆已核准且完成、2 筆撤回／退回），`allowance_void_requests` 0 筆，沒有核准但未完成的列。先前使用者測試的「V3.2.0 工程測試包」是 #659 的 CI artifact（Build 0），從未合併或發行；沒有 `cyinvoice-v3.2.0` tag／Release，main 在 V3.1.52 之後沒有 CYInvoice 合併。
+
+## 已完成：跨機未結案折讓同步（Cloud 0.9.16，2026-12-06）
+
+依使用者當批指示，本機 Cloudflare MCP 將原 Worker 更新為 Cloud 0.9.16，部署來源 `30465ddfa8bd702d5fc2967851bf550bb01c4147`，承接 100% 流量，線上健康檢查正常，程式與已驗證來源打包一致。schema／marker 23、23 筆 migration 紀錄、原 D1、正式 CYID、25 個綁定及原旗標前後一致；Cloud 0.9.15 回退版本可讀取，原程式、設定與 D1 Time Travel 書籤已加密保存並驗證可解密。本批 D1 查核讀取 124 列、寫入 0，健康檢查 2 次；未執行 migration 或真實光貿交易。上線後發現「核准未保存被永久鎖住」缺陷，由 0.9.17 修正。
+
 # 已完成：Cloud0.9.15／V3.1.52 配套（2026-11-24）
 
 #616 已合併，V3.1.52／BUILD0 已正式發布，發行來源為 `412f8ec46890cb3a9058af8feadd173f1391b19b`，發行 CI 成功。Cloud 0.9.15 的固定部署來源為 `abcf554809842973f218ee30d9dde484850d23b3`。見 [#616](https://github.com/simonliu1118-byte/CYapps/pull/616)、[正式 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v3.1.52) 與 [發行 CI](https://github.com/simonliu1118-byte/CYapps/actions/runs/45429582294)。

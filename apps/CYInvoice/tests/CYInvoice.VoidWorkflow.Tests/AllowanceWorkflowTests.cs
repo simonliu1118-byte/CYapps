@@ -364,7 +364,7 @@ internal static class AllowanceWorkflowTests
             "AdminPass1", preview.OfficialSnapshotHash);
         Equal(true, approval.LocalApprovalDraftHash.Length > 0);
         setup.Gateway.Queries.Enqueue(Query([], summaryPresent: true));
-        var reserved = await setup.Workflow.ReserveApprovedDraftAsync(issue, "2000");
+        var reserved = await setup.Workflow.ReserveApprovedDraftAsync(issue);
         Equal("A20260919001", reserved.AllowanceNumber);
         Equal("reserved", reserved.Status);
         Equal("2000", reserved.ApproverEmployeeNo);
@@ -383,7 +383,7 @@ internal static class AllowanceWorkflowTests
         }
         // A second manager action or app restart gets the identical number
         // without another AMEGO query or allocation.
-        var same = await setup.Workflow.ReserveApprovedDraftAsync(issue, "2000");
+        var same = await setup.Workflow.ReserveApprovedDraftAsync(issue);
         Equal(reserved, same);
         Equal(4, setup.Gateway.QueryCalls);
         var recovered = new LocalAllowanceNumberStore(setup.Repository.DataDirectory)
@@ -393,7 +393,7 @@ internal static class AllowanceWorkflowTests
         Throws<InvalidOperationException>(()=>setup.Workflow.CancelManualReview(issue,"2000","AdminPass1","合成退回原因"));
     }
 
-    public static async Task LocalReservationRequiresApprovalAndSameManagerAsync()
+    public static async Task LocalReservationRequiresApprovalAsync()
     {
         using var temporary = new AllowanceTemporaryDirectory();
         var setup = CreateSetup(temporary.Path);
@@ -401,45 +401,128 @@ internal static class AllowanceWorkflowTests
         await setup.Workflow.SubmitAsync(setup.Record, "3015", "Employee1",
             "部分退貨", 50, editedItems: DraftItems());
         var issue = AllowanceIssue(setup.Repository);
-        await ThrowsAsync<UnauthorizedAccessException>(() =>
-            setup.Workflow.ReserveApprovedDraftAsync(issue, "3015"));
         await ThrowsAsync<InvalidOperationException>(() =>
-            setup.Workflow.ReserveApprovedDraftAsync(issue, "2000"));
+            setup.Workflow.ReserveApprovedDraftAsync(issue));
         Equal(1, setup.Gateway.QueryCalls);
-        setup.Gateway.Queries.Enqueue(Query([], summaryPresent: true));
-        var preview = await setup.Workflow.PreviewLocalDraftAsync(issue, "2000", "AdminPass1");
-        setup.Gateway.Queries.Enqueue(Query([], summaryPresent: true));
-        await setup.Workflow.ApproveLocalDraftAsync(issue, "2000", "AdminPass1",
-            preview.OfficialSnapshotHash);
-        await ThrowsAsync<InvalidOperationException>(() =>
-            setup.Workflow.ReserveApprovedDraftAsync(issue, "0001"));
-        Equal(3, setup.Gateway.QueryCalls);
-        var noReservation = new LocalAllowanceNumberStore(setup.Repository.DataDirectory)
-            .FindLatest(AmegoDefaults.TestInvoice, Environments.Test, issue.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        Equal(null, noReservation);
+        Equal(null, new LocalAllowanceNumberStore(setup.Repository.DataDirectory)
+            .FindLatest(AmegoDefaults.TestInvoice, Environments.Test, issue.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)));
     }
 
-    public static async Task LocalOfficialChangeAfterApprovalBlocksFirstReservationAsync()
+    // V3.3: the approval is the single decision. Official history that changed
+    // after approval (another device issued an allowance) no longer blocks the
+    // reservation; only the remaining allowable amount is a business fact.
+    public static async Task LocalOfficialChangeAfterApprovalStillReservesAsync()
     {
         using var temporary = new AllowanceTemporaryDirectory();
         var setup = CreateSetup(temporary.Path);
-        setup.Gateway.Queries.Enqueue(Query([], summaryPresent: true));
-        await setup.Workflow.SubmitAsync(setup.Record, "3015", "Employee1",
-            "部分退貨", 50, editedItems: DraftItems());
-        var issue = AllowanceIssue(setup.Repository);
-        setup.Gateway.Queries.Enqueue(Query([], summaryPresent: true));
-        var preview = await setup.Workflow.PreviewLocalDraftAsync(issue, "2000", "AdminPass1");
-        setup.Gateway.Queries.Enqueue(Query([], summaryPresent: true));
-        await setup.Workflow.ApproveLocalDraftAsync(issue, "2000", "AdminPass1",
-            preview.OfficialSnapshotHash);
+        var issue = await ApproveOnlyAsync(setup);
         setup.Gateway.Queries.Enqueue(Query([
             Allowance("D0401", UploadStatuses.Complete, "OTHER-001", "1", "19")
         ], summaryPresent: true));
-        await ThrowsAsync<InvalidOperationException>(() =>
-            setup.Workflow.ReserveApprovedDraftAsync(issue, "2000"));
-        Equal(4, setup.Gateway.QueryCalls);
-        Equal(null, new LocalAllowanceNumberStore(setup.Repository.DataDirectory)
-            .FindLatest(AmegoDefaults.TestInvoice, Environments.Test, issue.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        var reserved = await setup.Workflow.ReserveApprovedDraftAsync(issue);
+        Equal("reserved", reserved.Status);
+        Equal("A20260919001", reserved.AllowanceNumber);
+    }
+
+    private static async Task<InvoiceSyncIssue> ApproveOnlyAsync(AllowanceSetup setup)
+    {
+        setup.Gateway.Queries.Enqueue(Query([], summaryPresent: true));
+        await setup.Workflow.SubmitAsync(setup.Record, "3015", "Employee1",
+            "部分退貨", 50, editedItems: DraftItems());
+        var issue = AllowanceIssue(setup.Repository);
+        setup.Gateway.Queries.Enqueue(Query([], summaryPresent: true));
+        var preview = await setup.Workflow.PreviewLocalDraftAsync(issue, "2000", "AdminPass1");
+        setup.Gateway.Queries.Enqueue(Query([], summaryPresent: true));
+        await setup.Workflow.ApproveLocalDraftAsync(issue, "2000", "AdminPass1",
+            preview.OfficialSnapshotHash);
+        return issue;
+    }
+
+    // After approval the manager's account, credential or role can change and the
+    // approved allowance must still go out: nobody re-asks who approved it.
+    public static async Task LocalChangedManagerAfterApprovalDoesNotBlockExecutionAsync()
+    {
+        using var temporary = new AllowanceTemporaryDirectory();
+        var setup = CreateSetup(temporary.Path);
+        var issue = await ApproveOnlyAsync(setup);
+        setup.Repository.Employees.ResetPasswordByAdministrator("0001", "2000", "BrandNew1Pass");
+        setup.Repository.Employees.SetRole("0001", "2000", EmployeeRoles.User);
+        setup.Repository.Employees.SetEnabled("0001", "2000", false);
+        // Official allowance history also changed since the manager looked at it.
+        for (var i = 0; i < 3; i++) // reserve, send-time facts, final refresh
+            setup.Gateway.Queries.Enqueue(Query([
+                Allowance("D0401", UploadStatuses.Complete, "OTHER-001", "1", "19")
+            ], summaryPresent: true));
+        var fake = new FakeLocalIssueGateway { Match = true };
+        var result = await setup.Workflow.ExecuteApprovedLocalDraftAsync(issue, fake);
+        Equal(LocalAllowanceSendOutcome.OfficiallyConfirmed, result.Outcome);
+        Equal(1, fake.IssueCalls);
+    }
+
+    // AMEGO refuses the approved request for good: closed, lock released, an
+    // upload problem stays until an administrator closes it.
+    public static async Task LocalAmegoRefusalReturnsClosesAndRecordsUploadProblemAsync()
+    {
+        using var temporary = new AllowanceTemporaryDirectory();
+        var setup = CreateSetup(temporary.Path);
+        var issue = await ApproveOnlyAsync(setup);
+        setup.Gateway.Queries.Enqueue(Query([], summaryPresent: true));
+        setup.Gateway.Queries.Enqueue(Query([], summaryPresent: true));
+        var fake = new FakeLocalIssueGateway { IssueCode = 4040159 };
+        var result = await setup.Workflow.ExecuteApprovedLocalDraftAsync(issue, fake);
+        Equal(LocalAllowanceSendOutcome.ReturnedAndClosed, result.Outcome);
+        Equal(1, fake.IssueCalls);
+        var store = new InvoiceSyncIssueStore(setup.Repository.DataDirectory);
+        var record = setup.Repository.Invoices.LoadOrCreate().Single();
+        Equal(null, setup.Workflow.ManualReviewFor(record));
+        Equal(false, HasPending(record));
+        Equal(0, store.Unresolved(AccountKey()).Count(i => i.IssueType == InvoiceAllowanceIssueTypes.ManualReview));
+        var problem = store.Unresolved(AccountKey()).Single();
+        Equal(InvoiceSyncIssueTypes.AllowanceSystemReturned, problem.IssueType);
+        Equal(true, problem.Message.Contains("光貿拒絕，系統已退回結案：光貿回覆 4040159：原發票無權限折讓", StringComparison.Ordinal));
+        Equal(true, problem.Message.Contains("請確認後結案", StringComparison.Ordinal));
+        Equal("returned", new LocalAllowanceNumberStore(setup.Repository.DataDirectory)
+            .FindLatest(AmegoDefaults.TestInvoice, Environments.Test, issue.Id.ToString())!.Status);
+        // The lock is released: a new application can be created at once.
+        setup.Gateway.Queries.Enqueue(Query([], summaryPresent: true));
+        await setup.Workflow.SubmitAsync(setup.Record, "3015", "Employee1", "重新申請", 50, editedItems: DraftItems());
+        Equal(1, store.Unresolved(AccountKey()).Count(i => i.IssueType == InvoiceAllowanceIssueTypes.ManualReview));
+        // It stays until an administrator closes it in 上傳問題.
+        Equal(true, store.Unresolved(AccountKey()).Any(i => i.Id == problem.Id));
+        store.Resolve(problem.Id, DateTimeOffset.UtcNow);
+        Equal(false, store.Unresolved(AccountKey()).Any(i => i.Id == problem.Id));
+    }
+
+    public static async Task LocalCancelledOriginalInvoiceReturnsAsync()
+    {
+        using var temporary = new AllowanceTemporaryDirectory();
+        var setup = CreateSetup(temporary.Path);
+        var issue = await ApproveOnlyAsync(setup);
+        setup.Gateway.Queries.Enqueue(Query([], summaryPresent: true, cancelDate: 20260920));
+        var fake = new FakeLocalIssueGateway();
+        var result = await setup.Workflow.ExecuteApprovedLocalDraftAsync(issue, fake);
+        Equal(LocalAllowanceSendOutcome.ReturnedAndClosed, result.Outcome);
+        Equal(0, fake.IssueCalls);
+        var problem = new InvoiceSyncIssueStore(setup.Repository.DataDirectory).Unresolved(AccountKey()).Single();
+        Equal(InvoiceSyncIssueTypes.AllowanceSystemReturned, problem.IssueType);
+        Equal(true, problem.Message.Contains("原發票已作廢", StringComparison.Ordinal));
+        Equal(null, setup.Workflow.ManualReviewFor(setup.Repository.Invoices.LoadOrCreate().Single()));
+    }
+
+    public static async Task LocalInsufficientRemainingAfterApprovalReturnsAsync()
+    {
+        using var temporary = new AllowanceTemporaryDirectory();
+        var setup = CreateSetup(temporary.Path);
+        var issue = await ApproveOnlyAsync(setup);
+        setup.Gateway.Queries.Enqueue(Query([
+            Allowance("D0401", UploadStatuses.Complete, "OTHER-001", "0", "60")
+        ], summaryPresent: true));
+        var fake = new FakeLocalIssueGateway();
+        var result = await setup.Workflow.ExecuteApprovedLocalDraftAsync(issue, fake);
+        Equal(LocalAllowanceSendOutcome.ReturnedAndClosed, result.Outcome);
+        Equal(0, fake.IssueCalls);
+        var problem = new InvoiceSyncIssueStore(setup.Repository.DataDirectory).Unresolved(AccountKey()).Single();
+        Equal(true, problem.Message.Contains("原發票可折讓餘額不足", StringComparison.Ordinal));
     }
 
     public static async Task LocalOneClickApprovalAndIssueAsync()
@@ -496,11 +579,11 @@ internal static class AllowanceWorkflowTests
         var readback = await setup.Workflow.ExecuteApprovedLocalDraftAsync(issue, gateway);
         Equal(LocalAllowanceSendOutcome.Problem, readback.Outcome);
         Equal(1, gateway.IssueCalls);
-        Equal(3, gateway.QueryCalls); // original plus two read-only resumes, zero repeat posts
+        Equal(3, gateway.StatusCalls); // original plus two read-only resumes, zero repeat posts
         Equal(5, setup.Gateway.QueryCalls);
     }
 
-    public static async Task LocalSendRejectsChangedOfficialHistoryBeforePostAsync()
+    public static async Task LocalSendIgnoresChangedOfficialHistoryBeforePostAsync()
     {
         using var temporary = new AllowanceTemporaryDirectory();
         var setup = CreateSetup(temporary.Path);
@@ -509,13 +592,11 @@ internal static class AllowanceWorkflowTests
         setup.Gateway.Queries.Enqueue(Query([
             Allowance("D0401", UploadStatuses.Complete, "OTHER-001", "1", "19")
         ], summaryPresent: true));
-        await ThrowsAsync<InvalidOperationException>(() =>
-            setup.Workflow.ExecuteApprovedLocalDraftAsync(issue, gateway));
-        Equal(0, gateway.IssueCalls);
-        Equal("reserved", new LocalAllowanceNumberStore(setup.Repository.DataDirectory)
+        var result = await setup.Workflow.ExecuteApprovedLocalDraftAsync(issue, gateway);
+        Equal(1, gateway.IssueCalls);
+        Equal(reserved.AllowanceNumber, result.AllowanceNumber);
+        Equal("sending", new LocalAllowanceNumberStore(setup.Repository.DataDirectory)
             .FindLatest(AmegoDefaults.TestInvoice, Environments.Test, issue.Id.ToString())!.Status);
-        Equal(reserved.AllowanceNumber,
-            setup.Workflow.LocalReservationFor(issue)!.AllowanceNumber);
     }
 
     private static async Task<(InvoiceSyncIssue Issue, LocalAllowanceReservation Reservation)>
@@ -532,7 +613,7 @@ internal static class AllowanceWorkflowTests
         await setup.Workflow.ApproveLocalDraftAsync(issue, "2000",
             "AdminPass1", preview.OfficialSnapshotHash);
         setup.Gateway.Queries.Enqueue(Query([], summaryPresent: true));
-        var reserved = await setup.Workflow.ReserveApprovedDraftAsync(issue, "2000");
+        var reserved = await setup.Workflow.ReserveApprovedDraftAsync(issue);
         return (issue, reserved);
     }
 
@@ -569,13 +650,27 @@ internal static class AllowanceWorkflowTests
     {
         public int IssueCalls { get; private set; }
         public int QueryCalls { get; private set; }
+        public int StatusCalls { get; private set; }
         public bool Match {get;set;}
+        // Non-zero: AMEGO answers g0401 with this code (the real client throws AmegoApiException).
+        public int IssueCode { get; set; }
         private AllowanceIssueRequest? saved;
         public Task<AllowanceIssueResponse> IssueAllowanceOnceAsync(
             AllowanceIssueRequest request, CancellationToken cancellationToken = default)
         {
             IssueCalls++;saved=request;
+            if (IssueCode != 0)
+                return Task.FromException<AllowanceIssueResponse>(new AmegoApiException(IssueCode, "synthetic refusal"));
             return Task.FromResult(new AllowanceIssueResponse(0, "accepted, not complete"));
+        }
+        public Task<AllowanceVoidStatus> ReadAllowanceVoidStatusAsync(
+            string allowanceNumber, CancellationToken cancellationToken = default)
+        {
+            StatusCalls++;
+            if (Match && saved is not null)
+                return Task.FromResult(new AllowanceVoidStatus(allowanceNumber, "D0401", UploadStatuses.Complete));
+            return Task.FromException<AllowanceVoidStatus>(
+                new HttpRequestException("synthetic official readback unavailable"));
         }
         public Task<AllowanceQueryResponse> QueryAllowanceAsync(
             string allowanceNumber, CancellationToken cancellationToken = default)
@@ -670,7 +765,7 @@ internal static class AllowanceWorkflowTests
         new(type, status, 2, number, "20260919", tax, total);
 
     private static QueryResponse Query(IReadOnlyList<InvoiceAllowanceResult>? allowances = null,
-        bool summaryPresent = true)
+        bool summaryPresent = true, long cancelDate = 0)
     {
         using var productsDocument = JsonDocument.Parse("[]");
         var data = new QueryResult(
@@ -688,7 +783,7 @@ internal static class AllowanceWorkflowTests
             CarrierId1: "",
             CarrierId2: "",
             NpoBan: "",
-            CancelDate: 0,
+            CancelDate: cancelDate,
             OrderId: "M20260919001",
             CreateDate: 1789790000,
             ProductItems: productsDocument.RootElement.Clone(),

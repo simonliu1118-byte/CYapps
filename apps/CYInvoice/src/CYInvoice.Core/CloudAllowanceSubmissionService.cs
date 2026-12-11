@@ -157,6 +157,10 @@ public sealed class CloudAllowanceSubmissionService
             throw new InvalidOperationException("折讓額度超過光貿最新可用餘額");
         if (new EmployeeAllowanceWorkflowService(repository).ManualReviewFor(fresh) is not null)
             throw new InvalidOperationException("原發票仍有舊人工折讓待辦，請先完成覆核");
+        // A void of this invoice on ANY machine (synced projection) or this one blocks the allowance.
+        if (InvoiceActionGate.For(fresh, new InvoiceSyncIssueStore(repository.DataDirectory),
+                fresh.Environment + "|" + fresh.SellerInvoice).AllowanceBlockedReason is { } blockedByVoid)
+            throw new InvalidOperationException(blockedByVoid);
 
         var id = "application_" + Guid.NewGuid().ToString("N");
         var draft = BuildDraft(id, fresh, DateOnly.FromDateTime(DateTime.Today),

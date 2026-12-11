@@ -102,7 +102,8 @@ export async function readOfficialAllowanceVoidStatus(
     row=dict(all[input.allowanceNumber]);
   }
   const typ=value(row.type??row.invoice_type).trim().toUpperCase();
-  const status=statusNumber(row.status??row.invoice_status);
+  // AMEGO documents NOT_FOUND with status -1: a definite "no such number".
+  const status=typ==="NOT_FOUND"?-1:statusNumber(row.status??row.invoice_status);
   // NOT_FOUND, unknown types or statuses MUST NOT look like a completed
   // cancellation. The caller must keep a pending Work Item for manual check.
   const cancelled=typ==="D0501"&&status===99;

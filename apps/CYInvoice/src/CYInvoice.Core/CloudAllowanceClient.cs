@@ -32,10 +32,12 @@ public sealed record CloudAllowanceOperationDetail(string ApplicationId, string 
 {
     public IReadOnlyList<BusinessDetailTable> Tables { get; init; } = [];
     public string ExecutionState { get; init; } = "processing";
+    public bool? CanApprove { get; init; }
+    public bool CanAcknowledgeReturn { get; init; }
 }
 public sealed record CloudAllowanceExecution(string ApplicationId, string ExecutionState, string ErrorCode);
 
-public sealed class CloudAllowanceClient
+public sealed partial class CloudAllowanceClient
 {
     private readonly HttpClient http;
     private readonly Uri endpoint;
@@ -94,9 +96,9 @@ public sealed class CloudAllowanceClient
             throw new InvalidDataException("Unknown Cloud allowance status.");
     }
     private async Task<JsonDocument> SendAsync(string action,object payload,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,string segment=Segment)
     {
-        using var req=new HttpRequestMessage(HttpMethod.Post,new Uri(endpoint,Segment+action)){
+        using var req=new HttpRequestMessage(HttpMethod.Post,new Uri(endpoint,segment+action)){
             Content=JsonContent.Create(payload)};
         req.Headers.Authorization=new AuthenticationHeaderValue("Bearer",deviceToken);
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
@@ -109,6 +111,7 @@ public sealed class CloudAllowanceClient
         string? serverStage=null, serverCause=null;
         bool? serverDiagnosticsSaved=null;
         CloudOfficialQueryDiagnostic? officialQuery=null;
+        CloudAllowanceApprovalProblem? approvalProblem=null;
         void Log(string phase, string? code=null, Exception? error=null, string? status=null, string? executionState=null) {
             if(!IssueDiagnosticLog.RecordCloud(dataDirectory,action,phase,requestId,applicationId,timer.ElapsedMilliseconds,
                 httpStatus,responseReceived,code,error,serverStage,status,executionState))
@@ -151,6 +154,8 @@ public sealed class CloudAllowanceClient
             serverStage=failedStage.GetString();
         if(root.ValueKind==JsonValueKind.Object&&root.TryGetProperty("error",out var errorDetail)&&errorDetail.ValueKind==JsonValueKind.Object) {
             officialQuery=CloudOfficialQueryDiagnostic.Read(errorDetail);
+            if(errorDetail.TryGetProperty("approvalProblem",out var problem)&&problem.ValueKind==JsonValueKind.Object)
+                approvalProblem=CloudAllowanceApprovalProblem.Read(problem);
             if(errorDetail.TryGetProperty("causeCode",out var cause)&&cause.ValueKind==JsonValueKind.String)serverCause=cause.GetString();
             if(errorDetail.TryGetProperty("diagnosticSaved",out var saved)&&saved.ValueKind is JsonValueKind.True or JsonValueKind.False) {
                 serverDiagnosticsSaved=saved.GetBoolean();
@@ -166,17 +171,26 @@ public sealed class CloudAllowanceClient
             code switch {
                 "ALLOWANCES_NOT_READY" => "折讓功能尚未啟用。",
                 "OFFICIAL_SEND_DISABLED" => "折讓送出功能尚未啟用。",
+                "ALLOWANCE_EXECUTION_UPDATE_REQUIRED" => "雲端資料庫尚未更新到此版本，暫時無法核准；請聯絡系統管理員。",
                 "LOGIN_FAILED" or "AUTH_INVALID" => "帳號或密碼錯誤。",
                 "ACCESS_DENIED" or "MANAGER_AUTH_REQUIRED" or "MANAGER_REQUIRED" or "ALLOWANCE_APPROVAL_MANAGER_REQUIRED" => "權限不足。",
+                "ALLOWANCE_APPROVAL_REVIEWER_REQUIRED" => "這筆折讓已由另一位主管覆核，請由原覆核主管重新核准。",
+                // With approvalProblem the cloud has already proven no grant was saved; only
+                // an unproven outcome keeps the read-back-only instruction.
+                "ALLOWANCE_APPROVAL_READBACK_REQUIRED" or "VOID_APPROVAL_UNCONFIRMED_READBACK_ONLY" =>
+                    approvalProblem?.Summary ?? "尚未確認核准紀錄，請只讀回原申請，勿再次核准或送出。",
+                "RETURN_ACK_NOT_PENDING" => "這筆申請不需要或已完成退回確認。",
                 "DEVICE_INVALID" => "目前裝置授權已失效，請重新確認連線。",
                 "INVALID_REQUEST" => "折讓申請資料不符，請保留問題診斷供查證。",
-                _ => "折讓操作未完成（" + (Regex.IsMatch(code,@"^[A-Z0-9_]{3,100}$")?code:"UNKNOWN") + "），原申請已保留，請查看 log 紀錄。"
+                _ when CloudInvoiceVoidErrors.Message(code) is { } known => known,
+                _ => approvalProblem?.Summary ?? ("折讓操作未完成（" + (Regex.IsMatch(code,@"^[A-Z0-9_]{3,100}$")?code:"UNKNOWN") + "），原申請已保留，請查看 log 紀錄。")
             },
             res.StatusCode);
         } catch (Exception error)
         {
             CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"CloudAllowanceClient");
             if(officialQuery is not null)error.Data["OfficialQuery"]=officialQuery;
+            if(approvalProblem is not null)error.Data["CloudApprovalProblem"]=approvalProblem;
             if(serverCause is not null)error.Data["CloudCauseCode"]=serverCause;
             if(serverDiagnosticsSaved is not null)error.Data["CloudDiagnosticsSaved"]=serverDiagnosticsSaved.Value;
             Log("request_failed",error is CloudApiException cloud?cloud.Code:null,error);
@@ -216,8 +230,12 @@ public sealed class CloudAllowanceClient
         var status=Required(root,"status");
         var revision=RequiredRevision(root);
         var claimed=claim.GetBoolean();
-        if(status is not ("open" or "approved" or "withdrawn") || revision!=(status=="approved"?2:1) ||
-           (status=="withdrawn" && (claimed||official.GetBoolean())) || only.GetBoolean()!=claimed || (requireOpen&&(status!="open"||claimed)))
+        // A returned void may also be an approved one that AMEGO definitively
+        // refused (schema 24 system return): revision 2 and possibly claimed.
+        if(status is not ("open" or "approved" or "withdrawn") ||
+           (status=="withdrawn" ? revision is not (1 or 2) : revision!=(status=="approved"?2:1)) ||
+           (status=="withdrawn" && (official.GetBoolean() || (revision==1 && claimed))) ||
+           only.GetBoolean()!=claimed || (requireOpen&&(status!="open"||claimed)))
             throw new InvalidDataException("Cloud g0501 application state is inconsistent.");
         return new CloudAllowanceVoidState(id,status,revision,claimed,claimed);
     }
@@ -407,7 +425,10 @@ public sealed class CloudAllowanceClient
         return new(id, operation, Required(root,"status"), RequiredRevision(root), rows,
             root.GetProperty("requestHash").GetString() ?? "", root.GetProperty("officialSnapshotHash").GetString() ?? "",
             root.TryGetProperty("canWithdraw", out var cancel) && cancel.ValueKind == JsonValueKind.True) {
-                Tables=tables, ExecutionState=root.TryGetProperty("executionState",out var execution)?execution.GetString()??"processing":"processing"
+                Tables=tables, ExecutionState=root.TryGetProperty("executionState",out var execution)?execution.GetString()??"processing":"processing",
+                CanApprove=root.TryGetProperty("canApprove",out var approve) && approve.ValueKind is JsonValueKind.True or JsonValueKind.False
+                    ? approve.GetBoolean() : null,
+                CanAcknowledgeReturn=root.TryGetProperty("canAcknowledgeReturn",out var acknowledge)&&acknowledge.ValueKind==JsonValueKind.True
             };
     }
 
@@ -419,6 +440,20 @@ public sealed class CloudAllowanceClient
         using var doc=await SendAsync("withdraw",new {applicationId=detail.ApplicationId,
             expectedRevision=detail.Revision,operation=detail.Operation,reason=reason.Trim(),employeeNo,password},token).ConfigureAwait(false);
         return Receipt(doc.RootElement,detail.ApplicationId,"withdrawn",detail.Revision+(detail.Operation=="issue"?1:0));
+    }
+
+    // An administrator acknowledges a system return-and-close (AMEGO refused the
+    // approved request). Idempotent on the server; shared by every machine.
+    public async Task AcknowledgeReturnAsync(string applicationId, string operation,
+        string employeeNo, string password, CancellationToken token = default)
+    {
+        Credentials(employeeNo,password); ValidateId(applicationId);
+        if(operation is not ("issue" or "void"))throw new ArgumentException("Allowance operation is invalid.",nameof(operation));
+        using var doc=await SendAsync("return-acknowledge",new {applicationId,operation,employeeNo,password},token).ConfigureAwait(false);
+        var root=doc.RootElement;
+        if(Required(root,"applicationId")!=applicationId||Required(root,"operation")!=operation||
+           !root.TryGetProperty("acknowledged",out var done)||done.ValueKind!=JsonValueKind.True)
+            throw new InvalidDataException("退回確認回覆與原申請不符。");
     }
 
     public async Task<CloudAllowanceExecution> ApproveOperationAsync(CloudAllowanceOperationDetail detail,

@@ -13,6 +13,8 @@ public sealed record AllowanceVoidStatus(string AllowanceNumber, string Type, in
 {
     // Official state only; this does not attribute a particular HTTP POST.
     public bool OfficiallyVoided => Type == "D0501" && Status == UploadStatuses.Complete;
+    // AMEGO documents NOT_FOUND with status -1: a definite "no such number".
+    public bool NotFound => Type == "NOT_FOUND";
 }
 
 public sealed partial class AmegoClient
@@ -52,8 +54,11 @@ public sealed partial class AmegoClient
         ThrowResponseError(code, message);
         if (!root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object ||
             !data.TryGetProperty(number, out var row) || row.ValueKind != JsonValueKind.Object ||
-            !row.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String ||
-            !row.TryGetProperty("status", out var status))
+            !row.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String)
+            throw new InvalidDataException("光貿未提供原折讓單號的狀態");
+        if (string.Equals(type.GetString()?.Trim(), "NOT_FOUND", StringComparison.OrdinalIgnoreCase))
+            return new AllowanceVoidStatus(number, "NOT_FOUND", -1);
+        if (!row.TryGetProperty("status", out var status))
             throw new InvalidDataException("光貿未提供原折讓單號的狀態");
         var value = status.ValueKind == JsonValueKind.Number && status.TryGetInt32(out var numeric)
             ? numeric : status.ValueKind == JsonValueKind.String &&

@@ -58,7 +58,7 @@ internal static class SyncIssueTests
         Equal(1, store.ResolveMatching(account, invoice, order, DateTimeOffset.UtcNow,
             InvoiceSyncIssueTypes.QueryFailed));
         var resolved = store.All(account).Single(x => x.Id == id);
-        var diagnostic = IssueDiagnosticLog.Export(repository.DataDirectory, resolved);
+        var diagnostic = File.ReadAllText(Path.Combine(IssueDiagnosticLog.LogDirectory(repository.DataDirectory), "issue-" + resolved.Id + ".jsonl"));
         True(diagnostic.Contains("3040122", StringComparison.Ordinal));
         True(diagnostic.Contains("4040161", StringComparison.Ordinal));
         True(diagnostic.Contains("resolved", StringComparison.Ordinal));

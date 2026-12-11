@@ -169,7 +169,7 @@ internal sealed class SettingsForm : Form
         resetFlowBusy = true; UpdateCloudControls();
         try
         {
-            var card = await repository.RefreshCompanyCardAsync();
+            var card = await repository.CompanyCards.RefreshAsync();
             if (IsDisposed) return;
             settings = repository.Settings.LoadOrCreate();
             UpdateCloudControls(); UpdateSelection();
@@ -203,7 +203,7 @@ internal sealed class SettingsForm : Form
         CloudCompanySettingsStatus? card = null;
         if (cloud)
         {
-            try { card = await repository.RefreshCompanyCardAsync(); settings = repository.Settings.LoadOrCreate(); }
+            try { card = await repository.CompanyCards.RefreshAsync(); settings = repository.Settings.LoadOrCreate(); }
             catch (Exception diagnosticError2)
         {
             CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError2,"SettingsForm"); MessageBox.Show(this,"請先恢復公司卡同步再編輯，避免覆寫未知的雲端版次。","無法編輯",MessageBoxButtons.OK,MessageBoxIcon.Warning); return; }

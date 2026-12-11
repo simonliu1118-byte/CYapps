@@ -12,6 +12,8 @@ internal sealed class FakeAllowanceVoidApi : IAmegoAllowanceVoidGateway
     public bool LoseReply {get;set;}
     public Action? OnPost {get;set;}
     public Action? OnQuery {get;set;}
+    public Action? OnStatus {get;set;}
+    public Queue<int> VoidCodes {get;}=new();
     public Func<Task>? BeforeQueryAsync {get;set;}
     public async Task<AllowanceQueryResponse> QueryAllowanceAsync(string number,CancellationToken cancellationToken=default)
     {
@@ -22,8 +24,10 @@ internal sealed class FakeAllowanceVoidApi : IAmegoAllowanceVoidGateway
     {
         PostCalls++;
         OnPost?.Invoke();
+        if(VoidCodes.Count>0&&VoidCodes.Dequeue() is var code&&code!=0)
+            return Task.FromException<AllowanceIssueResponse>(new AmegoApiException(code,"synthetic refusal"));
         return LoseReply ? Task.FromException<AllowanceIssueResponse>(new HttpRequestException("synthetic lost response"))
             : Task.FromResult(new AllowanceIssueResponse(0,""));
     }
-    public Task<AllowanceVoidStatus> ReadAllowanceVoidStatusAsync(string number,CancellationToken cancellationToken=default)=>Task.FromResult(Status);
+    public Task<AllowanceVoidStatus> ReadAllowanceVoidStatusAsync(string number,CancellationToken cancellationToken=default){OnStatus?.Invoke();return Task.FromResult(Status);}
 }

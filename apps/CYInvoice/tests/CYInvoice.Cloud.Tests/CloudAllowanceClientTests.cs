@@ -114,6 +114,22 @@ internal static class CloudAllowanceClientTests
         await Fail<InvalidDataException>(()=>api.StatusAsync(Id,"0001","fake-password"));
         fake.Add(r=>Json(HttpStatusCode.OK,new {ok=true,applicationId=Id,status="approved",revision=3,executionState="completed",officiallyConfirmed=true,allowanceNumber="A20261022001",ledgerStatus="confirmed"}));
         Equal("confirmed",(await api.StatusAsync(Id,"0001","fake-password")).LedgerStatus);
+        // Administrator acknowledgement of a system return-and-close.
+        fake.Add(r=>{Check(r,"return-acknowledge");using var body=JsonDocument.Parse(r.Content!.ReadAsStringAsync().Result);
+            Equal(Id,body.RootElement.GetProperty("applicationId").GetString());Equal("void",body.RootElement.GetProperty("operation").GetString());
+            Equal(4,body.RootElement.EnumerateObject().Count());
+            return Json(HttpStatusCode.OK,new{ok=true,applicationId=Id,operation="void",acknowledged=true});});
+        await api.AcknowledgeReturnAsync(Id,"void","0001","fake-password");
+        fake.Add(r=>Json(HttpStatusCode.OK,new{ok=true,applicationId=Id,operation="issue",acknowledged=false}));
+        await Fail<InvalidDataException>(()=>api.AcknowledgeReturnAsync(Id,"issue","0001","fake-password"));
+        fake.Add(r=>Json(HttpStatusCode.Conflict,new{ok=false,error=new{code="RETURN_ACK_NOT_PENDING"}}));
+        try{await api.AcknowledgeReturnAsync(Id,"issue","0001","fake-password");throw new InvalidOperationException("Not-pending acknowledgement was accepted");}
+        catch(CloudApiException error){Equal("RETURN_ACK_NOT_PENDING",error.Code);Equal("這筆申請不需要或已完成退回確認。",error.Message);}
+        await Fail<ArgumentException>(()=>api.AcknowledgeReturnAsync(Id,"other","0001","fake-password"));
+        fake.Add(r=>Json(HttpStatusCode.OK,new {ok=true,applicationId=Id,operation="issue",status="withdrawn",revision=3,executionState="completed",canAcknowledgeReturn=true,
+            rows=new[]{new {label="退回確認",value="待管理員確認"}},requestHash="",officialSnapshotHash=""}));
+        Equal(true,(await api.OpenOperationAsync(Id,false,"0001","fake-password")).CanAcknowledgeReturn);
+        Equal(0,fake.Remaining);
     }
     public static async Task RunVoidAsync()
     {

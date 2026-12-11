@@ -269,6 +269,8 @@ var tests = new (string Name, Action Run)[]
     ("PDF preview cache is isolated and validates PNG", () => TestInvoicePreviewCacheAsync().GetAwaiter().GetResult()),
     ("opened PDF is attempted before upload completes", () => TestPendingUploadPdfAttemptAsync().GetAwaiter().GetResult()),
     ("PDF eligibility blocks unsafe invoice states", TestPdfEligibility),
+    ("invoice void and allowance block each other from synced requests of any machine", TestInvoiceActionGate),
+    ("invoice void server refusals map to Chinese messages", TestInvoiceVoidMessages),
 };
 
 var failures = 0;
@@ -303,6 +305,81 @@ static InvoiceDraft ValidDraft()
         AmountDecimal = "100",
     });
     return draft;
+}
+
+static void TestInvoiceActionGate()
+{
+    static (string, CYInvoice.Core.Storage.CloudAllowanceProjection) P(string operation, string status, string state, string invoice = "AA12345678", bool ack = false) =>
+        (operation, new CYInvoice.Core.Storage.CloudAllowanceProjection(status, state, invoice) { ReturnAcknowledgementRequired = ack });
+
+    // Nothing synced: both actions are open.
+    var open = InvoiceActionGate.Evaluate("AA12345678", []);
+    Equal(false, open.VoidBlocked); Equal(false, open.AllowanceBlocked);
+    Equal("作廢", open.VoidButtonText); Equal("折讓", open.AllowanceButtonText);
+
+    // An invoice void made on ANOTHER machine (open or approved processing) blocks 折讓 and 作廢.
+    foreach (var (status, state) in new[] { ("open", "processing"), ("approved", "processing"), ("approved", "problem") })
+    {
+        var blocked = InvoiceActionGate.Evaluate("AA12345678", [P("invoice_void", status, state)]);
+        Equal(true, blocked.VoidBlocked); Equal("作廢處理中", blocked.VoidButtonText);
+        Equal(true, blocked.AllowanceBlocked); Equal("作廢處理中", blocked.AllowanceButtonText);
+        Equal("這張發票有作廢申請尚未結案，不能折讓", blocked.AllowanceBlockedReason);
+    }
+
+    // An allowance or allowance void made on another machine blocks 作廢 (but not a different invoice).
+    foreach (var operation in new[] { "issue", "void" })
+    {
+        var blocked = InvoiceActionGate.Evaluate("AA12345678", [P(operation, "approved", "processing")]);
+        Equal(true, blocked.VoidBlocked); Equal("申請已送出", blocked.VoidButtonText);
+        Equal("這張發票有折讓或折讓作廢尚未結案，不能作廢", blocked.VoidBlockedReason);
+        Equal(false, blocked.AllowanceBlocked);
+        var other = InvoiceActionGate.Evaluate("AA00000009", [P(operation, "approved", "processing")]);
+        Equal(false, other.VoidBlocked);
+    }
+
+    // Completed, withdrawn, rejected and system-returned (awaiting acknowledgement) requests no longer hold the invoice.
+    foreach (var closed in new[] {
+        P("invoice_void", "approved", "completed"), P("invoice_void", "withdrawn", "completed"),
+        P("invoice_void", "withdrawn", "completed", ack: true), P("issue", "rejected", "processing"),
+        P("void", "withdrawn", "completed"), P("issue", "approved", "completed") })
+    {
+        var state = InvoiceActionGate.Evaluate("AA12345678", [closed]);
+        Equal(false, state.VoidBlocked); Equal(false, state.AllowanceBlocked);
+    }
+
+    // This machine's own pending markers block before the first sync round returns.
+    Equal(true, InvoiceActionGate.Evaluate("AA12345678", [], ownCloudVoidPending: true).AllowanceBlocked);
+    Equal("作廢處理中", InvoiceActionGate.Evaluate("AA12345678", [], ownCloudVoidPending: true).VoidButtonText);
+    Equal(true, InvoiceActionGate.Evaluate("AA12345678", [], ownCloudAllowancePending: true).VoidBlocked);
+
+    // The store-backed entry reads the synced projections of every machine.
+    using var temp = new TemporaryDirectory();
+    var repository = LocalRepository.Open(temp.Path, new TestProtector());
+    var store = new InvoiceSyncIssueStore(repository.DataDirectory);
+    var record = new InvoiceRecord { Id = "gate", InvoiceNumber = "AA12345678", Environment = Environments.Test, SellerInvoice = AmegoDefaults.TestInvoice };
+    var account = "test|" + AmegoDefaults.TestInvoice;
+    Equal(false, InvoiceActionGate.For(record, store, account).VoidBlocked);
+    store.ApplyCloudAllowance(account, "application_from_other_pc", "issue", "processing", "open", "", originalInvoiceNumber: "AA12345678");
+    Equal(true, InvoiceActionGate.For(record, store, account).VoidBlocked);
+    store.ApplyCloudAllowance(account, "application_from_other_pc", "issue", "completed", "withdrawn", "");
+    Equal(false, InvoiceActionGate.For(record, store, account).VoidBlocked);
+    store.ApplyCloudAllowance(account, "invoicevoid_from_other_pc", "invoice_void", "processing", "open", "", originalInvoiceNumber: "AA12345678");
+    var voided = InvoiceActionGate.For(record, store, account);
+    Equal(true, voided.AllowanceBlocked); Equal("作廢處理中", voided.VoidButtonText);
+    store.ApplyCloudAllowance(account, "invoicevoid_from_other_pc", "invoice_void", "completed", "approved", "");
+    Equal(false, InvoiceActionGate.For(record, store, account).AllowanceBlocked);
+}
+
+static void TestInvoiceVoidMessages()
+{
+    Equal("這張發票有折讓或折讓作廢尚未結案，不能作廢", CYInvoice.Core.Cloud.CloudInvoiceVoidErrors.Message("INVOICE_VOID_BLOCKED_BY_ALLOWANCE"));
+    Equal("這張發票有作廢申請尚未結案，不能折讓", CYInvoice.Core.Cloud.CloudInvoiceVoidErrors.Message("ALLOWANCE_BLOCKED_BY_INVOICE_VOID"));
+    foreach (var code in new[] { "INVOICE_VOID_UPDATE_REQUIRED", "INVOICE_VOIDS_NOT_READY", "INVOICE_VOID_ALREADY_ACTIVE",
+        "INVOICE_NOT_FOUND_AT_AMEGO", "INVOICE_ALREADY_VOIDED", "INVOICE_VOID_PENDING_AT_AMEGO", "INVOICE_NOT_READY_FOR_VOID",
+        "INVOICE_VOID_NOT_PENDING", "RETURN_NOT_PENDING", "RETURN_REASON_REQUIRED", "INVOICE_VOID_APPLICATION_ID_CONFLICT",
+        "INVOICE_VOID_EMPLOYEE_NUMBER_REQUIRED" })
+        Equal(true, (CYInvoice.Core.Cloud.CloudInvoiceVoidErrors.Message(code) ?? "").Length > 0);
+    Equal(true, CYInvoice.Core.Cloud.CloudInvoiceVoidErrors.Message("SOMETHING_ELSE") is null);
 }
 
 static void Equal<T>(T expected, T actual)

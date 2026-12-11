@@ -51,7 +51,8 @@ internal static class CloudAllowanceSubmissionWorkflowTests
             Check(issue.IssueType==(confirmed?"cloud_allowance_issue_processing":"cloud_allowance_issue_problem"),"task classification");
             Check(handler.Readbacks==(mode=="success"?0:1), "one bounded original-ID readback: "+mode+" count="+handler.Readbacks+" failure="+failure?.Message);
             if(confirmed)Check(result?.Status=="open" && issue.Message=="等待主管核准", "pending supervisor is a successful application");
-            var diagnostics=IssueDiagnosticLog.Export(repository.DataDirectory,issue);
+            var diagnosticFile=Path.Combine(IssueDiagnosticLog.LogDirectory(repository.DataDirectory),"issue-"+issue.Id+".jsonl");
+            var diagnostics=File.Exists(diagnosticFile)?File.ReadAllText(diagnosticFile):"";
             Check(!diagnostics.Contains("SYNTHETIC_PASSWORD")&&!diagnostics.Contains("SYNTHETIC_ORDER"),"diagnostics exclude secrets/business payload");
             if(!confirmed)Check(diagnostics.Contains("create_response")&&diagnostics.Contains("create_readback"),"both uncertain stages retained");
             try { await service.SubmitAsync(invoice,"3002","SYNTHETIC_PASSWORD","Synthetic reason",105,items); } catch(InvalidOperationException) { }

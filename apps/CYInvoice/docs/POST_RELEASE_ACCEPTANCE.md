@@ -23,6 +23,8 @@
 
 ## B. V3.1 非折讓跨機 Work Item 待驗收
 
+> 2026-12-10：V3.1「回報跨機」已於 V3.2.0 Build 2 移除，本節 V31-01～V31-06 不再適用（已取代，不需驗收）；跨機問題改由 V3.3 重新設計，見 [TODO](TODO.md)。
+
 - [ ] **V31-01 兩台真 Windows 正向回報／跨機查詢**：用 CYID Cloud 模式、同 Workspace 兩個不同 Device；A 端對未收回紙本作廢／非折讓上傳例外明確確認、建立匿名 Work Item，B 端 ADMIN／SUPER_ADMIN 能看到正確同筆待辦及篩選分頁。Local 不顯示 Cloud 待辦。
 - [ ] **V31-02 真人 CYID 角色矩陣**：USER 僅提交本人允許的非折讓例外，不具主管查詢／核准權；ADMIN／SUPER_ADMIN 須每次重驗、不同 Workspace／已失權員工或 Device 拒絕。不能用無帳密 401／403 拒絕測試代替有效帳密正向及失權驗收。
 - [ ] **V31-03 手動兩階段覆核及 CAS**：B 端 open→review→closed，逐次用 revision CAS，兩台競爭只一筆成功；HTTP 結果不明使用原 ID **GET 唯讀查回**，不盲重送、不顯示舊的可操作清單。

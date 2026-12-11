@@ -141,7 +141,7 @@ function validated(a:AllowanceActor|null,ws:string):a is AllowanceActor {
 // Domain-separate the HMAC key from the existing AES-GCM key. The original
 // invoice fingerprint must be unguessable even though invoice IDs have only
 // a small possible space; never hash a raw invoice number without a secret.
-async function keyedHash(keyHex:string,purpose:string,fields:unknown[]):Promise<string>{
+export async function allowanceKeyedHash(keyHex:string,purpose:string,fields:unknown[]):Promise<string>{
   if(typeof keyHex!=="string"||!/^[0-9a-f]{64}$/i.test(keyHex))
     throw new Error("COMPANY_ENCRYPTION_NOT_CONFIGURED");
   const bytes=Uint8Array.from(keyHex.match(/.{2}/g)!,v=>parseInt(v,16));
@@ -158,11 +158,11 @@ async function keyedHash(keyHex:string,purpose:string,fields:unknown[]):Promise<
 async function hashes(input:NewCloudAllowance,ctx:CloudAllowanceContext,seller:string) {
   const common=[input.workspaceId,seller,input.environment,input.originalInvoiceNumber];
   return {
-    requestHash:await keyedHash(ctx.encryptionKeyHex,"request",[
+    requestHash:await allowanceKeyedHash(ctx.encryptionKeyHex,"request",[
       ...common,input.applicationId,input.allowanceDay,
       input.requestedGross,input.reason??"",input.unnumberedTemplateJson]),
-    referenceHash:await keyedHash(ctx.encryptionKeyHex,"reference",common),
-    originalFingerprint:await keyedHash(ctx.encryptionKeyHex,"invoice-serialize",common)
+    referenceHash:await allowanceKeyedHash(ctx.encryptionKeyHex,"reference",common),
+    originalFingerprint:await allowanceKeyedHash(ctx.encryptionKeyHex,"invoice-serialize",common)
   };
 }
 const field=(id:string,hash:string)=>"allowance-frozen/"+id+"/"+hash;
@@ -174,7 +174,7 @@ async function configuredCompany(db:D1Database,workspace:string):Promise<Company
     throw new Error("ALLOWANCE_COMPANY_NOT_CONFIGURED");
   return c;
 }
-async function activeDevice(db:D1Database,workspace:string,device:string):Promise<boolean>{
+export async function activeDevice(db:D1Database,workspace:string,device:string):Promise<boolean>{
   const result=await db.prepare(`SELECT d.device_id FROM devices d
     JOIN workspaces w ON w.workspace_id=d.workspace_id
     WHERE d.device_id=?1 AND d.workspace_id=?2 AND d.status='active'
@@ -226,7 +226,14 @@ export async function createEncryptedCloudAllowance(db:D1Database,
     .bind(input.applicationId,input.workspaceId,company.seller_invoice,
       input.environment,company.revision,values.requestHash,
       values.originalFingerprint,input.allowanceDay,ciphertext,input.deviceId,at);
-  const result=await db.batch([insertApp,insertFrozen]);
+  let result:D1Result[];
+  try{result=await db.batch([insertApp,insertFrozen]);}
+  catch(error){
+    // An unclosed invoice void on this invoice refuses a new allowance (guard trigger).
+    if(error instanceof Error&&/ALLOWANCE_BLOCKED_BY_INVOICE_VOID/.test(error.message))
+      throw new Error("ALLOWANCE_BLOCKED_BY_INVOICE_VOID");
+    throw error;
+  }
   // D1 changes includes AFTER-trigger audit writes. SQL remains PK/CAS fenced;
   // zero or invalid counts cannot confirm a mutation.
   if(result.length!==2||result.some(r=>(!Number.isSafeInteger(r.meta.changes)||r.meta.changes<=0)))
@@ -248,9 +255,13 @@ export async function loadEncryptedCloudAllowance(db:D1Database,
   if(scope&&(scope.workspaceId!==target.workspaceId||scope.applicationId!==target.applicationId||scope.operation!=="issue"))
     throw new Error("APPROVED_OPERATION_SCOPE_MISMATCH");
   checkScope(target.workspaceId,target.applicationId,target.deviceId);
+  // Executing an already approved operation: the approval is the decision, so
+  // the approving device's later state and the AMEGO card version are not
+  // re-checked (the seller must still match). Interactive reads keep them.
+  const execution=!!scope;
   const first=deviceRead?null:await authority.revalidate();
   if((!deviceRead&&!validated(first,target.workspaceId))||
-      !await activeDevice(db,target.workspaceId,target.deviceId))
+      (!execution&&!await activeDevice(db,target.workspaceId,target.deviceId)))
     throw new Error("ALLOWANCE_READ_AUTH_REQUIRED");
   const row=await db.prepare(`SELECT a.application_id,a.workspace_id,a.environment,a.status,
       a.revision,a.requester_actor_id,a.opened_by_device_id,
@@ -269,7 +280,7 @@ export async function loadEncryptedCloudAllowance(db:D1Database,
   if(!row||ctx.environment!==row.environment||!SHA.test(row.request_hash)||
       row.request_hash!==row.frozen_hash||
       row.company_seller!==row.seller_invoice||
-      (!deviceRead&&row.company_revision!==row.company_settings_revision))
+      (!deviceRead&&!execution&&row.company_revision!==row.company_settings_revision))
     throw new Error("ALLOWANCE_FROZEN_UNAVAILABLE");
   if(first?.workspaceRole==="USER"&&
       (first.employeeId!==row.requester_actor_id||
@@ -314,10 +325,10 @@ export async function loadEncryptedCloudAllowance(db:D1Database,
     throw new Error("ALLOWANCE_FROZEN_BINDING_MISMATCH");
   const second=deviceRead?null:await authority.revalidate();
   if((!deviceRead&&!sameActor(first,second,target.workspaceId))||
-      !await activeDevice(db,target.workspaceId,target.deviceId))
+      (!execution&&!await activeDevice(db,target.workspaceId,target.deviceId)))
     throw new Error("ALLOWANCE_READ_AUTH_CHANGED");
   const company=await configuredCompany(db,target.workspaceId);
-  if((!deviceRead&&company.revision!==row.company_revision)||
+  if((!deviceRead&&!execution&&company.revision!==row.company_revision)||
       company.seller_invoice!==row.seller_invoice)
     throw new Error("ALLOWANCE_COMPANY_CHANGED");
   return {applicationId:row.application_id,workspaceId:row.workspace_id,

@@ -1,6 +1,8 @@
 # CYInvoice Cloud Reference Backend
 
-Canonical migration為0023。桌面V3.1.52／Cloud0.9.15；使用者已批准本批合併及正式發行，Release結果以tag與workflow為準。2026-11-24本機MCP已完成原Worker受控更新與before／deploy／after、平台版本及線上bundle驗證，固定部署Source `abcf554809842973f218ee30d9dde484850d23b3`。schema與marker23／CYID_ONLY、正式CYID兩綁定、scope、Secrets、Routes與原折讓旗標保留，沒有migration或真交易。提出者可依原actor／Workspace／Device／revision／Grant／Ledger防護讀取與撤回本人未核准G0401，不擴大主管核准或G0501權限。詳見 [本機交接](../docs/V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)；真人業務及DPI驗收仍待完成。
+Cloud 0.9.18 為 V3.2.0 Build 2 工程來源（schema 24，migration `0024_allowance_approved_outcomes.sql`，升級 marker `23:24`）：核准後執行不再卡死，系統退回結案改為留在上傳問題等管理員確認（新增只增不改表 `allowance_return_acknowledgements`、路由 `POST /v1/allowances/return-acknowledge`，runtime sync 另回 `pendingReturnAcknowledgements`）。schema 未達 24 時，新的折讓核准回 503 `ALLOWANCE_EXECUTION_UPDATE_REQUIRED`，故部署 0.9.18 須同批執行 migration 0024；尚未部署，#659 維持 Draft。原 Worker 現為 Cloud 0.9.17（2026-12-10 唯讀核對，bundle 與 Build 1 來源 `1f302b1` 相符）／schema 23；0.9.17 為 Build 1 工程來源（同步回傳所有未結案折讓，核准未保存可再核准或退回）。受控維護見 [本機交接](../docs/V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。
+
+Canonical migration為0024（原Worker D1 目前止於0023）。桌面V3.1.52／Cloud0.9.15；使用者已批准本批合併及正式發行，Release結果以tag與workflow為準。2026-11-24本機MCP已完成原Worker受控更新與before／deploy／after、平台版本及線上bundle驗證，固定部署Source `abcf554809842973f218ee30d9dde484850d23b3`。schema與marker23／CYID_ONLY、正式CYID兩綁定、scope、Secrets、Routes與原折讓旗標保留，沒有migration或真交易。提出者可依原actor／Workspace／Device／revision／Grant／Ledger防護讀取與撤回本人未核准G0401，不擴大主管核准或G0501權限。詳見 [本機交接](../docs/V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)；真人業務及DPI驗收仍待完成。
 
 ## Environment labels and last verified identity target
 
@@ -28,6 +30,8 @@ nor the historical Invoice Worker name establishes that fact. CYID's own
 provider environment contract is unchanged. Historical development-provider
 preparation/activation sections below are dated checkpoints, not current
 consumer configuration. See Cloudflare's [version metadata documentation](https://developers.cloudflare.com/workers/runtime-apis/bindings/version-metadata/).
+
+> **2026-12-10**：V3.1 的 Work Item 路由已於 V3.2.0 Build 2 移除，`/v1/work-items/*` 一律回 410 `WORK_ITEMS_RETIRED`；`work_items`／`work_item_audit_events` 表保留、不改 schema。下方 Work Item 敘述為歷史。
 
 > **2026-10-18 歷史 Source checkpoint**：CYInvoice V3.0.0 Build 0 已正式發布；3.1 的非折讓 Work Item 程式已按 #482／#483／#485／#486／#487／#489／#490／#491 合併 `main`，包括 VOID／UPLOAD_ISSUE、管理員跨機待辦與 append-only 稽核草稿。**3.1 的 `cloud/drafts/0016_non_allowance_work_items.sql` 尚未成為正式 migration、遠端原 D1 未因 Source 合併而升級，`WORK_ITEMS_ENABLED` 預設關閉。** 3.1 真正 D1／Worker 升級要留到開發最後，由使用者本機 Cloudflare MCP 處理。以下 V2.6.19／Cloud 0.9.3 段落為歷史快照；現況以 [3.1 交接](../docs/V3_1_HANDOFF.md) 為準。
 

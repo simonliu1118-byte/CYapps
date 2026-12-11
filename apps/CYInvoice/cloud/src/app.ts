@@ -4,8 +4,8 @@ import { handleDeviceLifecycle } from "./device-lifecycle";
 import { handleDeviceSelfStatus } from "./device-self-status";
 import { handleRuntimeSync } from "./runtime-sync";
 import { handleCompanySettings } from "./company-settings-route";
-import {handleWorkItems} from "./work-items-route";
 import {handleAllowances} from "./allowances-route";
+import {handleInvoiceVoids} from "./invoice-voids-route";
 import { handleRecoveryRoutes } from "./recovery-routes";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { issueCyWebRecoveryInvitation, recoveryInvitationStatus, revokeRecoveryInvitation, type RecoveryIssueResult } from "./recovery-issuer";
@@ -18,7 +18,6 @@ interface Env extends CyIdEnv {
   // Feature remains disabled until the original D1 was safely upgraded.
   COMPANY_SETTINGS_ENABLED?: string;
   RECOVERY_ENABLED?: string;
-  WORK_ITEMS_ENABLED?: string;
   ALLOWANCE_API_ENABLED?: string;
   ALLOWANCE_G0401_SEND_ENABLED?: string;
   ALLOWANCE_G0501_SEND_ENABLED?: string;
@@ -131,11 +130,12 @@ export default {
       return Response.json({ok:false,error:{code:"ALLOWANCES_NOT_READY"}},{
         status:503,headers:{"cache-control":"no-store"}
       });
-    const workItemsPath=path.startsWith("/v1/work-items/");
-    if(workItemsPath&&(env.WORK_ITEMS_ENABLED!=="true"||
-       !/^[0-9]+$/.test(env.SCHEMA_VERSION)||Number(env.SCHEMA_VERSION)<16))
-      return Response.json({ok:false,error:{code:"WORK_ITEMS_NOT_READY"}},{
-        status:503,headers:{"cache-control":"no-store"}
+    // V3.1 cross-device Work Item reports were removed in V3.2.0 Build 2.
+    // Answer older desktops clearly, before any Device/Employee authentication.
+    // The work_items tables stay untouched (no schema change).
+    if(path.startsWith("/v1/work-items/"))
+      return Response.json({ok:false,error:{code:"WORK_ITEMS_RETIRED"}},{
+        status:410,headers:{"cache-control":"no-store"}
       });
     const companySettingsPath = path === "/v1/company-settings/get" ||
       path === "/v1/company-settings/update" ||
@@ -154,15 +154,14 @@ export default {
       "/v1/device-pairings", "/v1/device-invitations",
       "/v1/device-invitations/claim", "/v1/device-invitations/revoke", "/v1/device-invitations/preview",
       "/v1/company-settings/get", "/v1/company-settings/update",
-      "/v1/work-items/get", "/v1/work-items/list",
-      "/v1/work-items/create", "/v1/work-items/report-upload-issue",
-      "/v1/work-items/transition",
       "/v1/allowances/create","/v1/allowances/get","/v1/allowances/list",
       "/v1/allowances/diagnostics","/v1/allowances/detail","/v1/allowances/withdraw",
       "/v1/allowances/approve",
       "/v1/allowances/reserve","/v1/allowances/status",
       "/v1/allowances/void-create","/v1/allowances/void-status",
       "/v1/allowances/void-approve",
+      "/v1/invoice-voids/create","/v1/invoice-voids/approve","/v1/invoice-voids/withdraw",
+      "/v1/invoice-voids/status","/v1/invoice-voids/detail","/v1/invoice-voids/return-acknowledge",
     ].includes(path);
     try {
       if (usesCyId(env)) {
@@ -171,7 +170,7 @@ export default {
         if (needsEmployee) {
           // Company card: 4096 bytes; recovery: 2048 bytes. This bounded read
           // runs before Device/CYID authorization, including missing-length bodies.
-          const bounded = companySettingsPath || recoveryPath || workItemsPath || allowancePath;
+          const bounded = companySettingsPath || recoveryPath || allowancePath || path.startsWith("/v1/invoice-voids/");
           const boundedBody = bounded
             ? await boundedEmployeeBody(request, recoveryPath ? 2048 :
                path==="/v1/allowances/create" ? 36864 : 4096) : null;
@@ -179,13 +178,8 @@ export default {
             await cyIdDevice(request, env);
           const body = bounded ? boundedBody
             : await request.clone().json<Record<string, unknown>>().catch(() => null);
-          // The pending list exposes only privacy-limited summaries to the
-          // existing active Device; details/mutations retain employee authority.
-          if (path === "/v1/work-items/list" && body &&
-              !("employeeNo" in body) && !("password" in body))
-            return await dispatchRequest(request, env, context);
-          return await withCyIdSession(env, body?.employeeNo, body?.password, async (_, revalidate, verifiedEmail) =>
-            dispatchRequest(request, { ...env, cyIdContext: { revalidate, verifiedEmail } }, context));
+          return await withCyIdSession(env, body?.employeeNo, body?.password, async (_, revalidate, verifiedEmail, employeeDisplay) =>
+            dispatchRequest(request, { ...env, cyIdContext: { revalidate, verifiedEmail, employeeDisplay } }, context));
         }
       }
       return await dispatchRequest(request, env, context);
@@ -207,11 +201,11 @@ async function dispatchRequest(request: Request, env: Env, context?:ExecutionCon
     if (companySettingsResponse) return companySettingsResponse;
     const allowanceResponse=await handleAllowances(request,env,context);
     if(allowanceResponse)return allowanceResponse;
-    if(new URL(request.url).pathname.startsWith("/v1/allowances/"))
+    const invoiceVoidResponse=await handleInvoiceVoids(request,env,context);
+    if(invoiceVoidResponse)return invoiceVoidResponse;
+    if(new URL(request.url).pathname.startsWith("/v1/invoice-voids/"))
       return Response.json({ok:false,error:{code:"NOT_FOUND"}},{status:404,headers:{"cache-control":"no-store"}});
-    const workItemsResponse=await handleWorkItems(request,env);
-    if(workItemsResponse)return workItemsResponse;
-    if(new URL(request.url).pathname.startsWith("/v1/work-items/"))
+    if(new URL(request.url).pathname.startsWith("/v1/allowances/"))
       return Response.json({ok:false,error:{code:"NOT_FOUND"}},{status:404,headers:{"cache-control":"no-store"}});
 
     return deviceOnboarding.fetch(request, env);

@@ -64,15 +64,6 @@ function requireManager(actor:AllowanceActor|null,workspace:string): asserts act
    actor.employeeId.length>100)
   throw new Error("ALLOWANCE_RESERVE_MANAGER_REQUIRED");
 }
-async function deviceReady(db:D1Database,target:CloudAllowanceReserveTarget){
- const d=await db.prepare(`SELECT d.device_id FROM devices d
- JOIN workspaces w ON w.workspace_id=d.workspace_id
- WHERE d.device_id=?1 AND d.workspace_id=?2
- AND d.status='active' AND d.employee_authority_state='cloud'
- AND w.status='active' LIMIT 1`)
- .bind(target.deviceId,target.workspaceId).first<{device_id:string}>();
- return !!d;
-}
 async function latestLedger(db:D1Database,target:CloudAllowanceReserveTarget){
  return db.prepare(`SELECT ledger_id,application_id,workspace_id,
     allowance_number,sequence,attempt,status,request_hash,
@@ -101,8 +92,9 @@ export async function reserveApprovedCloudAllowanceNumber(
  if(!VALID_WS.test(target.workspaceId)||!VALID_ID.test(target.applicationId)||
     !VALID_DEVICE.test(target.deviceId)||!Number.isSafeInteger(target.expectedRevision)||target.expectedRevision<3)
   throw new Error("ALLOWANCE_RESERVE_TARGET_INVALID");
+ // The persisted approval is the decision; the approving device's later
+ // state is not re-checked during execution (schema24).
  const actor=await authority.revalidate();requireManager(actor,target.workspaceId);
- if(!await deviceReady(db,target))throw new Error("ALLOWANCE_RESERVE_DEVICE_REVOKED");
  const frozen=await loadEncryptedCloudAllowance(db,target,ctx,authority);
  if(frozen.status!=="approved"||frozen.revision!==target.expectedRevision)
   throw new Error("ALLOWANCE_RESERVE_NOT_APPROVED");
@@ -125,19 +117,19 @@ export async function reserveApprovedCloudAllowanceNumber(
  const sequence=candidate.n,number=allowanceNumberFromSequence(frozen.allowanceDay,sequence);
  const ledgerId="al_"+crypto.randomUUID(),at=clock().toISOString(),attempt=(previous?.attempt??0)+1;
  const fresh=await authority.revalidate();
- if(!sameManager(actor,fresh,target.workspaceId)||!await deviceReady(db,target))
+ if(!sameManager(actor,fresh,target.workspaceId))
   throw new Error("ALLOWANCE_RESERVE_AUTH_CHANGED");
  const result=await db.prepare(`INSERT INTO allowance_number_ledger
   (ledger_id,application_id,workspace_id,seller_invoice,environment,allowance_day,sequence,
    allowance_number,attempt,request_hash,status,created_by_device_id,created_at,updated_at)
   SELECT ?1,a.application_id,a.workspace_id,?4,?5,?6,?7,?8,?9,?10,'reserved',?11,?12,?12
   FROM allowance_applications a JOIN company_settings c ON c.workspace_id=a.workspace_id
-  WHERE a.application_id=?2 AND a.workspace_id=?3 AND a.status='approved' AND a.revision=?13
-   AND a.request_hash=?10 AND a.manager_actor_id=?14 AND c.seller_invoice=?4 AND c.revision=?15
+  WHERE a.application_id=?2 AND a.workspace_id=?3 AND a.status='approved' AND a.returned_at IS NULL AND a.revision=?13
+   AND a.request_hash=?10 AND a.manager_actor_id=?14 AND c.seller_invoice=?4
    AND COALESCE((SELECT MAX(attempt) FROM allowance_number_ledger WHERE application_id=?2),0)=?9-1`)
   .bind(ledgerId,target.applicationId,target.workspaceId,frozen.sellerInvoice,frozen.environment,
    frozen.allowanceDay,sequence,number,attempt,frozen.requestHash,target.deviceId,at,
-   target.expectedRevision,actor.employeeId,frozen.companyRevision).run();
+   target.expectedRevision,actor.employeeId).run();
  if((!Number.isSafeInteger(result.meta.changes)||result.meta.changes<=0))throw new Error("ALLOWANCE_RESERVE_READBACK_REQUIRED");
  return {applicationId:target.applicationId,ledgerId,allowanceNumber:number,sequence,attempt,
   status:"reserved",requestHash:frozen.requestHash,maySendWithoutFreshOfficialCheck:false,sentToAmego:false};

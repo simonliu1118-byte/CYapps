@@ -15,7 +15,8 @@ public sealed class LocalRepository
         EmployeeStore employees,
         CloudEmployeeCacheStore cloudEmployees,
         IdentityProviderRuntime identityRuntime,
-        ServiceConnectivity connections)
+        ServiceConnectivity connections,
+        HttpClient? serviceHttp)
     {
         DataDirectory = dataDirectory;
         CacheDirectory = cacheDirectory;
@@ -28,6 +29,7 @@ public sealed class LocalRepository
         CloudEmployees = cloudEmployees;
         this.identityRuntime = identityRuntime;
         Connections = connections;
+        CompanyCards = new CompanyCardRefresher(settings, () => connections.Current, serviceHttp);
     }
 
     public string DataDirectory { get; }
@@ -42,15 +44,7 @@ public sealed class LocalRepository
     public IIdentityProvider IdentityProvider => identityRuntime.Current;
     public ServiceConnectivity Connections { get; }
 
-    public async Task<Cloud.CloudCompanySettingsStatus?> RefreshCompanyCardAsync(CancellationToken cancellationToken = default)
-    {
-        var current = Settings.LoadOrCreate();
-        if (current.CloudMode != CloudModes.CloudPreferred || current.CloudIdentityProvider != "CYID" ||
-            !current.CloudEmployeeAuthorityReady) return null;
-        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
-        var client = new Cloud.CloudCompanySettingsClient(http, new Uri(current.CloudBaseUrl), Settings.CloudDeviceToken(current));
-        return await client.SynchronizeAsync(Settings, cancellationToken).ConfigureAwait(false);
-    }
+    public CompanyCardRefresher CompanyCards { get; }
 
     public bool UsesCloudEmployeeAuthority() =>
         IdentityProvider.Kind == IdentityProviderKind.CyId;
@@ -107,7 +101,7 @@ public sealed class LocalRepository
         invoices.LoadOrCreate();
         buyerNames.LoadOrCreate();
 
-        return new LocalRepository(
+        var opened = new LocalRepository(
             data,
             cache,
             invoicePdfCache,
@@ -118,6 +112,9 @@ public sealed class LocalRepository
             employees,
             cloudEmployees,
             identityRuntime,
-            connections);
+            connections,
+            serviceHttp);
+        connections.AfterInvoiceVoidSync = token => new CYInvoice.Core.Cloud.CloudInvoiceVoidCompletion(opened).RefreshCompletedAsync(token);
+        return opened;
     }
 }

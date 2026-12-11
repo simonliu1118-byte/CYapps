@@ -12,12 +12,14 @@ async function bundle(path){
   Buffer.from(b.outputFiles[0].text).toString("base64"));
 }
 const {handleAllowances:handle}=await bundle("allowances-route.ts");
+const {handleRuntimeSync}=await bundle("runtime-sync.ts");
 const {approveCloudAllowanceAfterOfficialProof:approve}=
  await bundle("allowance-manager-approval.ts");
 const {reserveApprovedCloudAllowanceNumber:reserve}=
  await bundle("allowance-number-reservation.ts");
 const {createEncryptedCloudAllowance:create}=await bundle("allowance-frozen-store.ts");
 const {encryptCompanyBusinessData:seal}=await bundle("company-settings.ts");
+const {returnApprovedRequest}=await bundle("allowance-one-shot-coordinator.ts");
 
 const ws="ws_c3c2",devA="dev_11111111-1111-4111-8111-111111111111",
  devB="dev_22222222-2222-4222-8222-222222222222";
@@ -64,7 +66,7 @@ function fakeOfficial(row=invoiceRecord,onCall=()=>{}){
 }
 // Entirely synthetic transport: no Cloudflare, no AMEGO network access.
 function fakeOneShotProvider(allowanceNumber,collision=false,expectedKey="sHeq7t8G1wiQvhAuIM27"){
- const calls=[];
+ const calls=[];let posted=false;
  const product={original_invoice_number:collision?"CD87654321":invoice,original_invoice_date:20261019,
   original_description:"FAKE ITEM",quantity:1,unit_price:50,
   amount:50,tax:0,tax_type:1};
@@ -84,7 +86,14 @@ function fakeOneShotProvider(allowanceNumber,collision=false,expectedKey="sHeq7t
    return Response.json({code:0,data:[invoiceRecord]});
   if(url.endsWith("/g0401")){
    assert.equal(JSON.parse(form.get("data"))[0].AllowanceNumber,allowanceNumber);
+   if(!collision)posted=true;
    return Response.json({code:collision?4040161:0});
+  }
+  if(url.endsWith("/allowance_status")){
+   const asked=JSON.parse(form.get("data"))[0].AllowanceNumber;
+   assert.equal(asked,allowanceNumber);
+   return Response.json({code:0,msg:"",data:[posted?{allowance_number:asked,type:"D0401",status:99,tax_amount:0,total_amount:50}:
+    {allowance_number:asked,type:"NOT_FOUND",status:-1}]});
   }
   if(url.endsWith("/allowance_query")){
    assert.equal(JSON.parse(form.get("data")).allowance_number,allowanceNumber);
@@ -96,7 +105,7 @@ function fakeOneShotProvider(allowanceNumber,collision=false,expectedKey="sHeq7t
 async function fixture(){
  const sql=new DatabaseSync(":memory:");
  const migrations=readdirSync("migrations").filter(x=>/^\d{4}_.*\.sql$/.test(x)).sort();
- assert.equal(migrations.at(-1),"0023_allowance_return_decision.sql");
+ assert.equal(migrations.at(-1),"0024_allowance_approved_outcomes.sql");
  for(const f of migrations.filter(x=>x<"0014"))
   sql.exec(readFileSync("migrations/"+f,"utf8"));
  sql.prepare("INSERT INTO workspaces(workspace_id,display_name) VALUES(?,'Synthetic')").run(ws);
@@ -173,7 +182,7 @@ const principal=(role,id)=>({workspaceId:"identity_workspace",employeeId:id,
  employeeNo:"1234",displayName:"Synthetic",workspaceRole:role,
  isIdentityAdmin:false,emailVerified:true,
  isWorkspaceSuperAdmin:role==="SUPER_ADMIN",credentialVersion:1,employeeRevision:1});
-function config(db,user,allowanceFlag="true",schema="23"){
+function config(db,user,allowanceFlag="true",schema="24"){
  return {DB:db,APP_ENV:"development",SCHEMA_VERSION:schema,
  ALLOWANCE_API_ENABLED:allowanceFlag,COMPANY_SETTINGS_KEY_HEX:context.encryptionKeyHex,
  CYID_ENABLED:"true",IDENTITY:{},
@@ -226,6 +235,140 @@ try{
  const testOnProd=await call({...environmentEmployee,APP_ENV:"production"},"create",{...input(testOnProdId),workspaceId:undefined,deviceId:undefined});
  assert.equal(testOnProd.status,200,JSON.stringify(testOnProd));
  assert.equal(environmentSql.prepare("SELECT environment FROM allowance_applications WHERE application_id=?").get(testOnProdId).environment,"test");
+ const issueIds=[],voidIds=[];
+ for(let row=0;row<31;row++){
+  const issueId="application_sync_"+String(row).padStart(2,"0"),voidId="void_application_sync_"+String(row).padStart(2,"0");
+  assert.equal((await call(environmentEmployee,"create",{...input(issueId),workspaceId:undefined,deviceId:undefined})).status,200);
+  assert.equal((await call(environmentEmployee,"void-create",{applicationId:voidId,environment:"test",allowanceNumber:"SYNC-"+row,
+   originalInvoiceNumber:invoice,reason:"合成作廢原因"})).status,200);
+  issueIds.push(issueId);voidIds.push(voidId);
+ }
+ const failedId=issueIds.at(-1),reviewId=issueIds.at(-2),readbackId=issueIds.at(-3),readbackReturnId=issueIds.at(-4);
+ environmentSql.prepare(`UPDATE allowance_applications SET status='review',revision=2,manager_actor_id='review-owner',
+  actor_id='review-owner',updated_by_device_id=? WHERE application_id=?`).run(devB,reviewId);
+ for (const [id,code,stage] of [[failedId,"OFFICIAL_QUERY_FAILED","approval_official_check"],
+   [reviewId,"ALLOWANCE_APPROVAL_COMPANY_CHANGED","approval_request_check"],
+   [readbackId,"ALLOWANCE_APPROVAL_READBACK_REQUIRED","approval_save_started"],
+   [readbackReturnId,"ALLOWANCE_APPROVAL_READBACK_REQUIRED","approval_save_started"]]){
+  const requestId="synthetic_"+id;
+  environmentSql.prepare("UPDATE allowance_applications SET execution_state='problem',last_error=?,request_id=? WHERE application_id=?")
+   .run(code,requestId,id);
+  for (const entry of [stage,"approval_failed"])
+   environmentSql.prepare(`INSERT INTO allowance_execution_events
+    (workspace_id,application_id,operation,stage,request_id,error_code,recorded_at) VALUES(?,?,'issue',?,?,?,?)`)
+    .run(ws,id,entry,requestId,entry==="approval_failed"?code:"",time.toISOString());
+ }
+ environmentSql.prepare("UPDATE allowance_void_requests SET execution_state='problem',last_error='VOID_APPROVAL_FAILED' WHERE application_id=?")
+  .run(voidIds.at(-1));
+ const voidReadbackId=voidIds.at(-2);
+ environmentSql.prepare("UPDATE allowance_void_requests SET execution_state='problem',last_error='VOID_APPROVAL_UNCONFIRMED_READBACK_ONLY' WHERE application_id=?")
+  .run(voidReadbackId);
+ // Approved but unfinished work is part of the cross-machine unclosed set;
+ // approved completed rows are not (system-returned rows are covered by the pending-return test below).
+ const approvedProcessingId=issueIds[0],approvedCompletedId=issueIds[1];
+ const approvedProblemVoidId=voidIds[0],approvedCompletedVoidId=voidIds[1];
+ const approveIssue=(id,state,error="")=>{
+  environmentSql.prepare(`UPDATE allowance_applications SET status='review',revision=2,manager_actor_id='manager',actor_id='manager',updated_by_device_id=? WHERE application_id=?`).run(devB,id);
+  environmentSql.prepare(`INSERT INTO allowance_execution_approvals(approval_id,application_id,workspace_id,reviewed_revision,request_hash,
+   official_snapshot_hash,official_checked_at,manager_actor_id,manager_device_id,approved_at,valid_until_utc)
+   SELECT 'grant_'||application_id,application_id,workspace_id,2,request_hash,?1,?2,'manager',?3,?2,'2099-01-01T00:00:00.000Z'
+   FROM allowance_applications WHERE application_id=?4`).run("c".repeat(64),time.toISOString(),devB,id);
+  environmentSql.prepare(`UPDATE allowance_applications SET status='approved',revision=3,actor_id='manager',updated_by_device_id=? WHERE application_id=?`).run(devB,id);
+  environmentSql.prepare("UPDATE allowance_applications SET execution_state=?,last_error=? WHERE application_id=?").run(state,error,id);
+ };
+ const approveVoid=(id,state,error="")=>{
+  environmentSql.prepare(`INSERT INTO allowance_void_approvals(application_id,workspace_id,request_hash,official_snapshot_hash,
+   manager_actor_id,manager_device_id,approved_at,valid_until_utc)
+   SELECT application_id,workspace_id,request_hash,?1,'manager',?2,?3,'2026-10-19T08:10:00.000Z'
+   FROM allowance_void_requests WHERE application_id=?4`).run("c".repeat(64),devB,time.toISOString(),id);
+  environmentSql.prepare(`UPDATE allowance_void_requests SET status='approved',revision=2,manager_actor_id='manager' WHERE application_id=?`).run(id);
+  environmentSql.prepare("UPDATE allowance_void_requests SET execution_state=?,last_error=? WHERE application_id=?").run(state,error,id);
+ };
+ approveIssue(approvedProcessingId,"processing");
+ approveIssue(approvedCompletedId,"completed");
+ approveVoid(approvedProblemVoidId,"problem","AMEGO_UPLOAD_FAILED");
+ approveVoid(approvedCompletedVoidId,"completed");
+ const excludedUnclosed=[approvedCompletedId,approvedCompletedVoidId];
+ const runtimeEnv={...environmentManager,API_VERSION:"1",IDENTITY_AUTHORITY:{invalidateCache:async body=>{
+  assert.deepEqual(body.authorities,[]);
+  return {workspaceId:"identity_workspace",applicationId:"CYINVOICE",available:true,invalidated:[]};
+ }}};
+ const sync=async (environment,token=rawDevB,allowanceIds=[])=>handleRuntimeSync(
+  new Request("https://fake.invalid/v1/runtime/sync",{method:"POST",headers:{authorization:"Bearer "+token},
+   body:JSON.stringify({synchronize:true,authorities:[],allowanceEnvironment:environment,allowanceIds})}),runtimeEnv);
+ const testPending=await (await sync("test")).json();
+ assert.equal(testPending.permissions.ok,true,JSON.stringify(testPending.permissions));
+ assert.ok(testPending.allowanceCursors.issue&&testPending.allowanceCursors.void&&testPending.allowanceEventCursor>0);
+ assert.equal(testPending.allowances.length,50);
+ assert.deepEqual(new Set(testPending.unclosedAllowances.map(row=>row.application_id)),new Set([testOnProdId,...issueIds,...voidIds].filter(id=>!excludedUnclosed.includes(id))));
+ const find=id=>testPending.unclosedAllowances.find(row=>row.application_id===id);
+ assert.equal(find(approvedProcessingId).status,"approved");
+ assert.equal(find(approvedProcessingId).execution_state,"processing");
+ assert.equal(find(approvedProcessingId).progress,"主管已核准，程式自動配號中");
+ assert.equal(find(approvedProblemVoidId).execution_state,"problem");
+ assert.equal(find(approvedProblemVoidId).progress,"上傳財政部失敗");
+ assert.equal(find(approvedProblemVoidId).operation,"void");
+ assert.equal(find(failedId).originalInvoiceNumber,invoice);
+ assert.equal(find(failedId).execution_state,"problem");
+ assert.equal(find(failedId).approvalProblem.label,"核准未完成");
+ assert.equal(find(failedId).approvalProblem.step,"向光貿查詢原發票");
+ assert.match(find(failedId).approvalProblem.next,/任一主管重新核准/);
+ assert.equal(find(voidIds.at(-1)).execution_state,"problem");
+ // A stored unconfirmed approval on a still-pending row was proven unsaved by
+ // the fenced failure write. It must never lock the application forever.
+ assert.equal(find(readbackId).approvalProblem.label,"核准未完成");
+ assert.equal(find(readbackId).approvalProblem.step,"寫入核准紀錄");
+ assert.match(find(readbackId).approvalProblem.next,/任一主管重新核准/);
+ assert.doesNotMatch(JSON.stringify(find(readbackId).approvalProblem),/只讀回|勿再次核准/);
+ const readbackGuard={...environmentManager,ALLOWANCE_G0401_SEND_ENABLED:"true"};
+ const readbackDetail=await call(readbackGuard,"detail",{applicationId:readbackId,operation:"issue"},rawDevB);
+ assert.equal(readbackDetail.status,200,JSON.stringify(readbackDetail));
+ assert.equal(readbackDetail.body.canApprove,true,"An unsaved approval can be approved again");
+ assert.equal(readbackDetail.body.canWithdraw,true,"An unsaved approval can still be returned");
+ const retryProvider=fakeOneShotProvider("A20261019001");globalThis.fetch=retryProvider.transport;
+ const retried=await call(readbackGuard,"approve",{applicationId:readbackId,expectedRevision:1},rawDevB);
+ assert.equal(retried.status,200,JSON.stringify(retried));
+ assert.equal(retried.body.executionState,"completed");
+ assert.equal(retryProvider.calls.filter(x=>x.endsWith("/g0401")).length,1,"Retry sends exactly once");
+ assert.equal(environmentSql.prepare("SELECT COUNT(*) AS n FROM allowance_execution_approvals WHERE application_id=?").get(readbackId).n,1);
+ assert.equal((await call(readbackGuard,"approve",{applicationId:readbackId,expectedRevision:1},rawDevB)).status,409,"No second approval after a grant exists");
+ assert.equal(retryProvider.calls.filter(x=>x.endsWith("/g0401")).length,1);
+ const readbackReturn=await call(environmentEmployee,"withdraw",
+  {applicationId:readbackReturnId,operation:"issue",reason:"合成退回",expectedRevision:1},rawDevA);
+ assert.equal(readbackReturn.status,200,"The requester can return an application whose approval was not saved");
+ assert.equal(find(voidReadbackId).approvalProblem.label,"核准未完成");
+ assert.equal(find(voidReadbackId).approvalProblem.step,"寫入核准紀錄");
+ const voidReadbackDetail=await call(environmentManager,"detail",{applicationId:voidReadbackId,operation:"void"},rawDevB);
+ assert.equal(voidReadbackDetail.status,200,JSON.stringify(voidReadbackDetail));
+ assert.equal(voidReadbackDetail.body.canApprove,true);assert.equal(voidReadbackDetail.body.canWithdraw,true);
+ const voidReadbackReturn=await call(environmentManager,"withdraw",
+  {applicationId:voidReadbackId,operation:"void",reason:"合成退回",expectedRevision:1},rawDevB);
+ assert.equal(voidReadbackReturn.status,200,"An unsaved void approval can still be returned");
+ globalThis.fetch=prodProvider.transport;
+ const otherReviewer={...readbackGuard,cyIdContext:{...readbackGuard.cyIdContext,
+  employeeDisplay:async id=>{assert.equal(id,"review-owner");return "1235 合成主管";}}};
+ assert.equal((await call(otherReviewer,"approve",{applicationId:reviewId,expectedRevision:2},rawDevB)).body.error.code,
+  "ALLOWANCE_APPROVAL_REVIEWER_REQUIRED");
+ const reviewerDetail=await call(otherReviewer,"detail",{applicationId:reviewId,operation:"issue"},rawDevB);
+ assert.equal(reviewerDetail.body.canApprove,false);
+ assert.ok(reviewerDetail.body.rows.some(row=>row.label==="覆核主管"&&row.value==="1235 合成主管"));
+ assert.ok(reviewerDetail.body.rows.some(row=>row.label==="下一步"&&row.value.includes("1235 合成主管")));
+ const originalReviewer=config(environmentFixture.db,principal("ADMIN","review-owner"));
+ assert.equal((await call(originalReviewer,"detail",{applicationId:reviewId,operation:"issue"},rawDevB)).body.canApprove,true);
+ assert.deepEqual((await (await sync("production")).json()).unclosedAllowances.map(row=>row.application_id),[prodId]);
+ assert.equal((await sync("test","cydev_"+"c".repeat(64))).status,401);
+ assert.equal((await sync("other")).status,400);
+ assert.ok(!("unclosedAllowances" in await (await sync(undefined)).json()),"Clients without the additive field retain the existing payload");
+ const returnedAcrossDevices=await call(environmentManager,"withdraw",
+  {applicationId:testOnProdId,operation:"issue",reason:"合成退回",expectedRevision:1},rawDevB);
+ assert.equal(returnedAcrossDevices.status,200,JSON.stringify(returnedAcrossDevices));
+ const reconciled=await (await sync("test",rawDevA,[testOnProdId])).json();
+ assert.equal(reconciled.allowances.find(row=>row.application_id===testOnProdId)?.status,"withdrawn");
+ assert.ok(!reconciled.unclosedAllowances.some(row=>row.application_id===testOnProdId));
+ const staleReturn=await call(environmentManager,"withdraw",
+  {applicationId:testOnProdId,operation:"issue",reason:"合成退回",expectedRevision:1},rawDevB);
+ assert.equal(staleReturn.status,409);
+ assert.equal(prodProvider.calls.length,0,"Refreshing and returning cross-device pending work never calls AMEGO");
 
  } finally {environmentFixture.close();}
 
@@ -266,7 +409,7 @@ try{
  // Manager cancellation retains the immutable grant and reserved number.
  const cancelledId="application_cancel_unsent";
  await f.prepare(cancelledId);
- const manager22=config(db,principal("ADMIN","manager"),"true","23");
+ const manager22=config(db,principal("ADMIN","manager"),"true","24");
  const returnInput={applicationId:cancelledId,expectedRevision:3,operation:"issue",reason:"合成退回原因"};
  const ownId="application_requester_return";
  assert.equal((await call(employee,"create",{...input(ownId),workspaceId:undefined,deviceId:undefined},rawDevA)).status,200);
@@ -294,6 +437,110 @@ try{
  assert.equal(returnedView.status,200,JSON.stringify(returnedView));
  assert.ok(returnedView.body.rows.some(r=>r.label==="退回原因"&&r.value==="合成退回原因"));
  assert.equal(returnedView.body.canWithdraw,false);
+ assert.ok(returnedView.body.rows.some(r=>r.label==="退回主管"),"a manager return keeps the 退回主管 row");
+ assert.ok(!returnedView.body.rows.some(r=>r.label==="退回者"));
+ // Approve / void-approve need schema 24; schema 23 gets a fixed update-required answer before anything else.
+ for(const flags of [{},{ALLOWANCE_G0401_SEND_ENABLED:"true",ALLOWANCE_G0501_SEND_ENABLED:"true"}]){
+  const old=await call({...config(db,principal("ADMIN","manager"),"true","23"),...flags},"approve",{applicationId:pendingId,expectedRevision:1},rawDevB);
+  assert.equal(old.status,503);assert.equal(old.body.error.code,"ALLOWANCE_EXECUTION_UPDATE_REQUIRED");
+  const oldVoid=await call({...config(db,principal("ADMIN","manager"),"true","23"),...flags},"void-approve",{applicationId:"void_any_id_01",expectedRevision:1},rawDevB);
+  assert.equal(oldVoid.status,503);assert.equal(oldVoid.body.error.code,"ALLOWANCE_EXECUTION_UPDATE_REQUIRED");
+ }
+ // A system return (AMEGO refused the approved request) is shown as 退回者 = 系統（依光貿回覆）.
+ const systemId="application_system_return";await f.prepare(systemId);
+ await returnApprovedRequest(db,context,{workspaceId:ws,applicationId:systemId},"issue","光貿回覆 4040171：折讓金額已大於原發票開立金額；申請已退回結案。","AMEGO_4040171","request_system",clock);
+ const systemView=await call(manager22,"view",{applicationId:systemId,operation:"issue"},rawDevB);
+ assert.equal(systemView.status,200,JSON.stringify(systemView));
+ assert.ok(systemView.body.rows.some(r=>r.label==="退回者"&&r.value==="系統（依光貿回覆）"));
+ assert.ok(!systemView.body.rows.some(r=>r.label==="退回主管"));
+ assert.ok(systemView.body.rows.some(r=>r.label==="退回原因"&&/4040171/.test(r.value)));
+ assert.equal(systemView.body.canWithdraw,false);assert.equal(systemView.body.status,"withdrawn");
+ assert.equal(sql.prepare("SELECT actor_id FROM allowance_applications WHERE application_id=?").get(systemId).actor_id,"system");
+ // The return closed the request and released the original-invoice send fence: a NEW application for the
+ // same original invoice can be created through the route, approved and sent, while the returned row stays closed.
+ const reuseId="application_after_system_return";
+ const reuseCreate=await call(employee,"create",{...input(reuseId),workspaceId:undefined,deviceId:undefined},rawDevA);
+ assert.equal(reuseCreate.status,200,JSON.stringify(reuseCreate));
+ const reuseFetch=globalThis.fetch,reuseProvider=fakeOneShotProvider("A20261019"+String(sql.prepare("SELECT COALESCE(MAX(sequence),0)+1 AS n FROM allowance_number_ledger WHERE allowance_day='20261019'").get().n).padStart(3,"0"));globalThis.fetch=reuseProvider.transport;
+ try{
+  const reuseApprove=await call({...manager22,ALLOWANCE_G0401_SEND_ENABLED:"true"},"approve",{applicationId:reuseId,expectedRevision:1},rawDevB);
+  assert.equal(reuseApprove.status,200,JSON.stringify(reuseApprove));
+  assert.equal(reuseApprove.body.executionState,"completed","the new application sends: the returned one no longer holds the invoice");
+  assert.equal(reuseProvider.calls.filter(x=>x.endsWith("/g0401")).length,1);
+ }finally{globalThis.fetch=reuseFetch;}
+ assert.equal(sql.prepare("SELECT status FROM allowance_applications WHERE application_id=?").get(systemId).status,"withdrawn","the returned application stays closed");
+ // The system return stays a company problem until an administrator acknowledges it.
+ assert.ok(systemView.body.rows.some(r=>r.label==="退回確認"&&r.value==="待管理員確認"));
+ assert.equal(systemView.body.canAcknowledgeReturn,false,"device view carries no administrator");
+ const systemDetail=await call(manager22,"detail",{applicationId:systemId,operation:"issue"},rawDevB);
+ assert.equal(systemDetail.body.canAcknowledgeReturn,true);
+ assert.ok(systemDetail.body.rows.some(r=>r.label==="退回確認"&&r.value==="待管理員確認"));
+ assert.equal((await call(config(db,principal("USER","employee")),"detail",{applicationId:systemId,operation:"issue"},rawDevA)).body?.canAcknowledgeReturn??false,false);
+ const ackRuntime={...manager22,API_VERSION:"1",IDENTITY_AUTHORITY:{invalidateCache:async()=>({workspaceId:"identity_workspace",applicationId:"CYINVOICE",available:true,invalidated:[]})}};
+ const ackSync=async(ids=[])=>(await handleRuntimeSync(new Request("https://fake.invalid/v1/runtime/sync",{method:"POST",headers:{authorization:"Bearer "+rawDevB},
+  body:JSON.stringify({synchronize:true,authorities:[],allowanceEnvironment:"test",allowanceIds:ids})}),ackRuntime)).json();
+ const pendingSync=await ackSync([systemId]);
+ const pendingRow=pendingSync.pendingReturnAcknowledgements.find(r=>r.application_id===systemId);
+ assert.ok(pendingRow,"system return is listed until acknowledged");
+ assert.equal(pendingRow.status,"withdrawn");assert.equal(pendingRow.operation,"issue");
+ assert.equal(pendingRow.originalInvoiceNumber,invoice);
+ assert.match(pendingRow.progress,/^光貿拒絕，系統已退回結案：.*4040171/);
+ assert.ok(!pendingSync.unclosedAllowances.some(r=>r.application_id===systemId),"never mixed into the open work list");
+ assert.equal(pendingSync.allowances.find(r=>r.application_id===systemId).returnAcknowledgementRequired,true);
+ assert.ok(!pendingSync.pendingReturnAcknowledgements.some(r=>r.application_id===pendingId),"a manual return is never listed");
+ assert.ok(!(pendingSync.allowances.find(r=>r.application_id===pendingId)?.returnAcknowledgementRequired));
+ // Only administrators acknowledge; manual and unreturned rows are not pending.
+ const ackBody={applicationId:systemId,operation:"issue"};
+ const denied=await call(config(db,principal("USER","employee")),"return-acknowledge",ackBody,rawDevA);
+ assert.equal(denied.status,403);assert.equal(denied.body.error.code,"MANAGER_REQUIRED");
+ assert.equal((await call(manager22,"return-acknowledge",{...ackBody,applicationId:pendingId},rawDevB)).body.error.code,"RETURN_ACK_NOT_PENDING");
+ assert.equal((await call(manager22,"return-acknowledge",{...ackBody,applicationId:cancelledId},rawDevB)).status,409);
+ assert.equal((await call(manager22,"return-acknowledge",{...ackBody,applicationId:"application_does_not_exist"},rawDevB)).status,404);
+ assert.equal((await call(manager22,"return-acknowledge",{...ackBody,operation:"other"},rawDevB)).status,400);
+ assert.equal((await call(manager22,"return-acknowledge",{...ackBody,extra:1},rawDevB)).status,400);
+ assert.equal((await call(config(db,principal("ADMIN","manager"),"true","23"),"return-acknowledge",ackBody,rawDevB)).body.error.code,"ALLOWANCE_EXECUTION_UPDATE_REQUIRED");
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM allowance_return_acknowledgements").get().n,0);
+ const acked=await call(manager22,"return-acknowledge",ackBody,rawDevB);
+ assert.equal(acked.status,200,JSON.stringify(acked));assert.deepEqual(acked.body,{ok:true,applicationId:systemId,operation:"issue",acknowledged:true});
+ assert.equal((await call(manager22,"return-acknowledge",ackBody,rawDevB)).status,200,"idempotent");
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM allowance_return_acknowledgements").get().n,1);
+ assert.equal(sql.prepare("SELECT device_id FROM allowance_return_acknowledgements").get().device_id,devB);
+ const ackedSync=await ackSync([systemId]);
+ assert.ok(!ackedSync.pendingReturnAcknowledgements.some(r=>r.application_id===systemId));
+ assert.ok(!ackedSync.allowances.find(r=>r.application_id===systemId).returnAcknowledgementRequired);
+ const ackedView=await call(manager22,"detail",{applicationId:systemId,operation:"issue"},rawDevB);
+ assert.ok(/已確認$/.test(ackedView.body.rows.find(r=>r.label==="退回確認").value));assert.equal(ackedView.body.canAcknowledgeReturn,false);
+ assert.throws(()=>sql.prepare("UPDATE allowance_return_acknowledgements SET actor_id='x'").run(),/PERMANENT/);
+ assert.throws(()=>sql.prepare("DELETE FROM allowance_return_acknowledgements").run(),/PERMANENT/);
+ assert.throws(()=>sql.prepare("INSERT INTO allowance_return_acknowledgements VALUES('issue',?,?,'m','d','2026-10-19T08:00:00.000Z')").run(pendingId,ws),/ACK_SOURCE_INVALID/,"a manual return cannot be acknowledged");
+ assert.throws(()=>sql.prepare("INSERT INTO allowance_return_acknowledgements VALUES('void','application_does_not_exist',?,'m','d','2026-10-19T08:00:00.000Z')").run(ws),/ACK_SOURCE_INVALID/);
+ // A system-returned void (status stays approved) is listed and acknowledged the same way.
+ const sysVoid="void_system_return_01";
+ assert.equal((await call(employee,"void-create",{applicationId:sysVoid,environment:"test",allowanceNumber:"ALW-SYSVOID",originalInvoiceNumber:invoice,reason:"合成作廢原因"})).status,200);
+ assert.throws(()=>sql.prepare("INSERT INTO allowance_return_acknowledgements VALUES('void',?,?,'m','d','2026-10-19T08:00:00.000Z')").run(sysVoid,ws),/ACK_SOURCE_INVALID/,"an open void cannot be acknowledged");
+ const keepFetch=globalThis.fetch;
+ globalThis.fetch=async(url)=>{
+  if(url.endsWith("/invoice_query"))return Response.json({code:0,data:[invoiceRecord]});
+  if(url.endsWith("/allowance_status"))return Response.json({code:0,data:{"ALW-SYSVOID":{type:"D0401",status:99}}});
+  if(url.endsWith("/allowance_query"))return Response.json({code:0,data:{allowance_number:"ALW-SYSVOID",invoice_type:"D0401",invoice_status:99,
+   allowance_type:2,cancel_date:0,buyer_identifier:"0000000000",buyer_name:"FAKE BUYER",total_amount:50,tax_amount:0,wait:[],
+   product_item:[{original_invoice_number:invoice,original_invoice_date:20261019,original_description:"FAKE ITEM",quantity:1,unit_price:50,amount:50,tax:0,tax_type:1}]}});
+  if(url.endsWith("/g0501"))return Response.json({code:4050135});
+  throw new Error("unexpected financial transport");
+ };
+ try{
+  const sd=await call(manager,"detail",{applicationId:sysVoid,operation:"void"},rawDevB);
+  assert.equal(sd.status,200,JSON.stringify(sd));
+  const sa=await call({...manager,ALLOWANCE_G0501_SEND_ENABLED:"true"},"void-approve",{applicationId:sysVoid,expectedRevision:1,requestHash:sd.body.requestHash,expectedOfficialSnapshotHash:sd.body.officialSnapshotHash},rawDevB);
+  assert.equal(sa.status,200,JSON.stringify(sa));
+ }finally{globalThis.fetch=keepFetch;}
+ assert.equal(sql.prepare("SELECT last_error FROM allowance_void_requests WHERE application_id=?").get(sysVoid).last_error,"AMEGO_4050135");
+ const voidPendingSync=await ackSync();
+ const voidPending=voidPendingSync.pendingReturnAcknowledgements.find(r=>r.application_id===sysVoid);
+ assert.ok(voidPending);assert.equal(voidPending.operation,"void");assert.equal(voidPending.allowanceNumber,"ALW-SYSVOID");
+ assert.match(voidPending.progress,/4050135/);
+ assert.equal((await call(manager22,"return-acknowledge",{applicationId:sysVoid,operation:"void"},rawDevB)).status,200);
+ assert.ok(!(await ackSync()).pendingReturnAcknowledgements.some(r=>r.application_id===sysVoid));
  assert.equal((await call({...manager22,ALLOWANCE_G0401_SEND_ENABLED:"true"},"approve",{applicationId:pendingId,expectedRevision:2},rawDevB)).status,409);
  const sendingId="application_cancel_sending";await f.prepare(sendingId);
  sql.prepare("UPDATE allowance_number_ledger SET status='sending' WHERE application_id=?").run(sendingId);
@@ -358,6 +605,11 @@ try{
   assert.equal(ack.status,200,JSON.stringify(ack));assert.equal(ack.body.executionState,"processing");
   assert.equal(same.sql.prepare("SELECT status FROM allowance_applications WHERE application_id=?").get(sameId).status,"approved");
   assert.equal(same.sql.prepare("SELECT COUNT(*) AS n FROM allowance_execution_approvals WHERE application_id=?").get(sameId).n,1);
+  const staleApprove=await call(admin,"approve",{applicationId:sameId,expectedRevision:1},rawDevB);
+  assert.equal(staleApprove.status,409);
+  const duringSend=same.sql.prepare("SELECT execution_state,last_error FROM allowance_applications WHERE application_id=?").get(sameId);
+  assert.equal(duringSend.execution_state,"processing","Losing device cannot replace a winning device's execution state");
+  assert.equal(duringSend.last_error,"");
   admin.cyIdContext.revalidate=async()=>{throw new Error("LIVE_SESSION_ALREADY_CLOSED");};
   release();await Promise.all(pending);
   assert.equal(slow.calls.filter(x=>x.endsWith("/g0401")).length,1);
