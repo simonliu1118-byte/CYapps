@@ -1,6 +1,6 @@
 # CYERPAutoQuery Work Handoff
 
-> 更新：2026-12-10。目前正式版 **V1.4.3**（`VERSION=1.4.3`、`BUILD=0`，tag `cyerp-auto-query-v1.4.3`）；較舊的 Release 由使用者手動刪除，各版內容在 `CHANGELOG.md`。本文件只描述現況與待辦；規則以根 `REPOSITORY_RULES.md`、`REPO_POLICY.md` 與本專案 `PROJECT_RULES.md` 為準。之後的修改依規則升 Z 或 Build；使用者指示轉交 GPT 時依 `REPOSITORY_RULES.md` §11.4 與 `docs/work-orders/README.md`（2.11.0 起禁止多餘的測試與防護）。
+> 更新：2026-12-10。目前正式版 **V1.4.3**（tag `cyerp-auto-query-v1.4.3`）；`VERSION=1.4.4` 待發行；較舊的 Release 由使用者手動刪除，各版內容在 `CHANGELOG.md`。本文件只描述現況與待辦；規則以根 `REPOSITORY_RULES.md`、`REPO_POLICY.md` 與本專案 `PROJECT_RULES.md` 為準。之後的修改依規則升 Z 或 Build；使用者指示轉交 GPT 時依 `REPOSITORY_RULES.md` §11.4 與 `docs/work-orders/README.md`（2.11.0 起禁止多餘的測試與防護）。
 
 ## 現況
 
@@ -18,7 +18,7 @@
 
 ## 待辦
 
-- **下次改版一起做**（使用者 2026-12-10）：自動刪除 `logs` 內 14 天前的 `CYERPAutoQuery_*.log`（啟動時與每日換檔時）。使用者交代先不做，等下次改版。
+- （已於 V1.4.4 完成：LOG 自動刪除 14 天前的檔案。）
 
 ## 功能與實機紀錄（2026-10-28 整理）
 

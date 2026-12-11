@@ -163,7 +163,7 @@ internal sealed partial class ItemQueryService
 
         progress.Report("讀取匯出資料…");
         var sheets = await ExportFiles.ReadAsync(path, cancellationToken);
-        var (fields, warehouses) = Invi02Export.Parse(sheets, code, detailRequired: _exportHadDetail);
+        var (fields, warehouses) = Invi02Export.Parse(sheets, code);
         var result = new ItemQueryResult(code, fields, warehouses, watch.Elapsed);
         _log.Info("query", $"done item={_log.Value(code)} fields={fields.Count} warehouses={warehouses.Count} elapsed_ms={watch.ElapsedMilliseconds}");
         return result;
@@ -1017,26 +1017,23 @@ internal sealed partial class ItemQueryService
         if (page is null) LogChildren(dialog, "export-dialog");
         if (!NativeMethods.GetWindowRect(dialog, out var d))
             throw new InvalidOperationException("讀不到匯出設定視窗位置。");
-        _exportHadDetail = true;
         foreach (var tab in headerOnly ? Invi02Layout.ExportFieldTabs.Order.Take(1) : Invi02Layout.ExportFieldTabs.Order)
         {
             try
             {
                 await ShowExportTabAsync(dialog, page, d.ToRectangle(), tab, cancellationToken);
             }
-            catch (InvalidOperationException) when (tab != Invi02Layout.ExportFieldTabs.Order[0] && Win32Automation.FindTabSheet(dialog, tab) is null)
+            catch (InvalidOperationException) when (tab != Invi02Layout.ExportFieldTabs.Order[0])
             {
-                // A 品號 with no 庫別 has no 單身 tab at all (V1.4.2 LOG 2026-12-10: every such item failed).
+                // A 品號 with no 庫別 shows no 單身 tab (V1.4.2 LOG 2026-12-10); its sheet may still exist as a hidden
+                // window (V1.4.3 LOG 2026-12-11: 61 such items failed), so a tab that cannot be shown is skipped.
                 _log.Info("export", $"no export tab={tab}: the item has no 庫別");
-                _exportHadDetail = false;
                 continue;
             }
             await PressSelectAllAsync(dialog, tab, cancellationToken);
         }
     }
 
-    /// <summary>Whether the last 品號 export had its 單身 (庫別) tab; an item with no 庫別 has none.</summary>
-    private bool _exportHadDetail = true;
 
     private async Task ShowExportTabAsync(nint dialog, WindowControl? page, Rectangle dialogRect, string tab, CancellationToken cancellationToken)
     {
