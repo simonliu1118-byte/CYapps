@@ -254,6 +254,7 @@ internal sealed partial class MainForm : Form
         statusStrip.Items.Add(_agentStatus);
         statusStrip.Items.Add(_dpiHint);
         statusStrip.Items.Add(_buildStatus);
+        statusStrip.Items.Add(_checkUpdate);
         root.Controls.Add(statusStrip, 0, 5);
 
         CyVisualTheme.Apply(this);
