@@ -18,7 +18,8 @@
 - [x] V3.1.52 已合併與發行。包含本人待核准折讓的查看與撤回、主管審核、確認雲端撤回後精確清除該筆 pending 標記並刷新詳情、三區詳情、雙表序號、單行 20 字原因、折讓申請原生表格與儲存格編輯、鼎新零價贈品及日誌整理。Cloud 0.9.15 已完成部署。見 [#616](https://github.com/simonliu1118-byte/CYapps/pull/616) 與 [整合紀錄](PR602_INTEGRATION_20261112.md)。
 - [x] V3.1.52 Build 1 補齊 #602 剩餘兩項差異。雲端「處理中」摘要保留已知欄位，缺欄時各自顯示「提出者未取得」或「原因未取得」。Local 退回成功後主動刷新已開啟的發票詳情。GitHub Windows Build、Cloud Check 與 Governance Check 通過後已合併，原 #602 已關閉。見 [#657](https://github.com/simonliu1118-byte/CYapps/pull/657) 與 [#602](https://github.com/simonliu1118-byte/CYapps/pull/602)。
 
-- [ ] 以 V3.2.0 Build 2 工程包搭配 Cloud 0.9.18／schema 24（部署待使用者授權）驗收，依 [V3.2 計畫 §6 驗收清單](V3_2_IMPLEMENTATION_PLAN.md#6-驗證與未完項)：只做 Windows UI／DPI、雙機跨機、本機模式與受控部署；光貿行為依其公開 API 契約，由合成／契約測試覆蓋，不做真光貿交易驗收。
+- [x] V3.2.0 已部署、合併與發行（2026-12-11）：Cloud 0.9.18／schema 24 依暫停→migration 0024→`23:24`→重新開啟完成，[#659](https://github.com/simonliu1118-byte/CYapps/pull/659)、[#672](https://github.com/simonliu1118-byte/CYapps/pull/672) 合併，[正式 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v3.2.0)。
+- [ ] 以正式版 V3.2.0 搭配 Cloud 0.9.18／schema 24 驗收，依 [V3.2 計畫 §6 驗收清單](V3_2_IMPLEMENTATION_PLAN.md#6-驗證與未完項)：只做 Windows UI／DPI、雙機跨機與本機模式；光貿行為依其公開 API 契約，由合成／契約測試覆蓋，不做真光貿交易驗收。
 - [ ] 跨機協同留下一版；雙Windows真人完整驗收依已批准決定延至3.2上線後，不把本批CI／無憑證拒絕／單機隔離測試算成跨機通過。
 - [ ] V3.0／V3.1延期真人驗收只在 [POST_RELEASE_ACCEPTANCE](POST_RELEASE_ACCEPTANCE.md) 補證據並勾選，RC_TEST僅作案例參考，不在此重複列同一清單。
 - [ ] 酷澎實際特殊樣本、一般跨機OrderID／Work Item／Audit與小型營運摘要等保留原後續需求；多公司仍是V4.0候選，不在本批增加功能或變更既定版本範圍。
@@ -28,13 +29,14 @@
 
 以下日期／版本段落保留原工程證據及尚待釐清的需求細節；舊checkbox只反映當時狀態，不是第二份現行待辦。現行完成／未完邊界依上方索引、唯一計畫及延期驗收清單判讀，不能據舊「尚未部署／未啟用」重做維護。後續版本候選仍保留，不擅自刪除需求。
 
-## CYInvoice 3.2：完整折讓 API／跨機／離線／同步（正在開發）
+## CYInvoice 3.2：完整折讓 API／跨機／離線／同步（V3.2.0 已發行）
 
 - [x] V3.2 第一批工程來源沿既有 60 秒同步取得跨機未結案開立／作廢折讓，開窗及手動重新整理共用同步，並顯示核准未完成的步驟；Build 1 修正核准未保存被永久鎖住。見 [#659](https://github.com/simonliu1118-byte/CYapps/pull/659)。
 - [x] V3.2.0 Build 2 來源：核准後不再卡死、g0401／g0501 依光貿代碼表處理、系統退回結案待管理員確認（schema 24）、本機模式同步修正。Cloud／桌面 console 測試與 build 通過，最終 head CI 以 exact-head 結果為準。見 [#659](https://github.com/simonliu1118-byte/CYapps/pull/659)。
 - [x] **發票作廢跨機化（V3.2.0 Build 2，2026-12-10 使用者定案）**：雲端模式任一台送出、所有電腦可見、任一台處理（處理時才驗證主管帳密），光貿回覆代碼為唯一權威，系統退回與狀態 91 留在上傳問題待管理員確認；與折讓／折讓作廢雙向互斥（伺服端競態安全＋桌面依同步投影停用按鈕）。單機模式維持單機流程並套用同樣的光貿原則。契約見 [V3.2 計畫 2026-12-10 段](V3_2_IMPLEMENTATION_PLAN.md)。
 - [x] Cloud 0.9.17 已部署至原 Worker（部署日期晚於 2026-12-06，確切日期未記錄；2026-12-10 唯讀核對 bundle 與 Build 1 來源 `1f302b1` 相符，D1 仍 23 筆 migration、無未完成核准）。見 [MCP 交接](V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。
-- [ ] Cloud 0.9.18＋schema 24 受控部署（需 migration 0024／23:24，待使用者授權）＋雙 Windows／本機模式人工驗收（不含真光貿交易）。見 [現行計畫](V3_2_IMPLEMENTATION_PLAN.md)。
+- [x] Cloud 0.9.18＋schema 24 受控部署完成（2026-12-11，migration 0024／`23:24`）。
+- [ ] 雙 Windows／本機模式人工驗收（不含真光貿交易）。見 [現行計畫](V3_2_IMPLEMENTATION_PLAN.md)。
 - [x] 已知邊界：光貿已有同號但內容與核准內容不同時，不自動換號，由管理員向光貿核對。屬設計邊界，不需真光貿實測。
 - [ ] **下一版（V3.3）：狀態列「檢查更新」連結**（使用者 2026-12-11 經 CYERPAutoQuery 對話轉達）：狀態列版本標籤後加小連結，按下立即執行一次既有的定時更新檢查（沿用下載、提示、閒置更新流程，不另寫一套）；檢查或更新中不動作；已下載則提示「已下載，程式閒置時會自動更新」；沒有新版時顯示「目前已是最新版 Vx.y.z」；定時排程不變。CYERPAutoQuery、CYERPAutoInput 同步加入。
 
