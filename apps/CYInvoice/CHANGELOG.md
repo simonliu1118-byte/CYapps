@@ -5,6 +5,7 @@
 - 版本身分：使用者 2026-12-11 指示部署、合併並正式發行，BUILD 2→0，以 V3.2.0 發行。先前 GPT 產出的「V3.2.0 工程測試包」只是 CI artifact、從未發行；使用者說明本次為一次性特例（工程包本不該使用正式版號命名），不作為永久規則。
 - 部署流程 `cyinvoice-cloud-dev-deploy.yml` 新增 `allowance_activation`（none／disable／enable）手動輸入，對應既有 `deployment-preflight.mjs` 的 `CYINVOICE_ALLOWANCE_ACTIVATION`，讓 schema 升級可依原設計先暫停折讓、套用 migration、升 marker 再重新開啟。
 - 部署腳本修正：`deployment-preflight.mjs` 讀取 `d1_migrations` 時寫死 `LIMIT 23`，套用 0024 後讀不到第 24 筆，升級 `23:24` 被誤判 `MIGRATION_NOT_COMPLETE`（部署前即停止，未改動正式環境）。改為有界的 `LIMIT 100`，並加測試確保上限大於 migration 檔案數。
+- 部署（2026-12-11，皆由 main 執行部署流程）：暫停折讓並部署 Cloud 0.9.18（schema 23）→ 經 Cloudflare MCP 一次套用 migration 0024 並登錄 `d1_migrations` → `23:24` 升 marker 為 24 → 重新開啟折讓。前後檢通過（Workspace、裝置、CYID、外鍵正常；作廢與退回確認新表皆 0 筆、既有折讓資料不變），部署 log 掃描無識別碼外洩。
 - 以下為 Build 2 開發期間的完整變更。
 
 - 核准後只以核准紀錄為準：執行中不再重驗核准主管的 CYID 狀態（改密碼、改資料、改角色）、核准裝置是否仍有效、公司設定版本（重新輸入同一把光貿 App Key）。只要求賣方統編仍一致。
@@ -27,8 +28,8 @@
 - 已知取捨：升級到 0024 之前建立的折讓作廢申請沒有發票指紋，不受作廢互斥的伺服端觸發器保護（SQL 無法回填）；桌面仍會依同步資料停用按鈕。正式環境查證時折讓作廢申請為 0 筆，實際不受影響。
 - 移除 V3.1「回報跨機」（V3.1 原定的跨機處理目標未達成；該手動回報設計不符需求且從未使用。發票作廢跨機已於本版完成，其餘光貿同步衍生問題等類別排 V3.3）：桌面刪除按鈕、跨機待辦列、「依工作項目 ID 查回」與 CloudWorkItemClient；雲端 `/v1/work-items/*` 一律回 410 `WORK_ITEMS_RETIRED`，刪除 work-items 程式與測試。不改 schema（`work_items`／`work_item_audit_events` 保留，正式環境 0 筆）。
 - 補齊跨機未結案清單與測試／文件清理：Cloud 同輪回傳已核准但尚未完成（處理中／問題）的開立與作廢，桌面端接受該狀態並不重開已完成或已退回者；新增排程（60／300 秒、每輪 10＋10）、60 秒輪次權限＋折讓投影、公司卡觸發點（改由 Core `CompanyCardRefresher` 統一決定）與退回後同發票可再申請的測試；刪除無呼叫者的 `IssueDiagnosticLog.Export`；V3.2 計畫、README、TODO 與「跨機待辦」「系統診斷」過時文字改為現行契約，光貿行為依公開契約、不再要求真光貿驗收。無版本／Build 變動。
-- 驗證：Cloud `npx tsc --noEmit` 與 `npm test` 通過（含新增 amego-invoice-void、v3.2-invoice-void 兩組）；Linux 上整個 solution `dotnet build` 通過；桌面 console 測試通過（Allowance 32/32、VoidWorkflow 56/56、Core 86/86、Void 20/20、Sync 38/38、SyncCoordinator 15/15、SqliteMigration 14/14、Cloud client 全過）。WinForms 按鈕／對話框與啟動自測（已加入發票作廢列）僅在 Windows CI 執行，最終 head 的 CI 以 exact-head 結果為準（待確認）。雙台 Windows 真人驗收與受控部署待使用者。
-- 配套 Cloud 0.9.18 與 schema 24（`0024_allowance_approved_outcomes.sql`，升級 marker `23:24`），部署須同時執行資料庫結構更新；schema 未達 24 時，雲端以 503 `ALLOWANCE_EXECUTION_UPDATE_REQUIRED` 拒絕新的折讓核准。V3.1.52 搭配 Cloud 0.9.17 仍可運作。尚未部署，#659 維持 Draft，部署／合併／發行須使用者明確指示。
+- 驗證：Cloud `npx tsc --noEmit` 與 `npm test` 通過（含新增 amego-invoice-void、v3.2-invoice-void 兩組）；Linux 上整個 solution `dotnet build` 通過；桌面 console 測試通過（Allowance 32/32、VoidWorkflow 56/56、Core 86/86、Void 20/20、Sync 38/38、SyncCoordinator 15/15、SqliteMigration 14/14、Cloud client 全過）。WinForms 按鈕／對話框與啟動自測（已加入發票作廢列）僅在 Windows CI 執行，最終 head 9fb73cb 的 Windows Build（含啟動自測）、Cloud Check、Governance 皆通過。雙台 Windows 真人驗收待使用者。
+- 配套 Cloud 0.9.18 與 schema 24（`0024_allowance_approved_outcomes.sql`，升級 marker `23:24`），部署須同時執行資料庫結構更新；schema 未達 24 時，雲端以 503 `ALLOWANCE_EXECUTION_UPDATE_REQUIRED` 拒絕新的折讓核准。已於 2026-12-11 部署（見本段開頭與 MCP 交接）。
 
 ## V3.2.0 Build 1（工程版，核准未保存不再永久鎖住）
 

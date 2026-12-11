@@ -7,7 +7,21 @@
 
 以下歷史完成紀錄中的本機開窗測試是過往事實，不是後續部署的操作指令。
 
-## 待授權維護：Cloud 0.9.18＋schema 24（V3.2.0 Build 2）
+## 已完成：Cloud 0.9.18＋schema 24／V3.2.0 正式發行（2026-12-11）
+
+依使用者當批指示「直接部署合併發行」，全部由 main 執行 `cyinvoice-cloud-dev-deploy.yml`（canonical before→deploy→after），未在使用者電腦開窗測試：
+
+1. 前檢：D1 23 筆 migration、最後為 0023，無 schema 24 表；未完成核准 0 筆，折讓作廢申請 0 筆（作廢互斥指紋缺口實際不受影響）。preflight 模式因 0024 未套用而依設計以 `MIGRATION_NOT_COMPLETE` 停止，未改動。
+2. `deploy`＋`allowance_activation=disable`：暫停折讓並部署 Cloud 0.9.17→0.9.18（schema 仍 23）；Workspace 1、裝置 5、CYID 正常、外鍵檢查乾淨，checkpoint 2026-12-11T05:41:31Z。
+3. 經 Cloudflare MCP 以單一請求套用 `0024_allowance_approved_outcomes.sql` 全文並登錄 `d1_migrations`（第 24 筆）。逐物件比對正式 schema 與 0001～0024 本機重建結果，除 `allowance_void_requests` 早於 0024 的既有字元差異外完全一致；0024 新增欄位文字相同。
+4. `deploy`＋`schema_upgrade=23:24`：首次因部署腳本讀 `d1_migrations` 寫死 `LIMIT 23` 誤判未完成而在部署前停止（未改動）；以 [#672](https://github.com/simonliu1118-byte/CYapps/pull/672) 改為有界 `LIMIT 100` 並加測試後重跑成功，marker 24，checkpoint 05:51:44Z。
+5. `deploy`＋`allowance_activation=enable`：重新開啟折讓，checkpoint 05:53:06Z。
+6. 後檢：migration 24 筆、最後為 0024；`allowance_return_acknowledgements`、`invoice_void_requests`、`invoice_void_attempts`、`invoice_void_events` 皆 0 筆；`allowance_void_requests.original_invoice_fingerprint` 存在；既有折讓申請筆數不變。四次部署 log 掃描 D1／Worker 識別碼與 workers.dev 皆 0 筆。
+7. [#659](https://github.com/simonliu1118-byte/CYapps/pull/659)、#672 合併後，由 main 發行 [CYInvoice V3.2.0](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v3.2.0)（ZIP＋SHA-256）。
+
+剩餘：兩台 Windows 與本機模式真人驗收（見下方原計畫第 5 點）。
+
+## 原部署計畫（已於 2026-12-11 執行，保留作為流程參考）：Cloud 0.9.18＋schema 24（V3.2.0 Build 2）
 
 本批為 [#659](https://github.com/simonliu1118-byte/CYapps/pull/659) V3.2.0 Build 2（Draft）。Cloud 0.9.18 在 0.9.17 之上修正核准後執行卡死，並新增系統退回待管理員確認（schema 24：`0024_allowance_approved_outcomes.sql`、只增不改表 `allowance_return_acknowledgements`、路由 `POST /v1/allowances/return-acknowledge`；2026-12-10 同一個 migration 另新增發票作廢跨機化的表 `invoice_void_requests`、`invoice_void_attempts`、`invoice_void_events`，欄位 `allowance_void_requests.original_invoice_fingerprint`，與路由 `POST /v1/invoice-voids/{create,approve,withdraw,status,detail,view,return-acknowledge}`，不新增旗標，沿用 `ALLOWANCE_API_ENABLED`＋公司設定金鑰；schema 未達 24 時這些路由回 503 `INVOICE_VOID_UPDATE_REQUIRED`）。schema 未達 24 時，雲端以 503 `ALLOWANCE_EXECUTION_UPDATE_REQUIRED` 拒絕新的折讓核准，因此**必須同批執行 migration 0024 並使用 marker `23:24`**（`cloud/scripts/deployment-preflight.mjs` 已接受 `23:24`，`.github/workflows/cyinvoice-cloud-dev-deploy.yml` 已有 `23:24` 選項）。V3.1.52 桌面搭配 0.9.17 仍可運作。尚未部署；部署、合併、發行只在使用者明確指示後進行。
 
