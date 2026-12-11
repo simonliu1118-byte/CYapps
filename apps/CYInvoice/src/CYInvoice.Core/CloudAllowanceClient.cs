@@ -37,7 +37,7 @@ public sealed record CloudAllowanceOperationDetail(string ApplicationId, string 
 }
 public sealed record CloudAllowanceExecution(string ApplicationId, string ExecutionState, string ErrorCode);
 
-public sealed class CloudAllowanceClient
+public sealed partial class CloudAllowanceClient
 {
     private readonly HttpClient http;
     private readonly Uri endpoint;
@@ -96,9 +96,9 @@ public sealed class CloudAllowanceClient
             throw new InvalidDataException("Unknown Cloud allowance status.");
     }
     private async Task<JsonDocument> SendAsync(string action,object payload,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,string segment=Segment)
     {
-        using var req=new HttpRequestMessage(HttpMethod.Post,new Uri(endpoint,Segment+action)){
+        using var req=new HttpRequestMessage(HttpMethod.Post,new Uri(endpoint,segment+action)){
             Content=JsonContent.Create(payload)};
         req.Headers.Authorization=new AuthenticationHeaderValue("Bearer",deviceToken);
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
@@ -182,6 +182,7 @@ public sealed class CloudAllowanceClient
                 "RETURN_ACK_NOT_PENDING" => "這筆申請不需要或已完成退回確認。",
                 "DEVICE_INVALID" => "目前裝置授權已失效，請重新確認連線。",
                 "INVALID_REQUEST" => "折讓申請資料不符，請保留問題診斷供查證。",
+                _ when CloudInvoiceVoidErrors.Message(code) is { } known => known,
                 _ => approvalProblem?.Summary ?? ("折讓操作未完成（" + (Regex.IsMatch(code,@"^[A-Z0-9_]{3,100}$")?code:"UNKNOWN") + "），原申請已保留，請查看 log 紀錄。")
             },
             res.StatusCode);

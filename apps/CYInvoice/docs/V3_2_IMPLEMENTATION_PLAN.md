@@ -12,6 +12,39 @@
 
 - 2026-12-10 使用者決定：光貿視為永遠正確的可信供應商，以其公開 API 契約與代碼表為準，不再要求真光貿交易驗收（含實際 g0401／g0501 交易、同號重送實測）；光貿行為由合成／契約測試覆蓋。下文歷史段落所列「真光貿／真交易／財務正向驗收待驗」一律不再是待辦。人工驗收只保留 Windows UI／DPI、雙機跨機、本機模式，以及受控的 Cloud 0.9.18＋schema 24 部署。
 
+## 2026-12-10 發票作廢跨機化（V3.2.0 Build 2，使用者定案；現行契約）
+
+適用 CYID 雲端模式；單機（LocalOnly）維持單機流程。
+
+**原則**：任一台電腦建立的申請或問題，下次同步出現在所有電腦；任一台都能處理，管理員帳密只在處理時驗證。光貿是可信的唯一事實來源：非 0 的回覆代碼一律是明確答案，只有「沒有回覆或讀不出回覆」才是結果不明。核准是唯一決定，核准後執行不再重驗主管、裝置、公司設定版本或原始雜湊，只看發票的業務事實。「退回」一律是退回結案。系統退回留在「上傳問題」，由管理員確認；狀態 91＝上傳財政部失敗，是上傳問題，光貿之後呈現終態自動清除。
+
+**f0501 回覆代碼表（Cloud `amego-allowance-codes.ts`／桌面 `AmegoAllowanceCodes.F0501` 同表）**
+
+| 光貿代碼 | 處置 |
+| --- | --- |
+| 0 | 受理，之後以 invoice_query 跟進 |
+| 3050122 | 已作廢＝完成 |
+| 3050121／3050131 | 光貿仍在處理，等待 |
+| 10／18／21 | 暫時忙碌，同申請稍後重送 |
+| 11～16、19、22 | 帳號設定問題，列上傳問題，修正後自動再送 |
+| 3050141 | 退回結案「此發票已有折讓，須先作廢折讓」 |
+| 其餘 | 退回結案「光貿回覆 {代碼}：{說明}」 |
+
+**結果不明時**：以 invoice_query 判斷。已作廢（cancel_date>0，或 C0501 且狀態 99）＝完成；C0501 狀態 91＝上傳財政部失敗（問題，之後終態自動清除）；處理中（wait 或 C0501 狀態 1／2／3／31／32）＝等待；仍為已開立＝以同一申請重送，兩次 POST 至少相隔 60 秒，無次數上限；查無發票（光貿代碼 71）＝退回結案「光貿查無此發票」。
+
+**Cloud（schema 24，擴充 `0024_allowance_approved_outcomes.sql`，升級 marker 仍為 `23:24`）**：
+- 表：`invoice_void_requests`（申請、核准決定與執行投影同一列：`status` open／approved、`approval_kind` requester／manager、`execution_state`、`next_check_at`、`last_error`、`returned_at`＋加密退回原因）、`invoice_void_attempts`（每次 f0501，間隔 ≥ 60 秒、無上限）、`invoice_void_events`（只增）；`allowance_void_requests.original_invoice_fingerprint`（nullable）；`allowance_return_acknowledgements` 增 `invoice_void` 類型。
+- 路由 `POST /v1/invoice-voids/{create,approve,withdraw,status,detail,view,return-acknowledge}`：CYID 員工帳密在 body、Device token 驗證，與折讓路由同一套；schema < 24 回 503 `INVOICE_VOID_UPDATE_REQUIRED`；沿用 `ALLOWANCE_API_ENABLED`＋公司設定金鑰，不新增旗標。建立時先向光貿確認發票已開立可作廢（已作廢、處理中、查無發票各有明確錯誤）；電子、未列印／未送達、已收回證明聯直接核准並執行（取消原因 `{員工編號}-{原因}`，≤ 20 字），未收回證明聯待主管核准（`{主管編號}-{申請者編號}-{原因}`）。核准、退回、確認退回結案須主管／管理員。
+- 執行：核准當下一次送出，之後由 runtime sync 每輪最多 10 筆續做（處理中 60 秒、問題 300 秒再查）；每次嘗試前先查發票狀態，不盲送。
+- 互斥（雙向、競態安全）：與折讓用同一把 HMAC 發票指紋。有未結案折讓（待核准／覆核中／已核准未完成）或折讓作廢時建立作廢回 409 `INVOICE_VOID_BLOCKED_BY_ALLOWANCE`；有未結案發票作廢時建立折讓或折讓作廢回 409 `ALLOWANCE_BLOCKED_BY_INVOICE_VOID`。保證來自 SQL 觸發器與部分唯一索引，先讀後寫只用於友善訊息。0024 之前建立的折讓作廢沒有指紋，無法回填，不受伺服端保護（正式環境查證時 0 筆）。
+- 已開立折讓：建立作廢時 Cloud 先查光貿，光貿列出未作廢的折讓（cancel_date 為 0）即拒絕 409 `INVOICE_HAS_ACTIVE_ALLOWANCE`「此發票已有折讓，須先作廢折讓」；3050141 仍保留為核准後的最終防線。
+- 其他電腦同步到作廢完成後，各自向光貿重讀該張發票，所有電腦顯示已作廢（只讀，不送 f0501）。
+- runtime sync：operation `invoice_void` 併入未結案清單、待確認退回與每輪游標（`invoiceVoidCursor`／`allowanceCursors.invoiceVoid`）。
+
+**桌面（Core）**：`EmployeeVoidWorkflowService.SubmitAsync` 在雲端模式改為建立雲端申請（同樣的輸入與驗證），先把原申請 ID 寫入本機待查標記再送出，遺失回覆只讀回原 ID，不重建；`ServiceConnectivity`／`InvoiceSyncIssueStore` 把申請投影成待辦（`cloud_invoice_void_processing`／`cloud_invoice_void_problem`），系統退回待管理員確認，完成時向光貿重讀該發票再清除標記（`CloudInvoiceVoidCompletion`，不偽造已作廢）。按鈕停用由 Core `InvoiceActionGate` 依所有電腦同步來的投影決定，文字「作廢處理中」「申請已送出」，伺服端仍是最終裁決，409 代碼對應中文訊息（`CloudInvoiceVoidErrors`）。畫面（WinForms）：「發票作廢申請」「發票作廢待查證」列與詳情（核准作廢／退回／確認退回結案）。既有本機 `void_manual_review`／`void_pending_confirmation` 項目沿舊本機流程處理，雲端模式的新申請一律走雲端。
+
+**單機模式**：`InvoiceVoidService` 套同樣的光貿原則（代碼表、不明時回查 91／處理中／已作廢／仍開立），作廢與折讓（含折讓作廢人工確認）雙向互斥維持並補測。
+
 以下 2026-11-05 起的版號和部署狀態為歷史。
 
 2026-11-05新增獨立工程修正：**V3.1.46／BUILD0、Cloud Source0.9.14，已於2026-11-05完成原Worker部署與完整後驗**。原Cloud0.9.13／schema23已完成配套，原同機流程不變。本次只退役CYInvoice APP_ENV與其環境斷言，健康回報平台實際版本，部署後與流量版本核對；Windows兼容舊回應。無migration、新送出owner、財務旗標變動、定期查詢或真交易。具體維護與驗收停點見 [本機交接](V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。
@@ -277,6 +310,7 @@ V3只保留單一正式公司及內建光貿測試環境。多公司明確排入
 | 公司卡觸發 | `CompanyCardRefresherTests`：新裝置首次使用取卡、已是最新版次不重抓憑證、設定開啟／編輯每次詢問、重連邊緣才取、閒置輪次不取、本機模式與測試環境略過、失敗規則 |
 | 本機核准與恢復 | Core／Allowance／VoidWorkflow／Sync 測試：核准後重啟免再次主管操作、原號查回、防重送、官方完成原子結案、系統退回結案與 SQLite 升級 |
 | g0501 | Local／Cloud 合成驗證：無次數上限、相隔至少 60 秒、4050141 等待不重送、拒絕代碼退回結案、舊未知 Claim 不解鎖、官方已作廢收尾 |
+| 發票作廢跨機化 | Cloud `amego-invoice-void`／`v3.2-invoice-void`：f0501 代碼表、建立／核准／退回、系統退回與管理員確認、狀態 91 後轉終態、60／120 秒重送無上限、每輪 10 筆恢復、與折讓雙向互斥（含已核准處理中的折讓與折讓作廢、觸發器競態、409 中文訊息、對方結案後可再申請、光貿已有未作廢折讓時建立即拒絕）。桌面：Cloud client 路由／body／中文錯誤、`ServiceConnectivityTests`（新電腦看到申請、完成後重讀光貿並清標記、他機完成後本機也重讀光貿、系統退回待確認、撤回清除）、`EmployeeVoidWorkflowService` 雲端模式（偽造 Cloud）、`InvoiceActionGate`（Core）、本機 `InvoiceVoidService` 代碼表處置與 91 回查、單機雙向互斥 |
 | schema／migration | 0024 於隔離 SQLite 的升級與回滾、既有資料保留（`v3.2-allowance-migration-rehearsal`）；Cloud 部署另依 [MCP交接](V3_2_C_CLOUDFLARE_MCP_HANDOFF.md) |
 | 同步與診斷 | 事件游標與每日 log（requestId、階段、耗時）、不記秘密；UI 匯出診斷已退役 |
 | Windows／工程 CI | Windows 建置、啟動 smoke、Governance、Cloud 測試以 PR #659 exact-head 為準 |
@@ -285,7 +319,8 @@ V3只保留單一正式公司及內建光貿測試環境。多公司明確排入
 
 - Windows UI／DPI（100% 已驗範圍外的 125%／150% 仍未驗）與啟動 smoke 之外的實機操作觀感。
 - 雙 Windows 跨機協同：兩台電腦的待辦／處理中／上傳問題在 60 秒內一致。
-- 本機模式（LocalOnly）的同一套分類與退回規則。
+- 本機模式（LocalOnly）的同一套分類與退回規則（含發票作廢）。
+- 雙機發票作廢：A 電腦送出、B 電腦可見並由主管處理；與折讓雙向互斥的按鈕與訊息。
 - 受控部署 Cloud 0.9.18＋migration 0024（marker `23:24`）：待使用者授權，部署與前後檢依 MCP 交接。
 
 不再要求：真光貿 g0401／g0501 實際交易、同號重送實測、光貿回覆代碼逐一實測。
@@ -294,6 +329,6 @@ V3只保留單一正式公司及內建光貿測試環境。多公司明確排入
 
 V3.2 原 A～H（編輯、Local／Cloud開立、離線／回線、作廢、官方同步、舊UI退役、驗收）不移到3.3；上面是使用者定案的同範圍收斂。V3.3 的一般跨機OrderID／Work Item／Audit與既定後續需求由 [TODO](TODO.md) 維護；多公司明確排入V4.0，見[TODO §8](TODO.md)；自架／販售、營運摘要與DPI等維持[CLOUD_ROADMAP](CLOUD_ROADMAP.md)原延期，不因本批增加。
 
-V3.3 跨機問題（2026-12-10 使用者定案）：V3.3：完成所有跨機處理（含 V3.1 未達成的發票作廢與上傳問題跨機）——任一台產生的待辦／上傳問題於下次同步出現在所有電腦，任一台處理，處理時才驗證管理員帳密。V3.2 先發行。任一台產生的上傳問題／待辦於下次同步出現在所有電腦，任一台處理，處理時才驗證管理員帳密；分三類：(1) 需主管決定的業務（如發票作廢覆核）比照折讓改雲端；(2) 光貿同步衍生問題（上傳失敗、查無發票、比對失敗）存雲端共用、任一台處理後各台消除；(3) 純本機問題（如本機資料庫寫入失敗）只在該機。V3.1 原定目標（發票作廢與上傳問題跨機處理）未達成；V3.1 交付的手動回報 Work Item 不符需求且從未使用（正式 work_items 0 筆），已於 V3.2.0 Build 2 移除；正確做法（任一台產生、下次同步全部電腦可見、任一台處理、處理時才驗證管理員帳密）列為待完成項目。V3.2 不實作此設計，暫排 V3.3。
+V3.3 跨機問題（2026-12-10 使用者定案）：任一台產生的待辦／上傳問題於下次同步出現在所有電腦，任一台處理，處理時才驗證管理員帳密。其中需主管決定的業務（折讓與**發票作廢**）已於 V3.2.0 Build 2 雲端化並互斥；V3.3 剩下 (2) 光貿同步衍生問題（上傳失敗、查無發票、比對失敗）存雲端共用、任一台處理後各台消除；(3) 純本機問題（如本機資料庫寫入失敗）只在該機。V3.1 交付的手動回報 Work Item 不符需求且從未使用，已於 V3.2.0 Build 2 移除。
 
 V3.0／V3.1 已批准延期的真人驗收仍只在 [POST_RELEASE_ACCEPTANCE](POST_RELEASE_ACCEPTANCE.md) 追蹤。V3.1.1～V3.1.41 的舊分段實作、15分鐘核准、永久Claim／人工歸因等只由 CHANGELOG／Git保留歷史，不再當現行產品要求。

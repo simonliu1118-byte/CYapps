@@ -141,7 +141,7 @@ function validated(a:AllowanceActor|null,ws:string):a is AllowanceActor {
 // Domain-separate the HMAC key from the existing AES-GCM key. The original
 // invoice fingerprint must be unguessable even though invoice IDs have only
 // a small possible space; never hash a raw invoice number without a secret.
-async function keyedHash(keyHex:string,purpose:string,fields:unknown[]):Promise<string>{
+export async function allowanceKeyedHash(keyHex:string,purpose:string,fields:unknown[]):Promise<string>{
   if(typeof keyHex!=="string"||!/^[0-9a-f]{64}$/i.test(keyHex))
     throw new Error("COMPANY_ENCRYPTION_NOT_CONFIGURED");
   const bytes=Uint8Array.from(keyHex.match(/.{2}/g)!,v=>parseInt(v,16));
@@ -158,11 +158,11 @@ async function keyedHash(keyHex:string,purpose:string,fields:unknown[]):Promise<
 async function hashes(input:NewCloudAllowance,ctx:CloudAllowanceContext,seller:string) {
   const common=[input.workspaceId,seller,input.environment,input.originalInvoiceNumber];
   return {
-    requestHash:await keyedHash(ctx.encryptionKeyHex,"request",[
+    requestHash:await allowanceKeyedHash(ctx.encryptionKeyHex,"request",[
       ...common,input.applicationId,input.allowanceDay,
       input.requestedGross,input.reason??"",input.unnumberedTemplateJson]),
-    referenceHash:await keyedHash(ctx.encryptionKeyHex,"reference",common),
-    originalFingerprint:await keyedHash(ctx.encryptionKeyHex,"invoice-serialize",common)
+    referenceHash:await allowanceKeyedHash(ctx.encryptionKeyHex,"reference",common),
+    originalFingerprint:await allowanceKeyedHash(ctx.encryptionKeyHex,"invoice-serialize",common)
   };
 }
 const field=(id:string,hash:string)=>"allowance-frozen/"+id+"/"+hash;
@@ -174,7 +174,7 @@ async function configuredCompany(db:D1Database,workspace:string):Promise<Company
     throw new Error("ALLOWANCE_COMPANY_NOT_CONFIGURED");
   return c;
 }
-async function activeDevice(db:D1Database,workspace:string,device:string):Promise<boolean>{
+export async function activeDevice(db:D1Database,workspace:string,device:string):Promise<boolean>{
   const result=await db.prepare(`SELECT d.device_id FROM devices d
     JOIN workspaces w ON w.workspace_id=d.workspace_id
     WHERE d.device_id=?1 AND d.workspace_id=?2 AND d.status='active'
@@ -226,7 +226,14 @@ export async function createEncryptedCloudAllowance(db:D1Database,
     .bind(input.applicationId,input.workspaceId,company.seller_invoice,
       input.environment,company.revision,values.requestHash,
       values.originalFingerprint,input.allowanceDay,ciphertext,input.deviceId,at);
-  const result=await db.batch([insertApp,insertFrozen]);
+  let result:D1Result[];
+  try{result=await db.batch([insertApp,insertFrozen]);}
+  catch(error){
+    // An unclosed invoice void on this invoice refuses a new allowance (guard trigger).
+    if(error instanceof Error&&/ALLOWANCE_BLOCKED_BY_INVOICE_VOID/.test(error.message))
+      throw new Error("ALLOWANCE_BLOCKED_BY_INVOICE_VOID");
+    throw error;
+  }
   // D1 changes includes AFTER-trigger audit writes. SQL remains PK/CAS fenced;
   // zero or invalid counts cannot confirm a mutation.
   if(result.length!==2||result.some(r=>(!Number.isSafeInteger(r.meta.changes)||r.meta.changes<=0)))

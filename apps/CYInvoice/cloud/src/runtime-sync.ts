@@ -1,4 +1,6 @@
 import {decryptCompanyBusinessData} from "./company-settings";
+import {resumeApprovedInvoiceVoids} from "./invoice-void-one-shot-coordinator";
+import {invoiceVoidProgress,invoiceVoidReturnReason} from "./invoice-void-view";
 import {resumeApprovedCloudAllowances,systemReturnReason,type AllowanceExecutionEnv} from "./allowance-one-shot-coordinator";
 import { readDeviceSelfStatus } from "./device-self-status";
 import { employeeSnapshot } from "./employee-authority";
@@ -18,6 +20,19 @@ async function addAllowanceReferences(env: Env, workspaceId: string, projections
       const matching = byKey.get(key) ?? [];
       matching.push(row);
       byKey.set(key, matching);
+    }
+    const invoiceVoidIds = JSON.stringify([...new Set(projections.filter(row => row.operation === "invoice_void").map(row => row.application_id))]);
+    if (invoiceVoidIds !== "[]") {
+      const page = await env.DB.prepare(`SELECT application_id,request_hash,frozen_ciphertext AS ciphertext FROM invoice_void_requests
+        WHERE workspace_id=?1 AND application_id IN (SELECT value FROM json_each(?2))`).bind(workspaceId, invoiceVoidIds).all<Record<string,string>>();
+      for (const ref of page.results) {
+        const rows = byKey.get(`invoice_void:${ref.application_id}`) ?? [];
+        try {
+          const frozen = JSON.parse(await decryptCompanyBusinessData(env.COMPANY_SETTINGS_KEY_HEX, workspaceId,
+            "invoice-void/" + ref.application_id + "/" + ref.request_hash, ref.ciphertext));
+          for (const row of rows) if (typeof frozen.invoiceNumber === "string" && /^[A-Z]{2}\d{8}$/.test(frozen.invoiceNumber)) row.originalInvoiceNumber = frozen.invoiceNumber;
+        } catch { for (const row of rows) row.referenceError = "ALLOWANCE_REFERENCE_UNAVAILABLE"; }
+      }
     }
     const keys = (operation: string) => JSON.stringify([...new Set(projections.filter(row => row.operation === operation).map(row => row.application_id))]);
     const issueKeys = keys("issue"), voidKeys = keys("void");
@@ -45,6 +60,14 @@ async function addAllowanceReferences(env: Env, workspaceId: string, projections
 }
 
 function describeAllowance(row: Record<string, unknown>) {
+  if (row.operation === "invoice_void") {
+    const system = !!row.returnAcknowledgementRequired;
+    row.progress = system ? "光貿拒絕，系統已退回結案：" + invoiceVoidReturnReason(String(row.last_error ?? ""))
+      : invoiceVoidProgress({ status: row.status, execution_state: row.execution_state, last_error: row.last_error, returnedAt: row.returnedAt });
+    if (row.returnedAt || system) row.status = "withdrawn";
+    delete row.returnedAt;
+    return;
+  }
   if(row.returnedAt)row.status="withdrawn";
   if(row.returnAcknowledgementRequired){
     row.status="withdrawn";
@@ -83,7 +106,13 @@ async function readUnclosedAllowances(env: Env, workspaceId: string, environment
     FROM allowance_void_requests a INDEXED BY idx_allowance_void_workspace_queue
     WHERE a.workspace_id=?1 AND a.environment=?2 AND a.status IN ('open','approved') AND (a.status='open' OR a.execution_state<>'completed') AND a.returned_at IS NULL
   `).bind(workspaceId,environment,JSON.stringify(approvalSteps)).all<Record<string,unknown>>();
-  return rows.results;
+  // Cross-machine invoice voids (operation 'invoice_void'): open + approved unfinished.
+  const invoiceVoids = Number(env.SCHEMA_VERSION) >= 24 ? (await env.DB.prepare(`
+    SELECT a.application_id,a.environment,a.status,a.execution_state,a.last_error,a.request_id,'invoice_void' AS operation
+    FROM invoice_void_requests a INDEXED BY idx_invoice_void_queue
+    WHERE a.workspace_id=?1 AND a.environment=?2 AND a.returned_at IS NULL AND (a.status='open' OR a.execution_state<>'completed')
+    ORDER BY a.application_id LIMIT 100`).bind(workspaceId, environment).all<Record<string, unknown>>()).results : [];
+  return [...rows.results, ...invoiceVoids];
 }
 
 // System returns (AMEGO refused an approved request) that no administrator has
@@ -93,28 +122,31 @@ async function readUnclosedAllowances(env: Env, workspaceId: string, environment
 const PENDING_RETURN_CONDITION = {
   issue: "a.status='withdrawn' AND a.actor_id='system' AND a.returned_at IS NOT NULL",
   void: "a.status='approved' AND a.returned_at IS NOT NULL",
+  invoice_void: "a.status='approved' AND a.returned_at IS NOT NULL",
 } as const;
-const NO_ACK = (operation: "issue" | "void") =>
+type Operation = "issue" | "void" | "invoice_void";
+const TABLES: Record<Operation, string> = { issue: "allowance_applications", void: "allowance_void_requests", invoice_void: "invoice_void_requests" };
+const NO_ACK = (operation: Operation) =>
   `NOT EXISTS(SELECT 1 FROM allowance_return_acknowledgements k WHERE k.operation='${operation}' AND k.application_id=a.application_id)`;
 
 async function readPendingReturnAcknowledgements(env: Env, workspaceId: string, environment: "test" | "production") {
-  const read = async (operation: "issue" | "void") => (await env.DB.prepare(`
+  const read = async (operation: Operation) => (await env.DB.prepare(`
     SELECT a.application_id,a.environment,a.status,a.execution_state,a.last_error,a.request_id,'${operation}' AS operation
-    FROM ${operation === "issue" ? "allowance_applications" : "allowance_void_requests"} a
+    FROM ${TABLES[operation]} a
     WHERE a.workspace_id=?1 AND a.environment=?2 AND ${PENDING_RETURN_CONDITION[operation]} AND ${NO_ACK(operation)}
     ORDER BY a.returned_at DESC,a.application_id LIMIT 100`)
     .bind(workspaceId, environment).all<Record<string, unknown>>()).results;
-  const rows = [...await read("issue"), ...await read("void")].slice(0, 100);
+  const rows = [...await read("issue"), ...await read("void"), ...(await read("invoice_void"))].slice(0, 100);
   for (const row of rows) row.returnAcknowledgementRequired = true;
   return rows;
 }
 
 // Mark returned rows of the per-id projections that still await acknowledgement.
 async function markPendingReturns(env: Env, workspaceId: string, projections: Array<Record<string, unknown>>) {
-  for (const operation of ["issue", "void"] as const) {
+  for (const operation of ["issue", "void", "invoice_void"] as const) {
     const ids = [...new Set(projections.filter(row => row.operation === operation && row.returnedAt).map(row => row.application_id))];
     if (!ids.length) continue;
-    const found = await env.DB.prepare(`SELECT a.application_id FROM ${operation === "issue" ? "allowance_applications" : "allowance_void_requests"} a
+    const found = await env.DB.prepare(`SELECT a.application_id FROM ${TABLES[operation]} a
       WHERE a.workspace_id=?1 AND a.application_id IN (SELECT value FROM json_each(?2))
       AND ${PENDING_RETURN_CONDITION[operation]} AND ${NO_ACK(operation)}`)
       .bind(workspaceId, JSON.stringify(ids)).all<{ application_id: string }>();
@@ -135,7 +167,7 @@ export async function handleRuntimeSync(request: Request, env: Env, context?:Exe
   const respond = () => Response.json(result, { headers: { "cache-control": "no-store" } });
   // Return only terminal self-state. Provider state must never hide an explicit revoke.
   if (self.status === "revoked" || self.workspaceStatus !== "active") return respond();
-  let body: { synchronize?: boolean; authorities?: unknown[]; allowanceIds?:string[]; allowanceIssueCursor?:string; allowanceVoidCursor?:string;allowanceEventCursor?:number; allowanceEnvironment?: unknown };
+  let body: { synchronize?: boolean; authorities?: unknown[]; allowanceIds?:string[]; allowanceIssueCursor?:string; allowanceVoidCursor?:string;invoiceVoidCursor?:string;allowanceEventCursor?:number; allowanceEnvironment?: unknown };
   try { body = await request.json(); } catch { return Response.json({ ok: false }, { status: 400 }); }
   if (!body || typeof body.synchronize !== "boolean" || !Array.isArray(body.authorities) || body.authorities.length > 10_000)
     return Response.json({ ok: false }, { status: 400 });
@@ -149,7 +181,8 @@ export async function handleRuntimeSync(request: Request, env: Env, context?:Exe
       await cyIdDevice(request, env);
       result.binding = { provider: "CYID", ...binding };
       if(body.synchronize&&env.ALLOWANCE_API_ENABLED==="true"&&Number(env.SCHEMA_VERSION)>=21){
-        const work=resumeApprovedCloudAllowances(env,binding.workspaceId).catch(()=>console.warn("ALLOWANCE_RECOVERY_STORAGE_FAILED"));
+        const work=Promise.all([resumeApprovedCloudAllowances(env,binding.workspaceId),resumeApprovedInvoiceVoids(env,binding.workspaceId)])
+          .catch(()=>console.warn("ALLOWANCE_RECOVERY_STORAGE_FAILED"));
         if(context)context.waitUntil(work);else await work;
         const ids=Array.isArray(body.allowanceIds)?body.allowanceIds.filter(isAllowanceId).slice(0,100):[];
         const cursor=(value:unknown)=>typeof value==="string"&&/^[A-Za-z0-9_-]{8,100}$/.test(value)?value:"";
@@ -162,13 +195,20 @@ export async function handleRuntimeSync(request: Request, env: Env, context?:Exe
           UNION ALL SELECT ${columns},'void' AS operation FROM allowance_void_requests a
           WHERE workspace_id=?1 AND application_id IN (SELECT value FROM json_each(?2)) LIMIT 100`)
           .bind(binding.workspaceId,JSON.stringify(ids)).all<Record<string,unknown>>();
+        const invoiceColumns="application_id,environment,status,execution_state,last_error,request_id,returned_at AS returnedAt";
+        const knownInvoiceVoids=Number(env.SCHEMA_VERSION)>=24?await env.DB.prepare(`SELECT ${invoiceColumns},'invoice_void' AS operation FROM invoice_void_requests a
+          WHERE workspace_id=?1 AND application_id IN (SELECT value FROM json_each(?2)) LIMIT 100`)
+          .bind(binding.workspaceId,JSON.stringify(ids)).all<Record<string,unknown>>():{results:[]};
         const issue=await env.DB.prepare(`SELECT ${columns},'issue' AS operation FROM allowance_applications a
           WHERE workspace_id=?1 AND application_id>?2 ORDER BY application_id LIMIT 25`)
           .bind(binding.workspaceId,cursor(body.allowanceIssueCursor)).all<Record<string,unknown>>();
         const voids=await env.DB.prepare(`SELECT ${columns},'void' AS operation FROM allowance_void_requests a
           WHERE workspace_id=?1 AND application_id>?2 ORDER BY application_id LIMIT 25`)
           .bind(binding.workspaceId,cursor(body.allowanceVoidCursor)).all<Record<string,unknown>>();
-        result.allowances=[...new Map([...known.results,...issue.results,...voids.results]
+        const invoiceVoidPage=Number(env.SCHEMA_VERSION)>=24?await env.DB.prepare(`SELECT ${invoiceColumns},'invoice_void' AS operation FROM invoice_void_requests a
+          WHERE workspace_id=?1 AND application_id>?2 ORDER BY application_id LIMIT 25`)
+          .bind(binding.workspaceId,cursor(body.invoiceVoidCursor)).all<Record<string,unknown>>():{results:[]};
+        result.allowances=[...new Map([...known.results,...knownInvoiceVoids.results,...issue.results,...voids.results,...invoiceVoidPage.results]
           .map(row=>[`${row.operation}:${row.application_id}`,row])).values()];
         const after=Number.isSafeInteger(body.allowanceEventCursor)&&Number(body.allowanceEventCursor)>=0?Number(body.allowanceEventCursor):0;
         const events=await env.DB.prepare(`SELECT event_id,application_id,operation,stage,attempt,provider_code,http_status,response_received,request_id,error_code,recorded_at
@@ -176,7 +216,8 @@ export async function handleRuntimeSync(request: Request, env: Env, context?:Exe
         result.allowanceEvents=events.results;
         result.allowanceEventCursor=events.results.at(-1)?.event_id??after;
         result.allowanceCursors={issue:issue.results.length===25?issue.results.at(-1)!.application_id:"",
-          void:voids.results.length===25?voids.results.at(-1)!.application_id:""};
+          void:voids.results.length===25?voids.results.at(-1)!.application_id:"",
+          invoiceVoid:invoiceVoidPage.results.length===25?invoiceVoidPage.results.at(-1)!.application_id:""};
       }
       if (body.synchronize) {
         if (!env.IDENTITY_AUTHORITY) throw new CyIdError(503, "IDENTITY_CONFIGURATION_INVALID");

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using CYInvoice.Core.Amego;
+using CYInvoice.Core.Cloud;
 using CYInvoice.Core.Storage;
 
 namespace CYInvoice.Core.Invoicing;
@@ -60,12 +61,18 @@ public sealed class EmployeeVoidWorkflowService
     private readonly InvoiceSyncRepository syncRepository;
     private readonly InvoiceSyncIssueStore issueStore;
     private readonly Func<DateTimeOffset> now;
+    private readonly ICloudInvoiceVoidGateway? cloudGateway;
+    private readonly InvoiceDetailRefreshService? refresh;
 
     public EmployeeVoidWorkflowService(
         LocalRepository repository,
         InvoiceVoidService? voidService = null,
-        Func<DateTimeOffset>? now = null)
+        Func<DateTimeOffset>? now = null,
+        ICloudInvoiceVoidGateway? cloudGateway = null,
+        InvoiceDetailRefreshService? refresh = null)
     {
+        this.cloudGateway = cloudGateway;
+        this.refresh = refresh;
         this.repository = repository ?? throw new ArgumentNullException(nameof(repository));
         this.voidService = voidService ?? new InvoiceVoidService(repository);
         syncRepository = new InvoiceSyncRepository(repository.DataDirectory);
@@ -103,12 +110,33 @@ public sealed class EmployeeVoidWorkflowService
                 throw new InvalidOperationException("請確認紙本電子發票證明聯狀態");
         }
 
+        // Synced Cloud requests of ALL machines (and this machine's own markers) block first;
+        // the server repeats the check race-safely.
+        var gate = InvoiceActionGate.For(stored, issueStore, CurrentAccountKey());
+        if (gate.VoidBlockedReason is { } blocked) throw new InvalidOperationException(blocked);
+        // Local single-machine requests: allowance review, allowance void review/claim.
         if (issueStore.HasUnresolved(
                 CurrentAccountKey(),
                 expectedNumber,
                 EffectiveOrderId(stored),
-                InvoiceAllowanceIssueTypes.ManualReview))
-            throw new InvalidOperationException("這張發票已有折讓作業待處理，不能同時作廢");
+                InvoiceAllowanceIssueTypes.ManualReview,
+                InvoiceAllowanceVoidIssueTypes.ManualReview) ||
+            new LocalAllowanceVoidStore(repository.DataDirectory).HasClaimForInvoice(
+                CurrentAccountKey(), expectedNumber, EffectiveOrderId(stored)))
+            throw new InvalidOperationException(InvoiceActionGate.BlockedByAllowance);
+
+        if (repository.IdentityProvider.Kind == IdentityProviderKind.CyId)
+        {
+            // Cross-machine: the Cloud owns the request, the approval and the AMEGO call.
+            ValidateCurrentAccount(stored);
+            if (stored.InvoiceState != InvoiceStates.Opened || stored.UploadStatus != UploadStatuses.Complete)
+                throw new InvalidOperationException("只有已開立且光貿已完成上傳的發票可以作廢");
+            var submitted = await new CloudInvoiceVoidSubmissionService(repository, cloudGateway, refresh).SubmitAsync(
+                stored, employee.Name, employee.EmployeeNo, password, reason,
+                paperInvoice ? paperReceiptState : "electronic", cancellationToken).ConfigureAwait(false);
+            return new EmployeeVoidWorkflowResult(
+                ManualReviewRequired: submitted.Status == "open", Reload(stored), VoidResult: null, submitted.Message);
+        }
 
         if (paperInvoice && paperReceiptState == PaperInvoiceReceiptStates.Uncollected)
             return QueueManualReview(stored, employee, reason);

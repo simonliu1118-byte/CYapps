@@ -286,7 +286,15 @@ internal sealed class SyncIssuesForm : Form
                 row.SubItems.Add(identity.Item1.Length == 0 ? "尚未取得" : identity.Item1);
                 row.SubItems.Add(identity.Item2.Length == 0 ? "尚未取得" : identity.Item2);
                 var summary = issue.Message;
-                if (processing && cloudAllowance && !issue.IssueType.Contains("_void_", StringComparison.Ordinal))
+                if (processing && IsCloudInvoiceVoid(issue))
+                {
+                    var projection = issueStore.CloudProjection(accountKey, issue.OrderId, "invoice_void");
+                    var applicant = projection?.DetailRows.FirstOrDefault(r => r.Key == "申請員工").Value;
+                    var reason = projection?.DetailRows.FirstOrDefault(r => r.Key == "作廢原因").Value;
+                    summary = $"{(string.IsNullOrWhiteSpace(applicant) ? "提出者未取得" : applicant)}：" +
+                              (string.IsNullOrWhiteSpace(reason) ? "原因未取得" : reason);
+                }
+                else if (processing && cloudAllowance && !issue.IssueType.Contains("_void_", StringComparison.Ordinal))
                 {
                     var projection = issueStore.CloudProjection(accountKey, issue.OrderId);
                     var applicant = projection?.DetailRows.FirstOrDefault(r => r.Key == "申請員工").Value;
@@ -582,6 +590,27 @@ internal sealed class SyncIssuesForm : Form
             if (store.All("test|12345678").Any(item => item.OrderId == returnedId && item.ResolvedUtc is null) ||
                 acknowledged?.SubItems[5].Text == "待管理員確認")
                 throw new InvalidOperationException("管理員確認後，退回結案必須結案且不再待管理員確認。");
+            // Cross-machine invoice void: a request made elsewhere shows up as 待主管核准 in 處理中,
+            // and a system return waits for an administrator in 上傳問題 like the allowance ones.
+            const string voidId = "invoicevoid_smoke_row";
+            store.ApplyCloudAllowance("test|12345678", voidId, "invoice_void", "processing", "open", "",
+                originalInvoiceNumber: "AA00000004");
+            store.SaveCloudDetail("test|12345678", new(voidId, "invoice_void", "open", 1,
+                [new("申請員工", "1111 合成員工"), new("作廢原因", "重複開立")], "", ""));
+            sample.ReloadAll();
+            var voidRow = sample.list.Items.Cast<ListViewItem>().Single(row => row.Tag is InvoiceSyncIssue x && x.OrderId == voidId);
+            if (voidRow.SubItems[1].Text != "發票作廢申請" || voidRow.SubItems[2].Text != "AA00000004" ||
+                voidRow.SubItems[4].Text != "1111 合成員工：重複開立" || voidRow.SubItems[5].Text != "待主管核准")
+                throw new InvalidOperationException("其他電腦送出的發票作廢申請必須以業務文字出現在處理中並待主管核准。");
+            const string voidReturnedId = "invoicevoid_smoke_return";
+            store.ApplyCloudAllowance("test|12345678", voidReturnedId, "invoice_void", "completed", "withdrawn", "AMEGO_3050141",
+                originalInvoiceNumber: "AA00000005", progress: "光貿拒絕，系統已退回結案：此發票已有折讓，須先作廢折讓",
+                returnAcknowledgementRequired: true);
+            uploadIssues.ReloadAll();
+            var voidReturnedRow = uploadIssues.list.Items.Cast<ListViewItem>().SingleOrDefault(row =>
+                row.Tag is InvoiceSyncIssue item && item.OrderId == voidReturnedId);
+            if (voidReturnedRow is null || voidReturnedRow.SubItems[5].Text != "待管理員確認" || voidReturnedRow.SubItems[1].Text != "發票作廢待查證")
+                throw new InvalidOperationException("發票作廢被系統退回後必須留在上傳問題等管理員確認。");
             uploadIssues.Close();
             sample.Close();
         }
@@ -612,6 +641,7 @@ internal sealed class SyncIssuesForm : Form
             return;
         }
         if (SelectedIssue() is not { } issue) return;
+        if (IsCloudInvoiceVoid(issue)) { await ShowCloudInvoiceVoidAsync(issue); return; }
         var needsManager = NeedsManagerApproval(issue) || IssueState(issue) is "人工確認" or "等待確認" or "可結案";
         if(RequiresReturnAcknowledgement(issue)) { await ShowReturnAcknowledgementAsync(issue); return; }
         if(IsCloudAllowance(issue)&&!NeedsManagerApproval(issue)) { await ShowCloudProgressAsync(issue); return; }
@@ -787,8 +817,16 @@ internal sealed class SyncIssuesForm : Form
         }
     }
 
+    // Cross-machine Cloud operations: allowance issue / allowance void / invoice void.
     private static bool IsCloudAllowance(InvoiceSyncIssue issue) =>
-        issue.IssueType.StartsWith("cloud_allowance_", StringComparison.Ordinal);
+        issue.IssueType.StartsWith("cloud_allowance_", StringComparison.Ordinal) || IsCloudInvoiceVoid(issue);
+
+    private static bool IsCloudInvoiceVoid(InvoiceSyncIssue issue) =>
+        issue.IssueType.StartsWith("cloud_invoice_void_", StringComparison.Ordinal);
+
+    private static string CloudOperation(InvoiceSyncIssue issue) =>
+        IsCloudInvoiceVoid(issue) ? "invoice_void" :
+        issue.IssueType.Contains("_void_", StringComparison.Ordinal) ? "void" : "issue";
 
     private CloudAllowanceClient CloudAllowanceApi(HttpClient http)
     {
@@ -897,20 +935,22 @@ internal sealed class SyncIssuesForm : Form
     // in the cloud so every machine clears it.
     private bool RequiresReturnAcknowledgement(InvoiceSyncIssue issue) =>
         IsCloudAllowance(issue) && issue.ResolvedUtc is null &&
-        issueStore.CloudProjection(accountKey, issue.OrderId, issue.IssueType.Contains("_void_", StringComparison.Ordinal) ? "void" : "issue")
+        issueStore.CloudProjection(accountKey, issue.OrderId, CloudOperation(issue))
             ?.ReturnAcknowledgementRequired == true;
 
     private async Task ShowReturnAcknowledgementAsync(InvoiceSyncIssue issue)
     {
-        var isVoid = issue.IssueType.Contains("_void_", StringComparison.Ordinal);
-        var operation = isVoid ? "void" : "issue";
+        var operation = CloudOperation(issue);
+        var isVoid = operation == "void";
+        var invoiceVoid = operation == "invoice_void";
         var saved = issueStore.CloudProjection(accountKey, issue.OrderId, operation);
         var fields = saved?.DetailRows ?? [];
         var tables = saved?.Tables ?? [];
         try
         {
             using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
-            var data = await CloudAllowanceApi(http).ViewAsync(issue.OrderId, isVoid, lifetime.Token);
+            var data = invoiceVoid ? await CloudAllowanceApi(http).ViewInvoiceVoidAsync(issue.OrderId, lifetime.Token)
+                : await CloudAllowanceApi(http).ViewAsync(issue.OrderId, isVoid, lifetime.Token);
             if (data is not null)
             {
                 issueStore.SaveCloudDetail(accountKey, data);
@@ -929,9 +969,9 @@ internal sealed class SyncIssuesForm : Form
         if (fields.Count == 0)
             fields = CommonDetailRows(issue).Append(new("處理狀態", saved?.Progress.Length > 0 ? saved.Progress : issue.Message)).ToArray();
         fields = fields.Append(new("退回確認", "待管理員確認")).ToArray();
-        var view = AllowanceDetailPresentation.Build(TryFindIssueRecord(issue), fields, tables);
-        using var detail = new ManualReviewDetailForm(isVoid ? "折讓作廢退回結案" : "折讓退回結案", view.Fields, "確認退回結案",
-            tables: view.Tables, allowanceDetails: true);
+        var view = AllowanceDetailPresentation.Build(invoiceVoid ? null : TryFindIssueRecord(issue), fields, tables);
+        using var detail = new ManualReviewDetailForm(invoiceVoid ? "發票作廢退回結案" : isVoid ? "折讓作廢退回結案" : "折讓退回結案", view.Fields, "確認退回結案",
+            tables: view.Tables, allowanceDetails: !invoiceVoid);
         if (detail.ShowDialog(this) != DialogResult.OK || detail.SelectedAction != ManualReviewDetailAction.Primary) return;
         using var login = new EmployeeAdminLoginForm(repository, requiredRole: AppRole.Admin,
             requireOnline: repository.Settings.LoadOrCreate().CloudMode != CloudModes.LocalOnly);
@@ -941,7 +981,11 @@ internal sealed class SyncIssuesForm : Form
         {
             using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
             var api = CloudAllowanceApi(http);
-            try { await api.AcknowledgeReturnAsync(issue.OrderId, operation, login.EnteredEmployeeNo, login.AuthenticatedPassword, lifetime.Token); }
+            try
+            {
+                if (invoiceVoid) await api.AcknowledgeInvoiceVoidReturnAsync(issue.OrderId, login.EnteredEmployeeNo, login.AuthenticatedPassword, lifetime.Token);
+                else await api.AcknowledgeReturnAsync(issue.OrderId, operation, login.EnteredEmployeeNo, login.AuthenticatedPassword, lifetime.Token);
+            }
             catch (CloudApiException already) when (already.Code == "RETURN_ACK_NOT_PENDING")
             {
                 CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(already, "SyncIssuesForm");
@@ -962,12 +1006,14 @@ internal sealed class SyncIssuesForm : Form
 
     private async Task ShowCloudProgressAsync(InvoiceSyncIssue issue)
     {
-        var isVoid=issue.IssueType.Contains("_void_",StringComparison.Ordinal);
-        var saved=issueStore.CloudProjection(accountKey,issue.OrderId,isVoid?"void":"issue");
+        var operationName=CloudOperation(issue);
+        var invoiceVoid=operationName=="invoice_void";
+        var isVoid=operationName=="void";
+        var saved=issueStore.CloudProjection(accountKey,issue.OrderId,operationName);
         var fields=saved?.DetailRows??[]; var tables=saved?.Tables??[];
         try {
             using var http=new HttpClient(new HttpClientHandler { AllowAutoRedirect=false });
-            var data=await CloudAllowanceApi(http).ViewAsync(issue.OrderId,isVoid,lifetime.Token);
+            var data=invoiceVoid?await CloudAllowanceApi(http).ViewInvoiceVoidAsync(issue.OrderId,lifetime.Token):await CloudAllowanceApi(http).ViewAsync(issue.OrderId,isVoid,lifetime.Token);
             if(data is not null) { issueStore.SaveCloudDetail(accountKey,data);fields=issueStore.CloudProjection(accountKey,data.ApplicationId,data.Operation)?.DetailRows??data.Rows;tables=data.Tables.Count>0?data.Tables:issueStore.CloudProjection(accountKey,data.ApplicationId,data.Operation)?.Tables??[]; }
         } catch (Exception error)
         {
@@ -977,8 +1023,8 @@ internal sealed class SyncIssuesForm : Form
         }
         if(IsDisposed)return;
         if(fields.Count==0)fields=CommonDetailRows(issue).Append(new("處理狀態",saved?.Progress.Length>0?saved.Progress:issue.Message)).ToArray();
-        var dataView=AllowanceDetailPresentation.Build(TryFindIssueRecord(issue),fields,tables);
-        using var detail=new ManualReviewDetailForm(isVoid?"折讓作廢詳情":"折讓詳情",dataView.Fields,tables:dataView.Tables,allowanceDetails:true);
+        var dataView=AllowanceDetailPresentation.Build(invoiceVoid?null:TryFindIssueRecord(issue),fields,tables);
+        using var detail=new ManualReviewDetailForm(invoiceVoid?"發票作廢詳情":isVoid?"折讓作廢詳情":"折讓詳情",dataView.Fields,tables:dataView.Tables,allowanceDetails:!invoiceVoid);
         using var refreshTimer=new System.Windows.Forms.Timer { Interval=1500 };
         var refreshing=false;
         var previous=System.Text.Json.JsonSerializer.Serialize(new { dataView.Fields,dataView.Tables });
@@ -987,10 +1033,10 @@ internal sealed class SyncIssuesForm : Form
             refreshing=true;
             try {
                 using var http=new HttpClient(new HttpClientHandler { AllowAutoRedirect=false });
-                var update=await CloudAllowanceApi(http).ViewAsync(issue.OrderId,isVoid,lifetime.Token);
+                var update=invoiceVoid?await CloudAllowanceApi(http).ViewInvoiceVoidAsync(issue.OrderId,lifetime.Token):await CloudAllowanceApi(http).ViewAsync(issue.OrderId,isVoid,lifetime.Token);
                 if(update is null||detail.IsDisposed)return;
                 issueStore.SaveCloudDetail(accountKey,update);
-                var next=AllowanceDetailPresentation.Build(TryFindIssueRecord(issue),issueStore.CloudProjection(accountKey,update.ApplicationId,update.Operation)?.DetailRows??update.Rows,
+                var next=AllowanceDetailPresentation.Build(invoiceVoid?null:TryFindIssueRecord(issue),issueStore.CloudProjection(accountKey,update.ApplicationId,update.Operation)?.DetailRows??update.Rows,
                     issueStore.CloudProjection(accountKey,update.ApplicationId,update.Operation)?.Tables??update.Tables);
                 var fingerprint=System.Text.Json.JsonSerializer.Serialize(new { next.Fields,next.Tables });
                 if(fingerprint!=previous) { detail.UpdateContent(next.Fields,next.Tables);previous=fingerprint; }
@@ -1001,6 +1047,67 @@ internal sealed class SyncIssuesForm : Form
         detail.Shown+=(_,_)=>refreshTimer.Start();
         detail.FormClosed+=(_,_)=>refreshTimer.Stop();
         detail.ShowDialog(this);
+    }
+
+    // Cross-machine invoice void: any machine opens it; manager credentials are asked and
+    // verified by the server only when approving/returning. The approval is the single decision.
+    private async Task ShowCloudInvoiceVoidAsync(InvoiceSyncIssue issue)
+    {
+        if (manualReviewBusy) return;
+        if (RequiresReturnAcknowledgement(issue)) { await ShowReturnAcknowledgementAsync(issue); return; }
+        if (!NeedsManagerApproval(issue)) { await ShowCloudProgressAsync(issue); return; }
+        using var login = new EmployeeAdminLoginForm(repository, requiredRole: null,
+            requireOnline: repository.Settings.LoadOrCreate().CloudMode != CloudModes.LocalOnly);
+        if (login.ShowDialog(this) != DialogResult.OK) return;
+        SetManualReviewBusy(true);
+        var step = "detail";
+        CloudAllowanceClient? api = null;
+        try
+        {
+            using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+            api = CloudAllowanceApi(http);
+            var data = await api.OpenInvoiceVoidAsync(issue.OrderId, login.EnteredEmployeeNo, login.AuthenticatedPassword, lifetime.Token);
+            issueStore.SaveCloudDetail(accountKey, data);
+            if (IsDisposed) return;
+            var pending = data.Status == "open";
+            var view = AllowanceDetailPresentation.Build(null, data.Rows, data.Tables);
+            using var detail = new ManualReviewDetailForm("發票作廢申請", view.Fields,
+                pending && data.CanApprove == true ? "核准作廢" : "", allowCancelReturn: pending && data.CanWithdraw,
+                primaryDanger: true, tables: view.Tables);
+            if (detail.ShowDialog(this) != DialogResult.OK) return;
+            if (detail.SelectedAction == ManualReviewDetailAction.CancelReturn)
+            {
+                using var returned = new ReturnReasonForm();
+                if (returned.ShowDialog(this) != DialogResult.OK) return;
+                step = "withdraw";
+                await api.WithdrawInvoiceVoidAsync(issue.OrderId, login.EnteredEmployeeNo, login.AuthenticatedPassword, returned.Reason, lifetime.Token);
+                issueStore.ApplyCloudAllowance(accountKey, issue.OrderId, "invoice_void", "completed", "withdrawn", "");
+            }
+            else if (detail.SelectedAction == ManualReviewDetailAction.Primary && pending && data.CanApprove == true)
+            {
+                step = "approve";
+                var result = await api.ApproveInvoiceVoidAsync(issue.OrderId, login.EnteredEmployeeNo, login.AuthenticatedPassword, lifetime.Token);
+                issueStore.ApplyCloudAllowance(accountKey, issue.OrderId, "invoice_void", result.ExecutionState, "approved", result.ErrorCode);
+            }
+            else return;
+            RefreshOpenInvoiceDetails();
+            if (!IsDisposed) ReloadAll();
+        }
+        catch (Exception error)
+        {
+            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error, "SyncIssuesForm");
+            try { IssueDiagnosticLog.Record(repository.DataDirectory, issue.Id, "invoice_void_" + step + "_failed", issue.IssueType,
+                error: error, responseReceived: error.Data["ResponseReceived"] as bool?, requestId: error.Data["CloudRequestId"] as string); }
+            catch (Exception logError) when (logError is IOException or UnauthorizedAccessException)
+            { CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(logError, "SyncIssuesForm"); }
+            if (!IsDisposed)
+            {
+                ReloadAll();
+                MessageBox.Show(this, (step == "detail" ? "尚未開啟詳情，本次未送出核准或退回。\n" : "原申請已保留，請稍後查看處理結果。\n") +
+                    error.Message, step == "withdraw" ? "退回未完成" : step == "approve" ? "核准作廢未完成" : "讀取作廢申請失敗");
+            }
+        }
+        finally { if (!IsDisposed) SetManualReviewBusy(false); }
     }
 
     private void ShowProcessingDetails(InvoiceProcessingItem item)
@@ -1546,7 +1653,7 @@ internal sealed class SyncIssuesForm : Form
     private (string, string) CloudInvoiceIdentity(InvoiceSyncIssue issue, InvoiceRecord? pending = null, IReadOnlyList<InvoiceRecord>? loadedRecords = null)
     {
         var projection = issueStore.CloudProjection(accountKey, issue.OrderId,
-            issue.IssueType.Contains("_void_", StringComparison.Ordinal) ? "void" : "issue");
+            CloudOperation(issue));
         var records = loadedRecords ?? repository.Invoices.LoadOrCreate().Where(r => r.Environment + "|" + r.SellerInvoice == accountKey).ToArray();
         var pendingMatches = records.Where(r => CloudAllowanceSubmissionService.HasPending(r) &&
             CloudAllowanceSubmissionService.PendingApplicationId(r) == issue.OrderId).ToArray();
@@ -1705,13 +1812,13 @@ internal sealed class SyncIssuesForm : Form
 
     private CloudAllowanceApprovalProblem? CloudApprovalProblem(InvoiceSyncIssue issue) =>
         IsCloudAllowance(issue) && issue.IssueType.EndsWith("_problem", StringComparison.Ordinal)
-            ? issueStore.CloudProjection(accountKey,issue.OrderId,issue.IssueType.Contains("_void_",StringComparison.Ordinal)?"void":"issue")?.ApprovalProblem
+            ? issueStore.CloudProjection(accountKey,issue.OrderId,CloudOperation(issue))?.ApprovalProblem
             : null;
 
     private string IssueState(InvoiceSyncIssue issue)
     {
         if(IsCloudAllowance(issue)) {
-            var projection=issueStore.CloudProjection(accountKey,issue.OrderId,issue.IssueType.Contains("_void_",StringComparison.Ordinal)?"void":"issue");
+            var projection=issueStore.CloudProjection(accountKey,issue.OrderId,CloudOperation(issue));
             if(projection?.ReturnAcknowledgementRequired==true&&issue.ResolvedUtc is null)return "待管理員確認";
             if(projection?.Status=="withdrawn")return "已退回";
             if(projection?.ExecutionState=="completed")return "已完成";
@@ -1752,7 +1859,7 @@ internal sealed class SyncIssuesForm : Form
     {
         if (IsCloudAllowance(issue)) {
             var projection = issueStore.CloudProjection(accountKey, issue.OrderId,
-                issue.IssueType.Contains("_void_", StringComparison.Ordinal) ? "void" : "issue");
+                CloudOperation(issue));
             return projection?.Status is "open" or "review";
         }
         if (IsAllowanceVoidManualReview(issue))
@@ -1947,6 +2054,8 @@ internal sealed class SyncIssuesForm : Form
         "cloud_allowance_issue_problem" => "折讓申請待查證",
         "cloud_allowance_void_processing" => "折讓作廢申請",
         "cloud_allowance_void_problem" => "折讓作廢申請待查證",
+        "cloud_invoice_void_processing" => "發票作廢申請",
+        "cloud_invoice_void_problem" => "發票作廢待查證",
         InvoiceSyncIssueTypes.InvoiceListFailed => "發票清單查詢失敗",
         InvoiceSyncIssueTypes.AllowanceLimitExceeded => "折讓每日查詢超限",
         InvoiceSyncIssueTypes.QueryFailed => "發票回查失敗",

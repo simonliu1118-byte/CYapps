@@ -2,7 +2,7 @@
 // Trusted Worker injects current CYID authority and Device; no public HTTP,
 // manager approval, mutation, retries, offline send or deployed D1.
 import {encryptCompanyBusinessData,decryptCompanyBusinessData} from "./company-settings";
-import {allowanceActorParticipant,readAllowanceParticipant,type AllowanceParticipant} from "./allowance-frozen-store";
+import {allowanceActorParticipant,allowanceKeyedHash,readAllowanceParticipant,type AllowanceParticipant} from "./allowance-frozen-store";
 import type {AllowanceActor,AllowanceActorSource,CloudAllowanceContext} from "./allowance-frozen-store";
 import {validOfficialAllowanceNumber} from "./amego-allowance-void";
 
@@ -101,6 +101,9 @@ export async function createCloudAllowanceVoidApplication(
  const numberHash=await fingerprint(ctx.encryptionKeyHex,"number",identity);
  const requestHash=await fingerprint(ctx.encryptionKeyHex,"request",[
   ...identity,i.applicationId,i.originalInvoiceNumber,i.reason]);
+ // Same keyed value allowance_frozen_requests uses: the invoice-void exclusion is an indexed lookup.
+ const invoiceFingerprint=await allowanceKeyedHash(ctx.encryptionKeyHex,"invoice-serialize",
+  [i.workspaceId,c.seller_invoice,i.environment,i.originalInvoiceNumber]);
  const ciphertext=await encryptCompanyBusinessData(ctx.encryptionKeyHex,i.workspaceId,
   "allowance-void/"+i.applicationId+"/"+requestHash,
   JSON.stringify({v:1,allowanceNumber:i.allowanceNumber,
@@ -118,8 +121,8 @@ export async function createCloudAllowanceVoidApplication(
   const result=await db.prepare("INSERT INTO allowance_void_requests "+
    "(application_id,workspace_id,opened_by_device_id,environment,seller_invoice,"+
    "company_revision,allowance_fingerprint,request_hash,frozen_ciphertext,"+
-   "requester_actor_id,created_at,updated_at) "+
-   "SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11 "+
+   "requester_actor_id,created_at,updated_at,original_invoice_fingerprint) "+
+   "SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11,?13 "+
    "FROM devices d JOIN workspaces w ON w.workspace_id=d.workspace_id "+
    "JOIN company_settings c ON c.workspace_id=w.workspace_id "+
    "WHERE w.workspace_id=?2 AND w.status='active' "+
@@ -129,9 +132,12 @@ export async function createCloudAllowanceVoidApplication(
    "AND c.amego_app_key_ciphertext=?12")
    .bind(i.applicationId,i.workspaceId,i.deviceId,i.environment,c.seller_invoice,
      c.revision,numberHash,requestHash,ciphertext,first.employeeId,now,
-     c.amego_app_key_ciphertext).run();
+     c.amego_app_key_ciphertext,invoiceFingerprint).run();
   if((!Number.isSafeInteger(result.meta.changes)||result.meta.changes<=0))throw new Error("VOID_APPLICATION_STALE");
- }catch{
+ }catch(error){
+  // An unclosed invoice void on this invoice refuses the request (also enforced by a guard trigger).
+  if(error instanceof Error&&/ALLOWANCE_BLOCKED_BY_INVOICE_VOID/.test(error.message))
+   throw new Error("ALLOWANCE_BLOCKED_BY_INVOICE_VOID");
   // Lost D1 response or duplicate number is original-ID readback only.
   throw new Error("VOID_APPLICATION_UNCONFIRMED_READBACK_OR_INVESTIGATE");
  }

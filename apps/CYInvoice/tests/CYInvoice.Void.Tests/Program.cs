@@ -21,6 +21,13 @@ var tests = new (string Name, Func<Task> Run)[]
     ("later stable open query only unlocks retry without resending", Cases.ReconcileUnlocksRetryAsync),
     ("explicit rejection clears pending state without resend", Cases.ExplicitRejectionAsync),
     ("concurrent same invoice sends at most one f0501", Cases.ConcurrentVoidAsync),
+    ("f0501 code table follows the shared AMEGO dispositions", Cases.F0501TableAsync),
+    ("f0501 3050122 means AMEGO holds the void and waits for readback", Cases.AlreadyVoidedCodeAsync),
+    ("f0501 3050141 returns with the allowance-first text and reopens the invoice", Cases.AllowanceExistsAsync),
+    ("f0501 every other definite code is a refusal with its code text, never unknown", Cases.DefiniteCodeAsync),
+    ("f0501 busy and configuration codes reopen the invoice without a hidden resend", Cases.RetryAndConfigurationAsync),
+    ("lost f0501 reply then readback status 91 releases the invoice with the failure reason", Cases.UploadFailedReadbackAsync),
+    ("lost f0501 reply with an unreadable query is never stuck: a later readback decides", Cases.UnreadableThenVoidedAsync),
 };
 
 var failures = 0;
@@ -260,6 +267,126 @@ static class Cases
         AssertEx.Equal(InvoiceVoidOutcome.PendingConfirmation, second.Outcome);
         AssertEx.Equal(1, gateway.VoidCalls);
         AssertEx.Equal(true, Fixtures.PendingMarker(repository));
+    }
+    public static Task F0501TableAsync()
+    {
+        AssertEx.Equal(AmegoF0501Disposition.Accepted, AmegoAllowanceCodes.F0501(0));
+        AssertEx.Equal(AmegoF0501Disposition.AlreadyVoided, AmegoAllowanceCodes.F0501(3050122));
+        foreach (var code in new[] { 3050121, 3050131 }) AssertEx.Equal(AmegoF0501Disposition.Wait, AmegoAllowanceCodes.F0501(code));
+        foreach (var code in new[] { 10, 18, 21 }) AssertEx.Equal(AmegoF0501Disposition.Retry, AmegoAllowanceCodes.F0501(code));
+        foreach (var code in new[] { 11, 12, 13, 14, 15, 16, 19, 22 }) AssertEx.Equal(AmegoF0501Disposition.Configuration, AmegoAllowanceCodes.F0501(code));
+        foreach (var code in new[] { 3050141, 3050123, 3050125, 3050126, 3050111, 99999 }) AssertEx.Equal(AmegoF0501Disposition.Returned, AmegoAllowanceCodes.F0501(code));
+        AssertEx.Equal("此發票已有折讓，須先作廢折讓", AmegoAllowanceCodes.InvoiceVoidReturnText(3050141));
+        AssertEx.Equal("光貿回覆 3050125：發票不存在", AmegoAllowanceCodes.InvoiceVoidReturnText(3050125));
+        return Task.CompletedTask;
+    }
+
+    public static async Task AlreadyVoidedCodeAsync()
+    {
+        using var temporary = new TemporaryDirectory();
+        var gateway = new FakeGateway { VoidResponse = new VoidResponse(3050122, "已作廢") };
+        gateway.QueryPlan.Enqueue(Fixtures.Query());
+        gateway.QueryPlan.Enqueue(Fixtures.Query());
+        gateway.QueryPlan.Enqueue(Fixtures.Query(cancelDate: 1789790000));
+        var (service, repository, record) = Fixtures.CreateService(temporary.Path, gateway);
+        var first = await service.VoidAsync(record, "3015 退貨");
+        AssertEx.Equal(InvoiceVoidOutcome.PendingConfirmation, first.Outcome);
+        AssertEx.Equal(true, Fixtures.PendingMarker(repository));
+        var second = await service.VoidAsync(repository.Invoices.LoadOrCreate().Single(), "3015 退貨");
+        AssertEx.Equal(InvoiceVoidOutcome.Confirmed, second.Outcome);
+        AssertEx.Equal(1, gateway.VoidCalls);
+        AssertEx.Equal(InvoiceStates.Voided, repository.Invoices.LoadOrCreate().Single().InvoiceState);
+    }
+
+    public static async Task AllowanceExistsAsync()
+    {
+        using var temporary = new TemporaryDirectory();
+        var gateway = new FakeGateway { VoidResponse = new VoidResponse(3050141, "發票已存在折讓單") };
+        gateway.QueryPlan.Enqueue(Fixtures.Query());
+        gateway.QueryPlan.Enqueue(Fixtures.Query());
+        var (service, repository, record) = Fixtures.CreateService(temporary.Path, gateway);
+        var result = await service.VoidAsync(record, "3015 退貨");
+        AssertEx.Equal(InvoiceVoidOutcome.Rejected, result.Outcome);
+        AssertEx.Equal(true, result.Message.Contains("此發票已有折讓，須先作廢折讓"));
+        AssertEx.Equal(false, Fixtures.PendingMarker(repository));
+        AssertEx.Equal(InvoiceStates.Opened, repository.Invoices.LoadOrCreate().Single().InvoiceState);
+    }
+
+    public static async Task DefiniteCodeAsync()
+    {
+        using var temporary = new TemporaryDirectory();
+        var gateway = new FakeGateway { VoidResponse = new VoidResponse(3050125, "x") };
+        gateway.QueryPlan.Enqueue(Fixtures.Query());
+        gateway.QueryPlan.Enqueue(Fixtures.Query());
+        var (service, repository, record) = Fixtures.CreateService(temporary.Path, gateway);
+        var result = await service.VoidAsync(record, "3015 退貨");
+        AssertEx.Equal(InvoiceVoidOutcome.Rejected, result.Outcome);
+        AssertEx.Equal("光貿回覆 3050125：發票不存在", result.Message);
+        AssertEx.Equal(false, Fixtures.PendingMarker(repository));
+        // 3050123 used to be treated as a possible existing void; it is a definite answer now.
+        using var other = new TemporaryDirectory();
+        var second = new FakeGateway { VoidResponse = new VoidResponse(3050123, "已註銷") };
+        second.QueryPlan.Enqueue(Fixtures.Query());
+        second.QueryPlan.Enqueue(Fixtures.Query());
+        var (service2, repository2, record2) = Fixtures.CreateService(other.Path, second);
+        var result2 = await service2.VoidAsync(record2, "3015 退貨");
+        AssertEx.Equal(InvoiceVoidOutcome.Rejected, result2.Outcome);
+        AssertEx.Equal(false, Fixtures.PendingMarker(repository2));
+    }
+
+    public static async Task RetryAndConfigurationAsync()
+    {
+        foreach (var (code, outcome) in new[] { (10, InvoiceVoidOutcome.RetryReady), (21, InvoiceVoidOutcome.RetryReady), (16, InvoiceVoidOutcome.Rejected), (22, InvoiceVoidOutcome.Rejected) })
+        {
+            using var temporary = new TemporaryDirectory();
+            var gateway = new FakeGateway { VoidResponse = new VoidResponse(code, "x") };
+            gateway.QueryPlan.Enqueue(Fixtures.Query());
+            gateway.QueryPlan.Enqueue(Fixtures.Query());
+            var (service, repository, record) = Fixtures.CreateService(temporary.Path, gateway);
+            var result = await service.VoidAsync(record, "3015 退貨");
+            AssertEx.Equal(outcome, result.Outcome);
+            AssertEx.Equal(true, result.Message.Contains($"光貿回覆 {code}"));
+            AssertEx.Equal(1, gateway.VoidCalls);
+            AssertEx.Equal(false, Fixtures.PendingMarker(repository));
+            AssertEx.Equal(InvoiceStates.Opened, repository.Invoices.LoadOrCreate().Single().InvoiceState);
+        }
+    }
+
+    public static async Task UploadFailedReadbackAsync()
+    {
+        using var temporary = new TemporaryDirectory();
+        var gateway = new FakeGateway { VoidException = new TaskCanceledException("simulated timeout") };
+        gateway.QueryPlan.Enqueue(Fixtures.Query());
+        gateway.QueryPlan.Enqueue(new HttpRequestException("query unavailable"));
+        gateway.QueryPlan.Enqueue(Fixtures.Query(status: UploadStatuses.Error, type: "C0501"));
+        var (service, repository, record) = Fixtures.CreateService(temporary.Path, gateway);
+        var first = await service.VoidAsync(record, "3015 退貨");
+        AssertEx.Equal(InvoiceVoidOutcome.PendingConfirmation, first.Outcome);
+        var second = await service.VoidAsync(repository.Invoices.LoadOrCreate().Single(), "3015 退貨");
+        AssertEx.Equal(InvoiceVoidOutcome.Rejected, second.Outcome);
+        AssertEx.Equal(false, second.RequestSent);
+        AssertEx.Equal(false, Fixtures.PendingMarker(repository));
+        AssertEx.Equal(1, gateway.VoidCalls);
+    }
+
+    public static async Task UnreadableThenVoidedAsync()
+    {
+        using var temporary = new TemporaryDirectory();
+        var gateway = new FakeGateway { VoidException = new TaskCanceledException("simulated timeout") };
+        gateway.QueryPlan.Enqueue(Fixtures.Query());
+        gateway.QueryPlan.Enqueue(new HttpRequestException("query unavailable"));
+        gateway.QueryPlan.Enqueue(new HttpRequestException("still unavailable"));
+        gateway.QueryPlan.Enqueue(Fixtures.Query(cancelDate: 1789790000));
+        var (service, repository, record) = Fixtures.CreateService(temporary.Path, gateway);
+        var first = await service.VoidAsync(record, "3015 退貨");
+        AssertEx.Equal(InvoiceVoidOutcome.PendingConfirmation, first.Outcome);
+        var second = await service.VoidAsync(repository.Invoices.LoadOrCreate().Single(), "3015 退貨");
+        AssertEx.Equal(InvoiceVoidOutcome.PendingConfirmation, second.Outcome);
+        AssertEx.Equal(true, Fixtures.PendingMarker(repository));
+        var third = await service.ReconcilePendingAsync(repository.Invoices.LoadOrCreate().Single());
+        AssertEx.Equal(InvoiceVoidOutcome.Confirmed, third.Outcome);
+        AssertEx.Equal(1, gateway.VoidCalls);
+        AssertEx.Equal(InvoiceStates.Voided, repository.Invoices.LoadOrCreate().Single().InvoiceState);
     }
 }
 

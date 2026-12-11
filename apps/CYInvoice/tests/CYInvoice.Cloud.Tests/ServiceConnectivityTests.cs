@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using CYInvoice.Core;
 using CYInvoice.Core.Amego;
+using CYInvoice.Core.Cloud;
 using CYInvoice.Core.Invoicing;
 using CYInvoice.Core.Storage;
 
@@ -12,6 +13,7 @@ internal static class ServiceConnectivityTests
     {
         await AggregateSyncAsync();
         await ApprovedUnclosedAndPermissionRoundAsync();
+        await InvoiceVoidRoundAsync();
         using var temporary = new AuthorityTemporaryDirectory();
         var services = new Services();
         using var http = new HttpClient(services);
@@ -337,6 +339,121 @@ internal static class ServiceConnectivityTests
         // Approved rows must be unfinished: a completed approved row in the unclosed list is invalid.
         services.Reply = Round([], [Row("application_bad_unclosed","issue","approved","completed")]);
         Check(!(await connection.CheckAsync()).CloudAvailable, "an approved completed row in the unclosed list is rejected");
+    }
+
+    private static object VoidRow(string id, string status, string state, string number, string error = "", string progress = "", bool acknowledge = false) => new {
+        application_id = id, operation = "invoice_void", environment = "test", status, execution_state = state, last_error = error,
+        originalInvoiceNumber = number, progress, returnAcknowledgementRequired = acknowledge };
+
+    private static object VoidRound(object[] allowances, object[] unclosed, object[]? pendingReturns = null) => new {
+        ok = true,
+        device = new { workspaceId = "ws_services", deviceId = "dev_services", status = "active", workspaceStatus = "active" },
+        binding = new { provider = "CYID", workspaceId = "ws_services", identityWorkspaceId = "identity_services", applicationId = "CYINVOICE", consumerVersion = "1.0.3" },
+        permissions = new { ok = true, invalidated = Array.Empty<string>() },
+        allowances, unclosedAllowances = unclosed, pendingReturnAcknowledgements = pendingReturns ?? [],
+        allowanceCursors = new { issue = "", @void = "", invoiceVoid = "" }
+    };
+
+    private static async Task InvoiceVoidRoundAsync()
+    {
+        using var temporary = new AuthorityTemporaryDirectory();
+        var services = new Services();
+        using var http = new HttpClient(services);
+        var repository = LocalRepository.Open(temporary.Path, new TestProtector(), http);
+        var settings = repository.Settings.LoadOrCreate();
+        settings.CloudBaseUrl = "https://cloud.example.test/";
+        settings.CloudWorkspaceId = "ws_services";
+        settings.CloudDeviceId = "dev_services";
+        repository.Settings.SetCloudDeviceToken(settings, "cydev_" + new string('a', 64));
+        repository.Settings.ConfirmCyIdConfiguration(settings, new CyIdBinding(settings.CloudBaseUrl, settings.CloudWorkspaceId, settings.CloudDeviceId,
+            "identity_services", "CYINVOICE", "1.0.3", CyIdGateway.TokenDigest(repository.Settings.CloudDeviceToken(settings))));
+        repository.Settings.MarkCloudEmployeeAuthorityReady(settings);
+        repository.Settings.Save(settings);
+        var connection = repository.Connections;
+        var store = new InvoiceSyncIssueStore(repository.DataDirectory);
+        const string account = "test|12345678";
+
+        // A computer that never saw the request imports it from the shared Cloud state.
+        services.Reply = VoidRound([], [VoidRow("invoicevoid_remote_open", "open", "processing", "AA00000001", progress: "待主管核准")]);
+        Check((await connection.CheckAsync()).CloudAvailable, "round with an invoice void succeeds");
+        var queue = new InvoiceWorkQueue(repository).Load();
+        var open = queue.ProcessingIssues.Single(i => i.OrderId == "invoicevoid_remote_open");
+        Check(open.IssueType == "cloud_invoice_void_processing" && open.Message == "待主管核准", "an open request made elsewhere appears as a processing issue");
+        var voidNumber = new InvoiceRecord { Id = "gate_a", InvoiceNumber = "AA00000001", Environment = Environments.Test, SellerInvoice = AmegoDefaults.TestInvoice };
+        Check(InvoiceActionGate.For(voidNumber, store, account) is { VoidBlocked: true, AllowanceBlocked: true, VoidButtonText: "作廢處理中" },
+            "the synced request disables 作廢 and 折讓 for that invoice only");
+        Check(!InvoiceActionGate.For(new InvoiceRecord { Id = "gate_b", InvoiceNumber = "AA00000009" }, store, account).VoidBlocked, "other invoices stay available");
+
+        services.Reply = VoidRound([], [VoidRow("invoicevoid_remote_open", "approved", "processing", "AA00000001", progress: "已核准，正在向光貿作廢")]);
+        await connection.CheckAsync();
+        Check(new InvoiceWorkQueue(repository).Load().ProcessingIssues.Single(i => i.OrderId == "invoicevoid_remote_open").Message == "已核准，正在向光貿作廢", "approved processing progress");
+
+        services.Reply = VoidRound([], [VoidRow("invoicevoid_remote_open", "approved", "problem", "AA00000001", "AMEGO_UPLOAD_FAILED", "上傳財政部失敗")]);
+        await connection.CheckAsync();
+        queue = new InvoiceWorkQueue(repository).Load();
+        Check(queue.UploadIssues.Any(i => i.OrderId == "invoicevoid_remote_open" && i.IssueType == "cloud_invoice_void_problem" && i.ResolvedUtc is null) &&
+            queue.ProcessingIssues.All(i => i.OrderId != "invoicevoid_remote_open"), "91 / upload failure is an upload problem");
+
+        // Completion resolves the issue; this machine re-reads AMEGO and only then clears its marker.
+        var marked = new InvoiceRecord { Id = "marked_invoice", InvoiceNumber = "AA00000002", Environment = Environments.Test, SellerInvoice = AmegoDefaults.TestInvoice,
+            InvoiceState = InvoiceStates.Opened, UploadStatus = UploadStatuses.Complete, OrderId = "SYNTHETIC_ORDER", ApiOrderId = "SYNTHETIC_ORDER", InvoiceDate = "2026/12/10",
+            InvoiceTime = "14:00:00", Amount = 100, Items = [], ExtensionData = new Dictionary<string, JsonElement>() };
+        marked.ExtensionData[CloudInvoiceVoidPending.Key] = JsonSerializer.SerializeToElement(new {
+            ApplicationId = "invoicevoid_mine_done", WorkspaceId = "ws_services", DeviceId = "dev_services", Environment = "test",
+            InvoiceNumber = "AA00000002", CreatedAtUtc = DateTimeOffset.UtcNow });
+        repository.Invoices.Append(marked);
+        Check(CloudInvoiceVoidPending.Has(repository.Invoices.LoadOrCreate().Single()), "precondition: marker persisted");
+        repository.Connections.AfterInvoiceVoidSync = token => new CloudInvoiceVoidCompletion(repository,
+            new InvoiceDetailRefreshService(repository, (_, _) => new VoidedGateway())).RefreshCompletedAsync(token);
+        services.Reply = VoidRound([VoidRow("invoicevoid_remote_open", "approved", "completed", "AA00000001"),
+            VoidRow("invoicevoid_mine_done", "approved", "completed", "AA00000002")], []);
+        await connection.CheckAsync();
+        Check(store.Unresolved(account).All(i => i.OrderId is not ("invoicevoid_remote_open" or "invoicevoid_mine_done")), "completion resolves both issues");
+        var refreshed = repository.Invoices.LoadOrCreate().Single(r => r.Id == "marked_invoice");
+        Check(refreshed.InvoiceState == InvoiceStates.Voided && !CloudInvoiceVoidPending.Has(refreshed), "local state came from AMEGO and the marker is cleared");
+        Check(!InvoiceActionGate.For(voidNumber, store, account).VoidBlocked, "completed requests no longer block");
+
+        // A stale unclosed row must not reopen a completed request.
+        services.Reply = VoidRound([], [VoidRow("invoicevoid_remote_open", "approved", "processing", "AA00000001")]);
+        await connection.CheckAsync();
+        Check(store.Unresolved(account).All(i => i.OrderId != "invoicevoid_remote_open"), "completed stays completed");
+
+        // A system return waits for an administrator, then clears on every machine.
+        services.Reply = VoidRound([], [], [VoidRow("invoicevoid_returned", "withdrawn", "completed", "AA00000003",
+            "AMEGO_3050141", "光貿拒絕，系統已退回結案：此發票已有折讓，須先作廢折讓", acknowledge: true)]);
+        await connection.CheckAsync();
+        var returned = new InvoiceWorkQueue(repository).Load().UploadIssues.Single(i => i.OrderId == "invoicevoid_returned");
+        Check(returned.ResolvedUtc is null && returned.Message.Contains("此發票已有折讓，須先作廢折讓") && returned.IssueType == "cloud_invoice_void_problem",
+            "a system return stays in upload problems with its reason");
+        Check(!InvoiceActionGate.For(new InvoiceRecord { Id = "gate_c", InvoiceNumber = "AA00000003" }, store, account).VoidBlocked,
+            "a returned request releases the invoice at once");
+        services.Reply = VoidRound([VoidRow("invoicevoid_returned", "withdrawn", "completed", "AA00000003")], []);
+        await connection.CheckAsync();
+        Check(store.Unresolved(account).All(i => i.OrderId != "invoicevoid_returned"), "acknowledged elsewhere clears it here");
+
+        // Withdrawn by a manager on another machine resolves a pending request.
+        services.Reply = VoidRound([], [VoidRow("invoicevoid_withdrawn", "open", "processing", "AA00000004")]);
+        await connection.CheckAsync();
+        services.Reply = VoidRound([VoidRow("invoicevoid_withdrawn", "withdrawn", "completed", "AA00000004")], []);
+        await connection.CheckAsync();
+        Check(store.Unresolved(account).All(i => i.OrderId != "invoicevoid_withdrawn"), "withdrawn resolves the request");
+    }
+
+    private sealed class VoidedGateway : IAmegoGateway
+    {
+        public Task<QueryResponse> QueryByInvoiceNumberAsync(string id, CancellationToken token = default)
+        {
+            using var products = JsonDocument.Parse("[]");
+            return Task.FromResult(new QueryResponse(0, "", new QueryResult(id, "A0401", UploadStatuses.Complete, "20261210", "140000", "", "消費者",
+                "95", "5", "100", "", "", "", "", 1789790000, "SYNTHETIC_ORDER", 1789790000, products.RootElement.Clone(), 1, true) { AllowanceSummaryPresent = true }));
+        }
+        private static Task<T> Unexpected<T>() => throw new InvalidOperationException("Unexpected business call");
+        public Task<IssueResponse> IssueAsync(IssueRequest request, CancellationToken token = default) => Unexpected<IssueResponse>();
+        public Task<VoidResponse> VoidAsync(VoidRequest request, CancellationToken token = default) => Unexpected<VoidResponse>();
+        public Task<QueryResponse> QueryByOrderIdAsync(string id, CancellationToken token = default) => Unexpected<QueryResponse>();
+        public Task<StatusResponse> StatusAsync(IEnumerable<string> ids, CancellationToken token = default) => Unexpected<StatusResponse>();
+        public Task<byte[]> DownloadInvoicePdfAsync(string id, int style, CancellationToken token = default) => Unexpected<byte[]>();
+        public Task<BanResponse> QueryBanAsync(IEnumerable<string> bans, CancellationToken token = default) => Unexpected<BanResponse>();
     }
 
     private static void Check(bool value, string message) { if (!value) throw new InvalidOperationException(message); }

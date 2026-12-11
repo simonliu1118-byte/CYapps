@@ -133,6 +133,8 @@ public sealed class EmployeeAllowanceWorkflowService
                 InvoiceVoidIssueTypes.ManualReview,
                 InvoiceVoidSyncIssueTypes.PendingConfirmation))
             throw new InvalidOperationException("這張發票已有作廢作業待處理，不能提出折讓");
+        if (InvoiceActionGate.For(fresh, issueStore, accountKey).AllowanceBlockedReason is { } blockedByCloudVoid)
+            throw new InvalidOperationException(blockedByCloudVoid);
 
         var existing = ReadManualReview(fresh);
         if (existing is not null)

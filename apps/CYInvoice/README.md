@@ -8,7 +8,7 @@ Copyright © 2026 C.C. Liu, Chihyuan Co. All Rights Reserved.
 ## 版本狀態
 
 - 工程版本為 **V3.2.0 Build 2**（工程版，未發行），以 `VERSION`／`BUILD` 為準。最新正式版為 **V3.1.52**。見 [正式 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v3.1.52) 與 [待辦](docs/TODO.md)。
-- V3.2.0 Build 2 移除 V3.1「回報跨機」（V3.1 原定的跨機處理目標未達成，該手動回報不符需求且從未使用）：桌面不再有按鈕與跨機待辦列，雲端 `/v1/work-items/*` 回 410 `WORK_ITEMS_RETIRED`，D1 表不動；正確做法暫排 V3.3（見 [待辦](docs/TODO.md)）。
+- V3.2.0 Build 2 移除 V3.1「回報跨機」（V3.1 原定的跨機處理目標未達成，該手動回報不符需求且從未使用）：桌面不再有按鈕與跨機待辦列，雲端 `/v1/work-items/*` 回 410 `WORK_ITEMS_RETIRED`，D1 表不動。**發票作廢已於本版跨機化**（雲端模式：任一台送出、所有電腦可見、任一台處理，與折讓雙向互斥；單機模式維持單機流程），其餘光貿同步衍生問題等類別排 V3.3（見 [待辦](docs/TODO.md)）。
 - 原Worker：**Cloud0.9.17／API1／schema與marker23／CYID_ONLY**，2026-12-10 經 Cloudflare MCP 唯讀核對（bundle 與 #659 Build 1 來源 `1f302b1` 指紋相符；D1 23 筆 migration、最後為 0023，無 schema 24 表）。Cloud 0.9.18／schema 24 為 Build 2 來源，尚未部署；部署須同時執行 migration 0024（marker `23:24`）。V3.1.52 搭配 Cloud 0.9.17 可運作。
 - 正式 Release：[CYInvoice 最新版下載頁](https://github.com/simonliu1118-byte/CYapps/releases/latest)；V3.1.49 起內建自動更新；仍在 V3.1.48 以前的安裝須先手動下載一次。
 - 跨機未結案折讓沿既有 60 秒同步。開啟待辦／處理中或手動重新整理也會同步一次。Build 2 配套 Cloud 0.9.18／schema 24 尚未部署（#659 維持 Draft），雙 Windows 與本機模式真人驗收依現行計畫追蹤。Build 2 另含系統退回待管理員確認、本機模式同步修正，見 [CHANGELOG](CHANGELOG.md)。

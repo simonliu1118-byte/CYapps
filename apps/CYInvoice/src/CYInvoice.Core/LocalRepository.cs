@@ -101,7 +101,7 @@ public sealed class LocalRepository
         invoices.LoadOrCreate();
         buyerNames.LoadOrCreate();
 
-        return new LocalRepository(
+        var opened = new LocalRepository(
             data,
             cache,
             invoicePdfCache,
@@ -114,5 +114,7 @@ public sealed class LocalRepository
             identityRuntime,
             connections,
             serviceHttp);
+        connections.AfterInvoiceVoidSync = token => new CYInvoice.Core.Cloud.CloudInvoiceVoidCompletion(opened).RefreshCompletedAsync(token);
+        return opened;
     }
 }

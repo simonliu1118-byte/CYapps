@@ -9,14 +9,14 @@
 
 ## 待授權維護：Cloud 0.9.18＋schema 24（V3.2.0 Build 2）
 
-本批為 [#659](https://github.com/simonliu1118-byte/CYapps/pull/659) V3.2.0 Build 2（Draft）。Cloud 0.9.18 在 0.9.17 之上修正核准後執行卡死，並新增系統退回待管理員確認（schema 24：`0024_allowance_approved_outcomes.sql`、只增不改表 `allowance_return_acknowledgements`、路由 `POST /v1/allowances/return-acknowledge`）。schema 未達 24 時，雲端以 503 `ALLOWANCE_EXECUTION_UPDATE_REQUIRED` 拒絕新的折讓核准，因此**必須同批執行 migration 0024 並使用 marker `23:24`**（`cloud/scripts/deployment-preflight.mjs` 已接受 `23:24`，`.github/workflows/cyinvoice-cloud-dev-deploy.yml` 已有 `23:24` 選項）。V3.1.52 桌面搭配 0.9.17 仍可運作。尚未部署；部署、合併、發行只在使用者明確指示後進行。
+本批為 [#659](https://github.com/simonliu1118-byte/CYapps/pull/659) V3.2.0 Build 2（Draft）。Cloud 0.9.18 在 0.9.17 之上修正核准後執行卡死，並新增系統退回待管理員確認（schema 24：`0024_allowance_approved_outcomes.sql`、只增不改表 `allowance_return_acknowledgements`、路由 `POST /v1/allowances/return-acknowledge`；2026-12-10 同一個 migration 另新增發票作廢跨機化的表 `invoice_void_requests`、`invoice_void_attempts`、`invoice_void_events`，欄位 `allowance_void_requests.original_invoice_fingerprint`，與路由 `POST /v1/invoice-voids/{create,approve,withdraw,status,detail,view,return-acknowledge}`，不新增旗標，沿用 `ALLOWANCE_API_ENABLED`＋公司設定金鑰；schema 未達 24 時這些路由回 503 `INVOICE_VOID_UPDATE_REQUIRED`）。schema 未達 24 時，雲端以 503 `ALLOWANCE_EXECUTION_UPDATE_REQUIRED` 拒絕新的折讓核准，因此**必須同批執行 migration 0024 並使用 marker `23:24`**（`cloud/scripts/deployment-preflight.mjs` 已接受 `23:24`，`.github/workflows/cyinvoice-cloud-dev-deploy.yml` 已有 `23:24` 選項）。V3.1.52 桌面搭配 0.9.17 仍可運作。尚未部署；部署、合併、發行只在使用者明確指示後進行。
 
 獲當批部署授權後：
 1. 前檢（唯讀）：確認 schema／marker 為 23、`d1_migrations` 為 23 筆且最後為 `0023_allowance_return_decision.sql`、無 schema 24 表；查 `allowance_applications` 與 `allowance_void_requests` 各狀態筆數及「核准但未完成」筆數，只回報數量，不貼內容；確認健康檢查、綁定與旗標。
 2. 備份：記錄 D1 Time Travel 書籤，保存原程式與設定（沿既有加密保存方式），回復版本為 0.9.17。
 3. 執行 migration 0024，marker 使用 `23:24`，沿原 before／deploy／after 流程部署 Cloud 0.9.18。
-4. 後檢：schema／marker 為 24、migration 為 24 筆、`allowance_return_acknowledgements` 存在、健康檢查正常、正式 CYID／綁定／旗標不變、原資料筆數一致；不執行真實光貿交易。
-5. 兩台 Windows 與本機模式驗收：系統退回後原發票鎖定即解除、上傳問題顯示光貿原因、管理員「確認退回結案」後各台同步清除；核准後執行、狀態 91、查無原號等情境；本機模式「標記已解決」。
+4. 後檢：schema／marker 為 24、migration 為 24 筆、`allowance_return_acknowledgements`、`invoice_void_requests`、`invoice_void_attempts`、`invoice_void_events` 存在且為空、`allowance_void_requests` 有 `original_invoice_fingerprint` 欄、健康檢查正常、正式 CYID／綁定／旗標不變、原資料筆數一致；不執行真實光貿交易。
+5. 兩台 Windows 與本機模式驗收：發票作廢（A 電腦送出、B 電腦可見並由主管處理；與折讓互斥雙向確認），系統退回後原發票鎖定即解除、上傳問題顯示光貿原因、管理員「確認退回結案」後各台同步清除；核准後執行、狀態 91、查無原號等情境；本機模式「標記已解決」。
 
 ## 已記錄：Cloud 0.9.17 已上線（2026-12-10 唯讀核對）
 

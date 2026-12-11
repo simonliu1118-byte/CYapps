@@ -13,6 +13,19 @@ const CONFIGURATION = new Set([11, 12, 13, 14, 15, 16, 19, 22]);
 export type G0401Disposition = "accepted" | "collision" | "retry" | "configuration" | "returned";
 export type G0501Disposition = "accepted" | "already_voided" | "wait" | "retry" | "configuration" | "returned";
 
+export type F0501Disposition = "accepted" | "already_voided" | "wait" | "retry" | "configuration" | "returned";
+
+// f0501 (發票作廢). 3050122 means AMEGO already holds the void, so it is the
+// desired end state. 3050121/3050131: AMEGO is still opening/processing it.
+export function f0501Disposition(code: number): F0501Disposition {
+  if (code === 0) return "accepted";
+  if (code === 3050122) return "already_voided";
+  if (code === 3050121 || code === 3050131) return "wait";
+  if (TEMPORARY.has(code)) return "retry";
+  if (CONFIGURATION.has(code)) return "configuration";
+  return "returned";
+}
+
 export function g0401Disposition(code: number): G0401Disposition {
   if (code === 0) return "accepted";
   if (code === 4040161 || code === 4040162) return "collision";
@@ -50,10 +63,19 @@ const TEXT: Record<number, string> = {
   4040162: "折讓單號已存在作廢折讓", 4040163: "折讓類型錯誤",
   4040171: "折讓金額已大於原發票開立金額", 4040173: "加上其他折讓後已大於原發票開立金額",
   4050112: "送出資料應為陣列", 4050121: "折讓單號錯誤", 4050131: "折讓開立中", 4050132: "折讓已作廢",
+  3050111: "作廢發票號碼錯誤", 3050112: "送出資料應為陣列", 3050113: "作廢原因超過 20 字",
+  3050121: "發票開立中", 3050122: "發票已作廢", 3050123: "發票已註銷", 3050124: "發票類型錯誤",
+  3050125: "發票不存在", 3050126: "已超過修改期限", 3050131: "發票等待開立／作廢／註銷", 3050141: "發票已存在折讓單",
   4050133: "折讓類型錯誤", 4050134: "折讓單不存在", 4050135: "已超過修改期限", 4050141: "等待折讓開立／作廢",
 };
 
 export function amegoCodeText(code: number): string {
   const text = TEXT[code];
   return text ? `光貿回覆 ${code}：${text}` : `光貿回覆代碼 ${code}`;
+}
+
+// Reason text of an invoice void that AMEGO definitively refused.
+export function invoiceVoidReturnText(code: number): string {
+  if (code === 3050141) return "此發票已有折讓，須先作廢折讓";
+  return amegoCodeText(code);
 }

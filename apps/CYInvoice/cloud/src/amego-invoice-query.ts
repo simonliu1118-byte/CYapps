@@ -16,6 +16,8 @@ export interface OfficialAllowanceHistorySummary {
 }
 export interface OfficialInvoiceSnapshot {
   invoiceNumber: string;
+  // AMEGO record type: C0401 invoice, C0501 void.
+  invoiceType: string;
   orderId: string;
   uploadStatus: number;
   voidPending: boolean;
@@ -303,7 +305,7 @@ async function queryOfficialInvoice(
     new Uint8Array(encoder.encode(JSON.stringify(record))));
   const snapshotSha256=Array.from(new Uint8Array(digest),
     n=>n.toString(16).padStart(2,"0")).join("");
-  return {invoiceNumber,orderId:typeof record.order_id==="string"?record.order_id:typeof record.OrderId==="string"?record.OrderId:"",uploadStatus:status,voidPending,hasUnsettledMutation,cancelDate:cancel,
+  return {invoiceNumber,invoiceType:(str(record.type??record.invoice_type)??"").trim().toUpperCase(),orderId:typeof record.order_id==="string"?record.order_id:typeof record.OrderId==="string"?record.OrderId:"",uploadStatus:status,voidPending,hasUnsettledMutation,cancelDate:cancel,
     totalAmount:gross,
     invoiceDate:record.date??record.invoice_date??null,
     detailVat:record.detail_vat??null,

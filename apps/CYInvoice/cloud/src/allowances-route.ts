@@ -33,7 +33,7 @@ const reply=(status:number,data:Record<string,unknown>)=>Response.json(
   "cache-control":"no-store","x-content-type-options":"nosniff"}});
 const id=(v:unknown)=>typeof v==="string"&&/^[A-Za-z0-9_-]{8,100}$/.test(v);
 const rev=(v:unknown)=>Number.isSafeInteger(v)&&(v as number)>0;
-const manager=(actor:AllowanceActor)=>actor.workspaceRole==="ADMIN"||
+export const manager=(actor:AllowanceActor)=>actor.workspaceRole==="ADMIN"||
  actor.workspaceRole==="SUPER_ADMIN";
 function scope(p:CyIdPrincipal|null,env:Env):AllowanceActor|null {
  const binding=cyIdBinding(env);
@@ -43,7 +43,7 @@ function scope(p:CyIdPrincipal|null,env:Env):AllowanceActor|null {
  return {authoritySnapshot:JSON.stringify({identityWorkspaceId:binding.identityWorkspaceId,applicationId:binding.applicationId,employeeId:p.employeeId,employeeNo:p.employeeNo,displayName:p.displayName,credentialVersion:p.credentialVersion,employeeRevision:p.employeeRevision,workspaceRole:p.workspaceRole,isIdentityAdmin:p.isIdentityAdmin,emailVerified:p.emailVerified}),workspaceId:binding.workspaceId,employeeId:p.employeeId,
   workspaceRole:p.workspaceRole,employeeNo:p.employeeNo,displayName:p.displayName};
 }
-function auth(env:Env):AllowanceActorSource{
+export function auth(env:Env):AllowanceActorSource{
  return {revalidate:async()=>scope(
    (await env.cyIdContext?.revalidate())??null,env)};
 }
@@ -69,7 +69,7 @@ async function read(req:Request,path:string):Promise<Record<string,unknown>|null
  const v=body as Record<string,unknown>;
  return Object.keys(v).every(k=>keys[path].includes(k))?v:null;
 }
-async function checkDevice(db:D1Database,device:string,workspace:string){
+export async function checkDevice(db:D1Database,device:string,workspace:string){
  const r=await db.prepare(`SELECT d.device_id FROM devices d
  JOIN workspaces w ON w.workspace_id=d.workspace_id
  WHERE d.device_id=?1 AND d.workspace_id=?2 AND d.status='active'
@@ -343,7 +343,7 @@ export async function handleAllowances(req:Request,env:Env,context?:ExecutionCon
      approvalProblem=describePreApproval(failureStatus,"problem",code,failedStage);
    }catch{diagnosticSaved=false;}
   }
-  return reply(error instanceof CyIdError?error.status:code.includes("NOT_FOUND")?404:409,{error:{code,stage:failedStage,requestId,
+  return reply(error instanceof CyIdError?error.status:code.includes("NOT_FOUND")?404:409,{error:{code,message:code==="ALLOWANCE_BLOCKED_BY_INVOICE_VOID"?"這張發票有作廢申請尚未結案，不能折讓":undefined,stage:failedStage,requestId,
    diagnosticSaved:action==="detail"?undefined:diagnosticSaved,causeCode,officialQuery,approvalProblem}});
  }
 }

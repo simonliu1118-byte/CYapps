@@ -79,6 +79,7 @@ public static class AmegoAllowanceErrorCodes
 
 public enum AmegoG0401Disposition { Accepted, Collision, Retry, Configuration, Returned }
 public enum AmegoG0501Disposition { Accepted, AlreadyVoided, Wait, Retry, Configuration, Returned }
+public enum AmegoF0501Disposition { Accepted, AlreadyVoided, Wait, Retry, Configuration, Returned }
 
 // AMEGO API error codes (光貿 API 文件「API 錯誤代碼」, invoice.amego.tw/info_detail?mid=71).
 // Mirrors cloud/src/amego-allowance-codes.ts. Code 0 is success; every other
@@ -113,8 +114,28 @@ public static class AmegoAllowanceCodes
         return AmegoG0501Disposition.Returned;
     }
 
+    // f0501 (發票作廢). 3050122 = AMEGO already holds the void (the desired end state).
+    // 3050121/3050131 = AMEGO is still opening/processing the invoice. Every other
+    // non-zero code is a DEFINITE refusal (mirrors cloud f0501Disposition).
+    public static AmegoF0501Disposition F0501(int code)
+    {
+        if (code == 0) return AmegoF0501Disposition.Accepted;
+        if (code == 3050122) return AmegoF0501Disposition.AlreadyVoided;
+        if (code is 3050121 or 3050131) return AmegoF0501Disposition.Wait;
+        if (Temporary.Contains(code)) return AmegoF0501Disposition.Retry;
+        if (Configuration.Contains(code)) return AmegoF0501Disposition.Configuration;
+        return AmegoF0501Disposition.Returned;
+    }
+
+    // Reason text of an invoice void AMEGO definitively refused.
+    public static string InvoiceVoidReturnText(int code) =>
+        code == 3050141 ? "此發票已有折讓，須先作廢折讓" : CodeText(code);
+
     private static readonly Dictionary<int, string> Text = new()
     {
+        [3050111] = "作廢發票號碼錯誤", [3050112] = "送出資料應為陣列", [3050113] = "作廢原因超過 20 字",
+        [3050121] = "發票開立中", [3050122] = "發票已作廢", [3050123] = "發票已註銷", [3050124] = "發票類型錯誤",
+        [3050125] = "發票不存在", [3050126] = "已超過修改期限", [3050131] = "發票等待開立／作廢／註銷", [3050141] = "發票已存在折讓單",
         [10] = "光貿系統停機維護中", [11] = "光貿統編不可為空值", [12] = "光貿統編錯誤", [13] = "光貿 API 未啟用",
         [14] = "光貿 IP 錯誤", [15] = "光貿時間錯誤", [16] = "光貿簽名驗證錯誤", [18] = "光貿無法建立資料庫連線",
         [19] = "公司停權，無法使用光貿 API", [20] = "送出資料不是 JSON 格式", [21] = "光貿人數過多，請稍後",

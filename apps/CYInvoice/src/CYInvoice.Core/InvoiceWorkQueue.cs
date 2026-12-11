@@ -43,7 +43,8 @@ public sealed class InvoiceWorkQueue(LocalRepository repository)
         var processingIssues = new List<InvoiceSyncIssue>();
         foreach (var issue in issues.Where(issue => issue.ResolvedUtc is null))
         {
-            if (issue.IssueType.StartsWith("cloud_allowance_", StringComparison.Ordinal))
+            if (issue.IssueType.StartsWith("cloud_allowance_", StringComparison.Ordinal) ||
+                issue.IssueType.StartsWith("cloud_invoice_void_", StringComparison.Ordinal))
             {
                 if (issue.IssueType.EndsWith("_processing", StringComparison.Ordinal)) processingIssues.Add(issue);
                 continue;

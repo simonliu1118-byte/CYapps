@@ -26,6 +26,8 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
     private static readonly HttpClient SharedHttp = new() { Timeout = TimeSpan.FromSeconds(8) };
     private readonly HttpClient client = http ?? SharedHttp;
     public ServiceConnectionState? Current { get; private set; }
+    // Set by LocalRepository: re-reads completed Cloud invoice voids from AMEGO.
+    public Func<CancellationToken, Task>? AfterInvoiceVoidSync { get; set; }
 
     public async Task RequireAmegoAsync(CancellationToken cancellationToken = default)
     {
@@ -103,10 +105,15 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
             var seller = current.Environment == Environments.Test ? AmegoDefaults.TestInvoice : current.ProductionInvoice.Trim();
             var accountKey = current.Environment + "|" + seller;
             if (dataDirectory is not null && synchronize)
+            {
                 CloudAllowanceSubmissionService.RestorePendingIssues(dataDirectory, current.ProductionInvoice, current.CloudWorkspaceId);
+                CloudInvoiceVoidPending.RestoreIssues(dataDirectory, current.ProductionInvoice, current.CloudWorkspaceId);
+            }
             var allowanceIds = dataDirectory is null || !synchronize ? [] : new InvoiceSyncIssueStore(dataDirectory).Unresolved(accountKey)
-                .Where(i => i.IssueType.StartsWith("cloud_allowance_", StringComparison.Ordinal)).Select(i => i.OrderId)
-                .Concat(CloudAllowanceSubmissionService.PendingIds(dataDirectory, current.ProductionInvoice)).Distinct().Take(100).ToArray();
+                .Where(i => i.IssueType.StartsWith("cloud_allowance_", StringComparison.Ordinal) ||
+                    i.IssueType.StartsWith("cloud_invoice_void_", StringComparison.Ordinal)).Select(i => i.OrderId)
+                .Concat(CloudAllowanceSubmissionService.PendingIds(dataDirectory, current.ProductionInvoice))
+                .Concat(CloudInvoiceVoidPending.Ids(dataDirectory, current.ProductionInvoice)).Distinct().Take(100).ToArray();
             var cursorScope = "cloud-allowance-cursors:" + current.CloudWorkspaceId + ":" + new Uri(current.CloudBaseUrl).AbsoluteUri;
             var stateStore = dataDirectory is null || !synchronize ? null : new InvoiceSyncStateStore(dataDirectory);
             var savedCursors = stateStore?.Checkpoint(accountKey, cursorScope);
@@ -115,9 +122,10 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
             using var cursors = JsonDocument.Parse(string.IsNullOrEmpty(savedCursors) ? "{}" : savedCursors);
             var issueCursor = cursors.RootElement.TryGetProperty("issue", out var ic) ? ic.GetString() ?? "" : "";
             var voidCursor = cursors.RootElement.TryGetProperty("void", out var vc) ? vc.GetString() ?? "" : "";
+            var invoiceVoidCursor = cursors.RootElement.TryGetProperty("invoiceVoid", out var ivc) ? ivc.GetString() ?? "" : "";
             request.Content = synchronize
                 ? JsonContent.Create(new { synchronize, authorities, allowanceIds, allowanceIssueCursor = issueCursor,
-                    allowanceVoidCursor = voidCursor, allowanceEventCursor, allowanceEnvironment = Environments.ToCloud(current.Environment) })
+                    allowanceVoidCursor = voidCursor, invoiceVoidCursor, allowanceEventCursor, allowanceEnvironment = Environments.ToCloud(current.Environment) })
                 : JsonContent.Create(new { synchronize, authorities, allowanceIds, allowanceIssueCursor = issueCursor,
                     allowanceVoidCursor = voidCursor, allowanceEventCursor });
             using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
@@ -229,7 +237,7 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
                     {
                         if (item.GetProperty("environment").GetString() != Environments.ToCloud(current.Environment) ||
                             item.GetProperty("status").GetString() != "withdrawn" ||
-                            item.GetProperty("operation").GetString() is not ("issue" or "void") ||
+                            item.GetProperty("operation").GetString() is not ("issue" or "void" or "invoice_void") ||
                             !System.Text.RegularExpressions.Regex.IsMatch(item.GetProperty("application_id").GetString() ?? "", @"^[A-Za-z0-9_-]{8,100}$"))
                             throw new InvalidDataException("雲端待確認退回環境或狀態不符。");
                         projections.TryAdd(AllowanceKey(item), item);
@@ -242,7 +250,7 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
                     var state = item.GetProperty("execution_state").GetString()!;
                     var status = item.GetProperty("status").GetString()!;
                     if (!System.Text.RegularExpressions.Regex.IsMatch(id, @"^[A-Za-z0-9_-]{8,100}$") ||
-                        operation is not ("issue" or "void") || state is not ("processing" or "problem" or "completed"))
+                        operation is not ("issue" or "void" or "invoice_void") || state is not ("processing" or "problem" or "completed"))
                         throw new InvalidDataException("Cloud 折讓操作識別無效");
                     var itemEnvironment = item.TryGetProperty("environment",out var remoteEnvironment)
                         ? Environments.FromCloud(remoteEnvironment.GetString() ?? "")
@@ -278,8 +286,18 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
                         item.TryGetProperty("approvalProblem",out var problem) ? CloudAllowanceApprovalProblem.Read(problem) : null,
                         needsAcknowledgement);
                     if (!diagnosticSaved) {
-                        var currentIssue = store.Unresolved(itemAccount).FirstOrDefault(x => x.OrderId == id && x.IssueType.StartsWith("cloud_allowance_", StringComparison.Ordinal));
+                        var currentIssue = store.Unresolved(itemAccount).FirstOrDefault(x => x.OrderId == id &&
+                            (x.IssueType.StartsWith("cloud_allowance_", StringComparison.Ordinal) || x.IssueType.StartsWith("cloud_invoice_void_", StringComparison.Ordinal)));
                         if (currentIssue is not null) store.UpdateMessage(currentIssue.Id, currentIssue.Message + "；程式同目錄 log 寫入失敗，請確認權限與磁碟空間。");
+                    }
+                }
+                // A completed invoice void is re-read from AMEGO and its local pending marker released.
+                if (AfterInvoiceVoidSync is not null)
+                {
+                    try { await AfterInvoiceVoidSync(cancellationToken).ConfigureAwait(false); }
+                    catch (Exception error) when (error is not OperationCanceledException)
+                    {
+                        IssueDiagnosticLog.RecordProblem(error, "ServiceConnectivity"); // retried by the next sync
                     }
                 }
                 if(root.TryGetProperty("allowanceEvents",out var events)) {
@@ -295,7 +313,7 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
                 }
                 if (stateStore is not null && root.TryGetProperty("allowanceCursors", out var nextCursors))
                 {
-                    foreach (var name in new[] { "issue", "void" })
+                    foreach (var name in new[] { "issue", "void", "invoiceVoid" })
                     {
                         var cursor = nextCursors.GetProperty(name).GetString() ?? throw new InvalidDataException("Cloud 折讓游標無效");
                         if (cursor.Length != 0 && !System.Text.RegularExpressions.Regex.IsMatch(cursor, @"^[A-Za-z0-9_-]{8,100}$"))

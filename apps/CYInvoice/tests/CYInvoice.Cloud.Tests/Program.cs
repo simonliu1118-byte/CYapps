@@ -24,6 +24,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("V3.2 E CYID employee offline/online original-ID no-blind-create readback", CloudAllowanceClientTests.RunVoidReconnectAsync),
     ("V3.2 E CYID manager approves once without typed number or separate send", CloudAllowanceClientTests.RunVoidManagerAsync),
     ("V3.2 applicant frozen draft and original application ID envelope", CloudAllowanceSubmissionTests.RunAsync),
+    ("V3.2.0 Build 2 cross-machine invoice void client route, body and Chinese refusals", CloudInvoiceVoidClientTests.RunAsync),
     ("cloud client rejects non-HTTPS base URLs", TestHttpsOnlyAsync),
     ("cloud health parses provider-neutral backend status", TestHealthAsync),
     ("cloud health preserves backend storage outage diagnostics", TestStorageOutageAsync),

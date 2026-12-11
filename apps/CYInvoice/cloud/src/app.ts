@@ -5,6 +5,7 @@ import { handleDeviceSelfStatus } from "./device-self-status";
 import { handleRuntimeSync } from "./runtime-sync";
 import { handleCompanySettings } from "./company-settings-route";
 import {handleAllowances} from "./allowances-route";
+import {handleInvoiceVoids} from "./invoice-voids-route";
 import { handleRecoveryRoutes } from "./recovery-routes";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { issueCyWebRecoveryInvitation, recoveryInvitationStatus, revokeRecoveryInvitation, type RecoveryIssueResult } from "./recovery-issuer";
@@ -159,6 +160,8 @@ export default {
       "/v1/allowances/reserve","/v1/allowances/status",
       "/v1/allowances/void-create","/v1/allowances/void-status",
       "/v1/allowances/void-approve",
+      "/v1/invoice-voids/create","/v1/invoice-voids/approve","/v1/invoice-voids/withdraw",
+      "/v1/invoice-voids/status","/v1/invoice-voids/detail","/v1/invoice-voids/return-acknowledge",
     ].includes(path);
     try {
       if (usesCyId(env)) {
@@ -167,7 +170,7 @@ export default {
         if (needsEmployee) {
           // Company card: 4096 bytes; recovery: 2048 bytes. This bounded read
           // runs before Device/CYID authorization, including missing-length bodies.
-          const bounded = companySettingsPath || recoveryPath || allowancePath;
+          const bounded = companySettingsPath || recoveryPath || allowancePath || path.startsWith("/v1/invoice-voids/");
           const boundedBody = bounded
             ? await boundedEmployeeBody(request, recoveryPath ? 2048 :
                path==="/v1/allowances/create" ? 36864 : 4096) : null;
@@ -198,6 +201,10 @@ async function dispatchRequest(request: Request, env: Env, context?:ExecutionCon
     if (companySettingsResponse) return companySettingsResponse;
     const allowanceResponse=await handleAllowances(request,env,context);
     if(allowanceResponse)return allowanceResponse;
+    const invoiceVoidResponse=await handleInvoiceVoids(request,env,context);
+    if(invoiceVoidResponse)return invoiceVoidResponse;
+    if(new URL(request.url).pathname.startsWith("/v1/invoice-voids/"))
+      return Response.json({ok:false,error:{code:"NOT_FOUND"}},{status:404,headers:{"cache-control":"no-store"}});
     if(new URL(request.url).pathname.startsWith("/v1/allowances/"))
       return Response.json({ok:false,error:{code:"NOT_FOUND"}},{status:404,headers:{"cache-control":"no-store"}});
 

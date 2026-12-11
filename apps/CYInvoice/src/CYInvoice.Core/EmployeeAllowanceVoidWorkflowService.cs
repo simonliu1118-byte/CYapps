@@ -75,6 +75,12 @@ public sealed partial class EmployeeAllowanceVoidWorkflowService
 
         var fresh = await detailRefreshService.RefreshAsync(selected, cancellationToken).ConfigureAwait(false);
         ValidateCurrentAccount(fresh);
+        // A void of the invoice (any machine's synced Cloud request, or a local one) blocks this.
+        if (InvoiceActionGate.For(fresh, issueStore, CurrentAccountKey()).AllowanceBlockedReason is { } blockedByVoid ||
+            issueStore.HasUnresolved(CurrentAccountKey(), fresh.InvoiceNumber.Trim(), EffectiveOrderId(fresh),
+                InvoiceVoidIssueTypes.ManualReview, InvoiceVoidSyncIssueTypes.PendingConfirmation) ||
+            InvoiceVoidService.HasPendingMarker(fresh))
+            throw new InvalidOperationException(InvoiceActionGate.BlockedByInvoiceVoid);
         var matched = InvoiceAllowanceMetadata.ReadOfficial(fresh)
             .Where(item => string.Equals(item.AllowanceNumber.Trim(), allowanceNumber, StringComparison.OrdinalIgnoreCase))
             .ToArray();

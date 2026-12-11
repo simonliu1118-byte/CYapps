@@ -53,6 +53,15 @@ var tests = new (string Name, Action Run)[]
     ("administrator can close expired void pending work", AdministrativeClosureTests.AdministratorClosesExpiredVoidPendingWork),
     ("administrator can close expired allowance work", AdministrativeClosureTests.AdministratorClosesExpiredAllowanceWork),
     ("approved allowance cannot be administratively cleared", AdministrativeClosureTests.ApprovedAllowanceCannotBeAdministrativelyClosed),
+    ("cloud invoice void creates a Cloud request, never a local f0501, and blocks both actions", () => CloudInvoiceVoidWorkflowTests.CreatesCloudRequestWithoutLocalOfficialVoidAsync().GetAwaiter().GetResult()),
+    ("cloud uncollected paper void waits for a manager visible on every machine", () => CloudInvoiceVoidWorkflowTests.PaperUncollectedWaitsForManagerOnEveryMachineAsync().GetAwaiter().GetResult()),
+    ("cloud void completion rereads AMEGO and clears the pending marker", () => CloudInvoiceVoidWorkflowTests.CompletionRereadsAmegoAndClearsMarkerAsync().GetAwaiter().GetResult()),
+    ("cloud void completion never fabricates a voided invoice when AMEGO is unreadable", () => CloudInvoiceVoidWorkflowTests.CompletionKeepsMarkerUntilAmegoIsReadableAsync().GetAwaiter().GetResult()),
+    ("cloud void completed on another machine is re-read from AMEGO on this machine", () => CloudInvoiceVoidWorkflowTests.CompletionOnAnotherMachineRereadsThisInvoiceAsync().GetAwaiter().GetResult()),
+    ("cloud void definite refusal releases the invoice with the Chinese message", () => CloudInvoiceVoidWorkflowTests.DefiniteRefusalReleasesTheInvoiceAsync().GetAwaiter().GetResult()),
+    ("cloud void lost reply reads the same application back and never recreates", () => CloudInvoiceVoidWorkflowTests.LostReplyReadsTheSameApplicationBackAsync().GetAwaiter().GetResult()),
+    ("cloud void is blocked by allowances synced from another machine until they close", () => CloudInvoiceVoidWorkflowTests.SyncedAllowanceFromAnotherMachineBlocksVoidAsync().GetAwaiter().GetResult()),
+    ("local-only void and allowance exclude each other in both directions", () => CloudInvoiceVoidWorkflowTests.LocalVoidAndAllowanceExcludeEachOtherAsync().GetAwaiter().GetResult()),
 };
 
 var failures = 0;
