@@ -33,6 +33,21 @@ internal sealed class AppLogger : IDisposable
         _day = DateTime.Today;
         _writer = Open(_day);
         Info("app", $"{AppVersionInfo.Display} starting");
+        DeleteOld();
+    }
+
+    /// <summary>LOG files older than 14 days are deleted at start and at each new day (user 2026-12-10).</summary>
+    private void DeleteOld()
+    {
+        foreach (var file in Directory.EnumerateFiles(LogDirectory, "CYERPAutoQuery_*.log"))
+        {
+            var name = Path.GetFileNameWithoutExtension(file)["CYERPAutoQuery_".Length..];
+            if (!DateTime.TryParseExact(name, "yyyyMMdd", null, System.Globalization.DateTimeStyles.None, out var day) ||
+                day > _day.AddDays(-14)) continue;
+            try { File.Delete(file); }
+            catch (IOException) { } // still open elsewhere: tried again tomorrow
+            catch (UnauthorizedAccessException) { }
+        }
     }
 
     private string PathFor(DateTime day) => Path.Combine(LogDirectory, $"CYERPAutoQuery_{day:yyyyMMdd}.log");
@@ -70,6 +85,7 @@ internal sealed class AppLogger : IDisposable
                 _day = now.Date;
                 _writer = Open(_day);
                 _writer.WriteLine($"{now:yyyy-MM-dd HH:mm:ss.fff} [INFO] app: {AppVersionInfo.Display} new day's log");
+                DeleteOld();
             }
             _writer.WriteLine($"{now:yyyy-MM-dd HH:mm:ss.fff} [{level}] {area}: {safe}");
         }
