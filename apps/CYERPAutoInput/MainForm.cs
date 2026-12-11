@@ -357,6 +357,7 @@ internal sealed partial class MainForm : Form
         statusStrip.Items.Add(_status);
         statusStrip.Items.Add(_dpiHint);
         statusStrip.Items.Add(_buildStatus);
+        statusStrip.Items.Add(_checkUpdate);
         _employeeLink.Click += (_, _) => AskEmployeeCode();
         statusStrip.Items.Add(_employeeLink);
         _root.Controls.Add(statusStrip, 0, 3);
@@ -2106,12 +2107,14 @@ internal sealed partial class MainForm : Form
                 var detail = await print();
                 if (detail is null) return false;
                 printed.Add($"{kind} {detail}");
+                documents.RemoveAll(d => d.File == file);
                 documents.Add(new MoPrintedDocument(kind, file, DateTime.Now, detail));
             }
             catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
             {
                 _log.Warn("mo-batch", $"print failed {kind}: {ex.GetType().Name}: {ex.Message}");
                 printed.Add($"{kind}列印失敗（{ex.Message}），請用「重新列印寄件單」");
+                documents.RemoveAll(d => d.File == file);
                 documents.Add(new MoPrintedDocument(kind, file, DateTime.Now, "列印失敗"));
             }
             return true;
@@ -2130,6 +2133,13 @@ internal sealed partial class MainForm : Form
             // printed there with the other A4 ones; the thermal ones are printed now.
             if (_combined is { } all)
             {
+                // Listed before the batch ends: once every order is saved the folder keeps only the
+                // listed documents, and the A4 ones left for the end were deleted with the exports
+                // (user LOGs 2026-12-09／11: 「No file exists」 at the end, nothing printed).
+                foreach (var (_, file) in result.Labels.Where(l => l.Kind == MoShipKind.Hct))
+                    if (!documents.Any(d => d.File == file)) documents.Add(new MoPrintedDocument(MoPrintedDocument.HctLabel, file, DateTime.Now, "待印"));
+                foreach (var file in result.Summaries)
+                    if (!documents.Any(d => d.File == file)) documents.Add(new MoPrintedDocument(MoPrintedDocument.Summary, file, DateTime.Now, "待印"));
                 MoPrintedDocuments.Save(folder, documents);
                 if (result.Labels.Any(l => l.Kind == MoShipKind.Hct) || result.Summaries.Count > 0)
                     all.AtEnd.Add(async () => { all.Platform = "MO店+"; await PrintA4DocsAsync(); all.Platform = string.Empty; });

@@ -4,13 +4,16 @@ namespace CYERPAutoInput;
 
 /// <summary>
 /// Daily logs older than <see cref="KeepDays"/> days are removed when nothing went wrong that day
-/// (user, 2026-11-26). A day is kept when the program could not go on by itself: an error, a
+/// (user, 2026-11-26), and every log older than <see cref="MaxDays"/> days (user, 2026-12-11). A day is kept when the program could not go on by itself: an error, a
 /// batch that stopped, a wait that timed out, or Esc pressed (a person stepping in). ERP's stock
 /// warning, printer problems and the program's own retries that went through are not trouble.
 /// </summary>
 internal static class LogRetention
 {
     public const int KeepDays = 7;
+
+    /// <summary>Every log, with trouble or not, goes after this many days (user 2026-12-11, as CYERPAutoQuery).</summary>
+    public const int MaxDays = 14;
 
     private static readonly string[] TroubleMarks =
     [
@@ -45,6 +48,12 @@ internal static class LogRetention
             if (DayOf(Path.GetFileName(path)) is not { } day || day > today.Date.AddDays(-KeepDays)) continue;
             try
             {
+                if (day <= today.Date.AddDays(-MaxDays))
+                {
+                    File.Delete(path);
+                    removed++;
+                    continue;
+                }
                 bool trouble;
                 using (var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)))
                 {

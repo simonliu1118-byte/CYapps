@@ -25,6 +25,10 @@ internal sealed class FastDetailGridVisionService
         _log = log;
     }
 
+    /// <summary>The slower whole-grid analysis, for a column the fast header read missed.</summary>
+    public Task<GridGeometry> AnalyzeDetailGridFullAsync(nint gridHwnd, CancellationToken cancellationToken) =>
+        _fallback.AnalyzeDetailGridAsync(gridHwnd, cancellationToken);
+
     public async Task<GridGeometry> AnalyzeDetailGridAsync(nint gridHwnd, CancellationToken cancellationToken)
     {
         if (!NativeMethods.GetWindowRect(gridHwnd, out var rect) || rect.Width <= 0 || rect.Height <= 0)
