@@ -746,8 +746,11 @@ internal sealed partial class MainForm
         {
             if (_combined is not null)
             {
-                // Nothing new on Wing is no problem; notes (if any) are listed.
-                if (result.Notes.Count > 0) Tell(title, string.Join(" ", result.Notes), MessageBoxIcon.Information);
+                // Nothing new on Wing is no problem (user LOGs 2026-12-09～11: 「配送指示沒有訂單。」
+                // was listed for a person); what was confirmed or arranged without an Excel is.
+                if (result.Accepted.Count > 0 || result.Arranged.Count > 0)
+                    Tell(title, $"已確認 {result.Accepted.Count} 筆、安排配送 {result.Arranged.Count} 筆，但沒有下載到配送指示 Excel；{string.Join(" ", result.Notes)}", MessageBoxIcon.Warning);
+                else _log.Info("coupang-batch", $"nothing to do: {string.Join(" ", result.Notes)}");
                 return;
             }
             MessageBox.Show(this, $"已確認 {result.Accepted.Count} 筆、安排配送 {result.Arranged.Count} 筆；{string.Join(" ", result.Notes)}", title, MessageBoxButtons.OK, MessageBoxIcon.Information);

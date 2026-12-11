@@ -764,6 +764,8 @@ internal sealed partial class ShopeeBatchRunner
             catch (ShopeeBatchStop stop) when (!_token.IsCancellationRequested)
             {
                 _log.Warn("shopee-batch", $"label attempt {attempt + 1} failed: {stop.Message}");
+                // Shopee may still be making the label (a 寄件編號 just applied for): longer each time.
+                if (attempt < Retries) await Task.Delay(5000 * (attempt + 1), _token);
                 if (!await BackToTrackingDialogAsync())
                 {
                     order.LabelProblem = stop.Message;
@@ -1806,6 +1808,10 @@ internal sealed partial class ShopeeBatchRunner
                 if (clicks >= 3) throw new ShopeeBatchStop($"訂單 {order.OrderSn} 的「列印寄件單」按了 3 次都沒有開啟寄件單，請人工列印。", true);
                 _log.Warn("shopee-batch", $"列印寄件單 click did not open the label at y={screen.Area.Top + button.CenterY}; again");
             }
+            // What the dialog shows when the button is not there (user LOG 2026-12-11: a 全家 and a
+            // 7-11 order right after 申請寄件編號 had none in 3 tries).
+            if (attempt == 7)
+                _log.Info("shopee-batch", $"dialog without 列印寄件單: {string.Join(" | ", screen.Boxes.Where(b => b.Top >= title.Top - 10).OrderBy(b => b.Top).ThenBy(b => b.Left).Select(b => ShopeeScreenshot.Compact(b.Text)).Where(t => t.Length is > 0 and <= 30).Take(60))}");
             // Scroll inside the dialog, below its title.
             var point = new Point(screen.Area.Left + title.Right + 40, screen.Area.Top + Math.Min(screen.Area.Height - 40, title.Bottom + 300));
             _inputs++;
