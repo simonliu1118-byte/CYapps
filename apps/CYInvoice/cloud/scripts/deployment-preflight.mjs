@@ -9,7 +9,9 @@ const digest = value => createHash('sha256').update(JSON.stringify(value)).diges
 const fail = code => { throw new Error(code); };
 const check = (condition, code) => { if (!condition) fail(code); };
 const rowLimit = 10000;
-const migrationHistorySql = 'SELECT name FROM d1_migrations ORDER BY id LIMIT 23';
+// Bounded read of the whole applied history. It must exceed the migration count:
+// a fixed LIMIT equal to an older count hides every later migration.
+export const migrationHistorySql = 'SELECT name FROM d1_migrations ORDER BY id LIMIT 100';
 const uuid = value => /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value ?? '');
 const tables = {
   workspaces: 'workspace_id, status, employee_revision',
