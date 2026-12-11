@@ -68,7 +68,7 @@ internal static class BatchSummary
     /// </summary>
     public static string? FailureText(string title, string headline, IEnumerable<BatchSummaryRow> rows, string? stoppedAt, DateTime at)
     {
-        var open = rows.Where(r => r.NeedsPerson).ToList();
+        var open = rows.Where(r => r.NeedsPerson).Select(WithoutStockWarnings).Where(r => r is not null).Select(r => r!).ToList();
         if (open.Count == 0 && string.IsNullOrWhiteSpace(stoppedAt)) return null;
         var lines = new List<string>
         {
@@ -90,6 +90,22 @@ internal static class BatchSummary
             lines.AddRange(stoppedAt.Replace("\r\n", "\n").Split('\n').Select(l => "    " + l.Trim()));
         }
         return string.Join(Environment.NewLine, lines) + Environment.NewLine;
+    }
+
+    private const string StockWarning = "庫存量或批號量不足";
+
+    /// <summary>
+    /// ERP's stock warning is no reason for the desktop file (user, 2026-12-11: it was closed with
+    /// OK and the order saved); a row with nothing else is left out, a row with more keeps the rest.
+    /// The list on screen still shows it.
+    /// </summary>
+    private static BatchSummaryRow? WithoutStockWarnings(BatchSummaryRow row)
+    {
+        if (!row.Detail.Contains(StockWarning, StringComparison.Ordinal)) return row;
+        var parts = row.Detail.Split('・');
+        if (parts.Length == 1) return null;
+        var rest = parts.Skip(1).Where(p => !p.Contains(StockWarning, StringComparison.Ordinal)).ToList();
+        return rest.Count == 0 ? null : row with { Detail = parts[0] + string.Concat(rest.Select(p => "・" + p)) };
     }
 
     /// <summary>The file name on the desktop: the title and the time, so runs never overwrite each other.</summary>
