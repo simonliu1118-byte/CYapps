@@ -10,6 +10,9 @@ const sourceVersion=JSON.parse(fs.readFileSync('package.json','utf8')).version;
 const activeId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const workflow = fs.readFileSync('../../../.github/workflows/cyinvoice-cloud-dev-deploy.yml','utf8');
 assert.ok(workflow.includes("options: ['none', '18:19', '19:20', '20:21', '21:22', '22:23', '23:24']"));
+// Staged schema rollout: pause allowances, apply the reviewed SQL, raise the marker, re-enable.
+assert.ok(workflow.includes("options: ['none', 'disable', 'enable']"));
+assert.ok(workflow.includes("CYINVOICE_ALLOWANCE_ACTIVATION: ${{ github.event_name == 'workflow_dispatch' && inputs.allowance_activation != 'none' && inputs.allowance_activation || '' }}"));
 assert.doesNotMatch(workflow,/wrangler d1 migrations apply|deploy:with-migrations/,
   'Worker workflow must not apply later migrations between staged DB and marker gates');
 let activeReads = 0;
