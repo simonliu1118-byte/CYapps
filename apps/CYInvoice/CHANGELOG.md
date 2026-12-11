@@ -4,6 +4,7 @@
 
 - 版本身分：使用者 2026-12-11 指示部署、合併並正式發行，BUILD 2→0，以 V3.2.0 發行。先前 GPT 產出的「V3.2.0 工程測試包」只是 CI artifact、從未發行；使用者說明本次為一次性特例（工程包本不該使用正式版號命名），不作為永久規則。
 - 部署流程 `cyinvoice-cloud-dev-deploy.yml` 新增 `allowance_activation`（none／disable／enable）手動輸入，對應既有 `deployment-preflight.mjs` 的 `CYINVOICE_ALLOWANCE_ACTIVATION`，讓 schema 升級可依原設計先暫停折讓、套用 migration、升 marker 再重新開啟。
+- 部署腳本修正：`deployment-preflight.mjs` 讀取 `d1_migrations` 時寫死 `LIMIT 23`，套用 0024 後讀不到第 24 筆，升級 `23:24` 被誤判 `MIGRATION_NOT_COMPLETE`（部署前即停止，未改動正式環境）。改為有界的 `LIMIT 100`，並加測試確保上限大於 migration 檔案數。
 - 以下為 Build 2 開發期間的完整變更。
 
 - 核准後只以核准紀錄為準：執行中不再重驗核准主管的 CYID 狀態（改密碼、改資料、改角色）、核准裝置是否仍有效、公司設定版本（重新輸入同一把光貿 App Key）。只要求賣方統編仍一致。

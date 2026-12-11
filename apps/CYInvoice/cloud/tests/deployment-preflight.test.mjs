@@ -4,7 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { checkSettings, checkMigrations, fingerprintRows, checkContinuity, checkHealth, snapshot, main, activeDeployment, bindingState, deployReviewedVersion, readCyIdPreparation, prepareCyIdConfig, verifyPreparedCyId, providerConfiguration, resolveCyIdPreparation, resolveActiveCyId, preservedDeployConfig, resolveSchemaUpgrade, applyAllowanceActivation, requiredDeploymentMigrations } from '../scripts/deployment-preflight.mjs';
+import { checkSettings, checkMigrations, fingerprintRows, checkContinuity, checkHealth, snapshot, main, activeDeployment, bindingState, deployReviewedVersion, readCyIdPreparation, prepareCyIdConfig, verifyPreparedCyId, providerConfiguration, resolveCyIdPreparation, resolveActiveCyId, preservedDeployConfig, resolveSchemaUpgrade, applyAllowanceActivation, requiredDeploymentMigrations, migrationHistorySql } from '../scripts/deployment-preflight.mjs';
+
+// The applied-history read must see every migration (a LIMIT of 23 hid 0024).
+assert.ok(Number(/LIMIT (\d+)$/.exec(migrationHistorySql)[1]) > fs.readdirSync('migrations').filter(n=>/^\d{4}_.*\.sql$/.test(n)).length);
 
 const sourceVersion=JSON.parse(fs.readFileSync('package.json','utf8')).version;
 const activeId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
