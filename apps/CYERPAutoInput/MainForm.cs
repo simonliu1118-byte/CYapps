@@ -357,6 +357,7 @@ internal sealed partial class MainForm : Form
         statusStrip.Items.Add(_status);
         statusStrip.Items.Add(_dpiHint);
         statusStrip.Items.Add(_buildStatus);
+        statusStrip.Items.Add(_checkUpdate);
         _employeeLink.Click += (_, _) => AskEmployeeCode();
         statusStrip.Items.Add(_employeeLink);
         _root.Controls.Add(statusStrip, 0, 3);
