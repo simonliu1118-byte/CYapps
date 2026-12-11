@@ -1023,9 +1023,10 @@ internal sealed partial class ItemQueryService
             {
                 await ShowExportTabAsync(dialog, page, d.ToRectangle(), tab, cancellationToken);
             }
-            catch (InvalidOperationException) when (tab != Invi02Layout.ExportFieldTabs.Order[0] && Win32Automation.FindTabSheet(dialog, tab) is null)
+            catch (InvalidOperationException) when (tab != Invi02Layout.ExportFieldTabs.Order[0])
             {
-                // A 品號 with no 庫別 has no 單身 tab at all (V1.4.2 LOG 2026-12-10: every such item failed).
+                // A 品號 with no 庫別 shows no 單身 tab (V1.4.2 LOG 2026-12-10); its sheet may still exist as a hidden
+                // window (V1.4.3 LOG 2026-12-11: 61 such items failed), so a tab that cannot be shown is skipped.
                 _log.Info("export", $"no export tab={tab}: the item has no 庫別");
                 continue;
             }
