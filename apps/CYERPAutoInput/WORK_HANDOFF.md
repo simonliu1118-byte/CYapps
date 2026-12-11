@@ -1,6 +1,6 @@
 # CYERPAutoInput WORK HANDOFF
 
-> 更新：2026-12-08（V1.2.18 正式 Release，tag `cyerp-auto-input-v1.2.18`，內容為 V1.2.17 Build 0–4：全自動印單（蝦皮 → MO店+ → 酷澎一次跑完、A4 留到最後印）、有問題的單跳過不停、ERP 訊息先關再放棄、蝦皮寄件單自動重試、需人工處理清單存桌面 txt、撿貨總表以平台訂單為準並加來源、今日撿貨總表、MO店+ 0 元訂單不送 CYInvoice、Temp 一天一個資料夾，見 CHANGELOG）。待確認：CYInvoice V3.1.48（main 線）原始碼沒有 `--autoinput-*` 介面，使用者實際搭配的 CYInvoice 需同時有介面與酷澎金額修正，見 docs/CYINVOICE_COUPANG_TOTAL_HANDOFF.md。之後的修改依規則升 Z 或 Build；正式發布一律往前推新版本號（使用者 2026-11-04）。**新 session 接手先看 §0。**
+> 更新：2026-12-11（V1.2.20 正式 Release，tag `cyerp-auto-input-v1.2.20`，內容為 V1.2.19 Build 0–1：全自動印單最後的 MO店+ A4 文件不再被提早刪除、酷澎沒訂單不列需人工、ERP 明細漏讀欄位先完整辨識、蝦皮申請寄件編號後列印鈕重試等久一點、桌面 txt 不列庫存不足，見 CHANGELOG）、狀態列「檢查更新」、LOG 超過 14 天一律刪除。待確認：CYInvoice V3.1.48（main 線）原始碼沒有 `--autoinput-*` 介面，使用者實際搭配的 CYInvoice 需同時有介面與酷澎金額修正，見 docs/CYINVOICE_COUPANG_TOTAL_HANDOFF.md。之後的修改依規則升 Z 或 Build；正式發布一律往前推新版本號（使用者 2026-11-04）。**新 session 接手先看 §0。**
 > 協作方式（使用者 2026-10-06 指定）：Claude Code 主控；Claude 額度不足時由 Codex 接手，Claude 額度恢復後檢查確認 Codex 的變更。交接以本文件＋Git 狀態為準。  
 > 本文件只記錄目前狀態、已驗證事實、待辦與交接注意事項，不是永久規則來源。逐版變更見 `CHANGELOG.md`，功能說明見 `README.md`。
 
@@ -20,7 +20,7 @@
 - 本機驗證：`dotnet test tests/CYERPAutoInput.Tests`（337 項）與 `dotnet build CYERPAutoInput.csproj -c Release -r win-x64 -p:EnableWindowsTargeting=true`（雲端容器沒有 `assets/Auto.ico` 時放一個不提交的暫時圖示即可編譯，該檔已在 .gitignore）。
 
 目前狀態：
-- 正式版 V1.2.18（2026-12-08）。蝦皮、MO店+、酷澎全自動與各匯入每天實機使用；功能說明見 README「全自動共通」「平台訂單匯入」。
+- 正式版 V1.2.20（2026-12-11）。蝦皮、MO店+、酷澎全自動與各匯入每天實機使用；功能說明見 README「全自動共通」「平台訂單匯入」。
 - **未結：CYInvoice 自動輸入介面**。2026-11-10 MO店+ 全自動在呼叫 CYInvoice 查詢後 2 分多鐘沒有回應（使用者按 Esc；當時 9 筆已出貨、寄件單已印，發票與 ERP 未做，可用匯入或訂單頁讀取輸入補）。CYInvoice V3.1.48（main 線，已含酷澎多品項金額修正）的原始碼找不到 `--autoinput-query／issue／pdf` 介面，介面只在 V2.6.21（`cyinvoice/feat-autoinput-interface`）。需使用者／CYInvoice 確認實際搭配的版本同時有介面與修正；交接檔 `docs/CYINVOICE_COUPANG_TOTAL_HANDOFF.md`。本程式對回報 3.1.48 以上的 CYInvoice 才自動開立「酷澎每列重複整張金額」的訂單。
 - 提議過、使用者未回覆：等 CYInvoice 時狀態列顯示秒數，CYInvoice 開了視窗卻沒回應時提早提示（避免乾等最多「每筆 60 秒＋60 秒」）。
 - 已知、未改（停下交人工，需更多畫面資訊）：ERP 單身格線辨識偶爾失敗、MO店+ 明細欄位捲動不到、MO店+ 配送中匯出偶爾沒出現另存新檔、酷澎「統一編號」欄偶爾拿不到焦點（皆 2026-11-05～09 LOG）。

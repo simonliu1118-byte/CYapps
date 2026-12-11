@@ -2314,6 +2314,16 @@ internal sealed class ErpAutomationService
         if (!GridVisionService.TryGetLogicalOrder(column, out var targetOrder))
             throw new InvalidOperationException($"明細欄位 column={column} 沒有可用的語意順序。");
 
+        // The fast header read can miss a label that is on screen (user LOG 2026-12-11: 批號 between
+        // 庫別 and 單價 not read, the grid scrolled right four times and the order failed): the
+        // whole grid is read once the slow way before scrolling.
+        var full = await _gridVision.AnalyzeDetailGridFullAsync(grid.Handle, cancellationToken);
+        if (full.ColumnX.ContainsKey(column))
+        {
+            _log.Info("detail", $"column {column} found by the full analysis");
+            return full;
+        }
+
         for (var cycle = 1; cycle <= 4; cycle++)
         {
             cancellationToken.ThrowIfCancellationRequested();

@@ -23,11 +23,14 @@ internal sealed partial class MainForm
     private DateTime _updateNotBefore = DateTime.MinValue;
     private (string Folder, Version Version)? _updateReady;
     private bool _updating;
+    /// <summary>Status bar 「檢查更新」 (user 2026-12-11, as CYERPAutoQuery): looks for a new Release now instead of at the next 4-hour check.</summary>
+    private readonly ToolStripStatusLabel _checkUpdate = new() { Text = "檢查更新", IsLink = true, ToolTipText = "立即檢查 GitHub 是否有新版" };
 
     private void StartUpdateChecks()
     {
         if (UiSnapshot.Active) return;
         var updater = new AppUpdater(_log);
+        _checkUpdate.Click += async (_, _) => await CheckUpdateNowAsync(updater);
         var fill = Controls.Cast<Control>().FirstOrDefault(c => c.Dock == DockStyle.Fill);
         Controls.Add(_updateBanner);
         fill?.BringToFront();
@@ -107,6 +110,29 @@ internal sealed partial class MainForm
             return;
         }
         _updating = false;
+    }
+
+    /// <summary>
+    /// 「檢查更新」: the check runs now through the usual way (download, banner, idle countdown,
+    /// apply); an update already downloaded is applied as soon as the program is idle. The next
+    /// timed check comes four hours later.
+    /// </summary>
+    private async Task CheckUpdateNowAsync(AppUpdater updater)
+    {
+        if (_updating) return;
+        if (_updateReady is { } ready)
+        {
+            SetStatus($"新版 V{ready.Version.ToString(3)} 已下載，程式閒置時會自動更新。");
+            _updateNotBefore = DateTime.MinValue;
+        }
+        else
+        {
+            SetStatus("正在檢查更新…");
+            _nextUpdateCheck = DateTime.MinValue;
+        }
+        _log.Info("update", "check now clicked");
+        await UpdateTickAsync(updater);
+        if (_updateReady is null && !_updating) SetStatus($"目前已是最新版 V{AppVersionInfo.Version}。");
     }
 
     private bool TryApply(AppUpdater updater, (string Folder, Version Version) update, bool restart)

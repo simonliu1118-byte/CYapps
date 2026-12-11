@@ -64,4 +64,23 @@ public class BatchSummaryTests
         Assert.True(row.NeedsPerson);
         Assert.Contains("MO店+｜失敗", BatchSummary.FailureText("全自動印單", "x", rows, null, DateTime.Now));
     }
+
+    [Fact]
+    public void StockWarningsStayOffTheDesktopFile()
+    {
+        var rows = BatchSummary.Rows([
+            new BatchSummarySection("需要人工處理 2 筆：", [
+                "訂單 X0000001：已出貨，ERP 銷貨單 T01-001 已儲存，請確認：\n・ERP 顯示庫存量或批號量不足（已按確定繼續），需人工確認",
+                "訂單 X0000002：已出貨，ERP 銷貨單 T01-002 已儲存，請確認：\n・ERP 顯示庫存量或批號量不足（已按確定繼續），需人工確認\n・ERP 列印：沒有印出"]),
+            new BatchSummarySection("需人工確認：", ["X0000003（T01-003）第 1 列 A1：ERP 顯示庫存量或批號量不足（已按確定繼續），需人工確認"])
+        ]);
+        var text = BatchSummary.FailureText("x", "ok", rows, null, DateTime.Now);
+        Assert.NotNull(text);
+        Assert.DoesNotContain("X0000001", text);
+        Assert.DoesNotContain("X0000003", text);
+        Assert.Contains("X0000002", text);
+        Assert.Contains("ERP 列印", text);
+        Assert.DoesNotContain("庫存量", text);
+        Assert.Null(BatchSummary.FailureText("x", "ok", rows.Where(r => r.OrderSn != "X0000002").ToList(), null, DateTime.Now));
+    }
 }

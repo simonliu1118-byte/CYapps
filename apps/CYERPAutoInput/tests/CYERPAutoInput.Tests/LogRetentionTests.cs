@@ -23,16 +23,33 @@ public class LogRetentionTests
         try
         {
             var today = new DateTime(2026, 11, 26);
-            File.WriteAllText(Path.Combine(dir, "CYERPAutoInput_20261110.log"), "x [INFO] app: starting\nx [WARN] document: warning recorded code=BATCH_STOCK_INSUFFICIENT\n");
-            File.WriteAllText(Path.Combine(dir, "CYERPAutoInput_20261111.log"), "x [ERROR] import: boom\n");
+            File.WriteAllText(Path.Combine(dir, "CYERPAutoInput_20261116.log"), "x [INFO] app: starting\nx [WARN] document: warning recorded code=BATCH_STOCK_INSUFFICIENT\n");
+            File.WriteAllText(Path.Combine(dir, "CYERPAutoInput_20261117.log"), "x [ERROR] import: boom\n");
             File.WriteAllText(Path.Combine(dir, "CYERPAutoInput_20261125.log"), "x [INFO] app: starting\n");
             File.WriteAllText(Path.Combine(dir, "other.log"), "x\n");
             var removed = LogRetention.Prune(dir, today, _ => { });
             Assert.Equal(1, removed);
-            Assert.False(File.Exists(Path.Combine(dir, "CYERPAutoInput_20261110.log")));
-            Assert.True(File.Exists(Path.Combine(dir, "CYERPAutoInput_20261111.log")));
+            Assert.False(File.Exists(Path.Combine(dir, "CYERPAutoInput_20261116.log")));
+            Assert.True(File.Exists(Path.Combine(dir, "CYERPAutoInput_20261117.log")));
             Assert.True(File.Exists(Path.Combine(dir, "CYERPAutoInput_20261125.log")));
             Assert.True(File.Exists(Path.Combine(dir, "other.log")));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void EveryLogGoesAfterFourteenDays()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "cy-log14-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var today = new DateTime(2026, 12, 11);
+            File.WriteAllText(Path.Combine(dir, "CYERPAutoInput_20261127.log"), "x [ERROR] import: boom\n"); // 14 days
+            File.WriteAllText(Path.Combine(dir, "CYERPAutoInput_20261128.log"), "x [ERROR] import: boom\n"); // 13 days
+            Assert.Equal(1, LogRetention.Prune(dir, today, _ => { }));
+            Assert.False(File.Exists(Path.Combine(dir, "CYERPAutoInput_20261127.log")));
+            Assert.True(File.Exists(Path.Combine(dir, "CYERPAutoInput_20261128.log")));
         }
         finally { Directory.Delete(dir, true); }
     }
