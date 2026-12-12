@@ -59,6 +59,16 @@
 - 回傳每個品號的單頭欄位（與商品查詢共用 `ItemFieldCatalog.Header`），依品號排序。成本類欄位只在網站允許時才送。
 - 品號範圍（V1.4.2 起）：「轉出全部」也受「總資料筆數限制」（500 筆）限制。網站每要一頁，程式就查一批 `MB001 >= codeFrom AND MB001 <= codeTo`，依 CY Web 的順序（大寫後比字元碼）回傳；查滿 500 筆就回 `truncated=true`，網站用最後一個品號接著要下一頁。
 
+## 官方檔案代下載（CY Web，V1.4.6 起，不使用 ERP）
+
+- 起因（使用者 2026-12-12）：健保署 info.nhi.gov.tw／www.nhi.gov.tw 只接受台灣 IP，CY Web（Cloudflare）從海外出口連線會被斷線，所以一般健保保費表（資料集 #20246 CSV）由公司台灣電腦上的本程式代為向官方原站下載，原始位元組回傳 CY Web，由網站照既有規則驗證匯入。不經人工、不經 AI。CY Web 端文件同步註明。
+- 類型 `OFFICIAL_DOWNLOAD`，claim 帶 `url`、`purpose`（例如 `HR_HEALTH_PREMIUM`，原樣回傳）、`maxBytes`（預設 2,000,000，上限 5,000,000）。
+- 只允許 https，主機白名單 `info.nhi.gov.tw`、`www.nhi.gov.tw` 寫死在程式（`OfficialDownload.AllowedHosts`），不接受網站傳來的白名單。每一次重新導向都要在白名單內，最多 4 次。GET、不帶 cookie，User-Agent `CYERPAutoQuery/版本`，逾時 30 秒，超過 maxBytes 就中止。
+- 不開 ERP、不做畫面操作，ERP 沒開時也能執行。本機有查詢在跑時，和其他工作一樣暫不領工作。
+- 成功（`FOUND`）時回 `download`：`httpStatus`、`finalUrl`、`contentType`、`byteLength`、`sha256`（原始位元組，小寫 hex）、`bodyBase64`。內容不轉碼、不去 BOM。
+- 失敗（`FAILED`）：網址或重新導向不在白名單，回 `DOWNLOAD_REJECTED`；HTTP 非 2xx、連線錯誤或逾時、檔案太大，回 `DOWNLOAD_FAILED`。`errorMessage` 帶 HTTP 狀態或錯誤類型；其他查詢類型的 errorMessage 仍是 null。
+- LOG（類別 `download`）只記網址、最終網址、狀態、位元組數、SHA-256，不記內容。
+
 ## 進貨輔助（CY Web，COPR15／COPR16＋INVI02）
 
 - 只由 CY Web「進貨輔助」頁送出（類型 `RESTOCK`，使用者 2026-10-20）：單據日期起訖都要填，最多 31 天。
@@ -117,7 +127,7 @@
 - 啟用後程式每 3 秒向 CY Web 領一次查詢工作，用與本機相同的流程查詢並回報；狀態列顯示「Web：已連線／查詢中／連線失敗」。
 - 只回傳約定的欄位（`ItemFieldCatalog`）；失敗只回固定錯誤代碼，不送出本機訊息或路徑。
 - 本機正在查詢時不領工作；Token 被拒時停止連線，需重新設定。
-- 領工作時告訴 CY Web 本程式支援的查詢類型（`ITEM_NO` 商品、`ITEM_NAME` 品名、`CUSTOMER_NO`／`CUSTOMER_NAME` 客戶、`SUPPLIER_NO`／`SUPPLIER_NAME` 廠商、`SALES` 銷貨銷退單、`ORDER` 單筆單據、`PURCHASES` 進貨退貨單、`RECEIVABLE` 未收款、`RESTOCK` 進貨輔助、`STOCKTAKE_SYNC`／`STOCKTAKE_WRITE` 庫存盤點、`ITEM_SYNC` 商品主檔同步），CY Web 只派這些工作；舊版本程式只會領到商品查詢。
+- 領工作時告訴 CY Web 本程式支援的查詢類型（`ITEM_NO` 商品、`ITEM_NAME` 品名、`CUSTOMER_NO`／`CUSTOMER_NAME` 客戶、`SUPPLIER_NO`／`SUPPLIER_NAME` 廠商、`SALES` 銷貨銷退單、`ORDER` 單筆單據、`PURCHASES` 進貨退貨單、`RECEIVABLE` 未收款、`RESTOCK` 進貨輔助、`STOCKTAKE_SYNC`／`STOCKTAKE_WRITE` 庫存盤點、`ITEM_SYNC` 商品主檔同步、`OFFICIAL_DOWNLOAD` 官方檔案代下載），CY Web 只派這些工作；舊版本程式只會領到商品查詢。
 - 商品單頭共 52 欄、庫別 10 欄（V1.4.0 起，`ItemFieldCatalog`，與 CY Web 白名單一致）；其中進價、成本 13 欄只在 CY Web 工作帶 `includeCost:true`（該員工有「ERP 商品成本」權限）時才送出。
 - CY Web 可在工作帶 `includeHistory`、`historyFrom`、`historyTo`（yyyy-MM-dd，可省略）要求歷史異動；回報另含 `batchManaged`、`batches`、`history`（欄位＋列，最多 2,000 列保留最新）。舊版 CY Web 會忽略這些欄位。
 - Contract：chihyuan-web `docs/architecture/ERP_ITEM_QUERY_BRIDGE_CONTRACT.md`。
