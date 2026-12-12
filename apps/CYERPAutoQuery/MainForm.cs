@@ -1121,7 +1121,8 @@ internal sealed partial class MainForm : Form
             runBusiness: RunWebBusinessAsync,
             runControl: RunWebControlAsync,
             holdChanged: SetErpHold,
-            runStocktake: RunWebStocktakeAsync);
+            runStocktake: RunWebStocktakeAsync,
+            logDownload: m => _log.Info("download", m));
         _agentClient = client;
         _agentTask = RunAgentAsync(loop, client, _agentCts.Token);
     }

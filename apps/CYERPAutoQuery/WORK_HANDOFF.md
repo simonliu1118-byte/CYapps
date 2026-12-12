@@ -1,6 +1,6 @@
 # CYERPAutoQuery Work Handoff
 
-> 更新：2026-12-11。目前正式版 **V1.4.4**（tag `cyerp-auto-query-v1.4.4`）；`VERSION=1.4.5`（狀態列「檢查更新」）待發行。較舊的 Release 由使用者手動刪除，各版內容在 `CHANGELOG.md`。本文件只描述現況與待辦；規則以根 `REPOSITORY_RULES.md`、`REPO_POLICY.md` 與本專案 `PROJECT_RULES.md` 為準。之後的修改依規則升 Z 或 Build；使用者指示轉交 GPT 時依 `REPOSITORY_RULES.md` §11.4 與 `docs/work-orders/README.md`（2.11.0 起禁止多餘的測試與防護）。
+> 更新：2026-12-12。目前正式版 **V1.4.5**（tag `cyerp-auto-query-v1.4.5`）；`VERSION=1.4.6`（官方檔案代下載）待發行。較舊的 Release 由使用者手動刪除，各版內容在 `CHANGELOG.md`。本文件只描述現況與待辦；規則以根 `REPOSITORY_RULES.md`、`REPO_POLICY.md` 與本專案 `PROJECT_RULES.md` 為準。之後的修改依規則升 Z 或 Build；使用者指示轉交 GPT 時依 `REPOSITORY_RULES.md` §11.4 與 `docs/work-orders/README.md`（2.11.0 起禁止多餘的測試與防護）。
 
 ## 現況
 
@@ -16,6 +16,7 @@
 - **V1.4.0～V1.4.2 商品主檔同步**：新增 `ITEM_SYNC`（codes 1～100 個，或 codeFrom／codeTo 範圍）。ITEM_NO 與 ITEM_SYNC 共用單頭 52 欄、庫別 10 欄。「轉出全部」受「總資料筆數限制」500 筆限制（使用者匯出檔 2026-12-09），所以範圍查詢一頁對應 ERP 一批，滿 500 就 `truncated`，由網站接續。2026-12-09 全量 8 頁成功。
 - **V1.4.3 庫別輪替修正**（2026-12-10 LOG）：INVQ01「沒有任何符合的資料」改為按 OK、當作沒有批號（原本視窗沒關，後面 161 筆全被擋住）；LOG 每天換新檔。
 - **V1.4.4**（2026-12-11 LOG）：沒有庫別的品號，ERP 不顯示「單身」匯出頁籤（頁籤視窗還在），現在點不出來就只匯出單頭，庫別為空，正常完成（12/11 輪替有 61 筆因此失敗）；LOG 自動刪除 14 天前的檔案。
+- **V1.4.6 官方檔案代下載**（使用者 2026-12-12）：健保署只接受台灣 IP，CY Web 從海外連不上，所以由本程式代為下載健保保費表 CSV，原始位元組回傳（類型 `OFFICIAL_DOWNLOAD`）。不碰 ERP；https，主機白名單寫死（info.nhi.gov.tw、www.nhi.gov.tw）；細節見 README「官方檔案代下載」。CY Web 端文件同步註明。
 - **V1.4.5**：狀態列「檢查更新」，立即檢查新版（使用者 2026-12-11；CYERPAutoInput、CYINVOICE 下個版本也要加，已轉告各自的對話）。
 
 ## 待辦
@@ -38,6 +39,7 @@
 | 進貨輔助 | COPR15／COPR16＋INVI02 批次 | `RESTOCK` | 伺服器正常（2026-10-28：2 天 217 個品號，約 2 分 15 秒）；V1.3.2 依單位分開後待觀察 |
 | 商品主檔同步（全量） | INVI02 資料瀏覽轉出全部 | `ITEM_SYNC` | V1.4.2 全量 8 頁成功（2026-12-09 台北 02:30～02:47） |
 | 庫別輪替（逐筆） | INVI02＋INVQ01 | `ITEM_NO` | 平均約 7.3 秒／筆；沒有批號（V1.4.3）、沒有庫別（V1.4.4）的品號已修正，待下次輪替確認 |
+| 官方檔案代下載 | 不使用 ERP（健保署 https） | `OFFICIAL_DOWNLOAD` | V1.4.6 未實測 |
 | 庫存盤點 | INVR11、INVI14、INVI06 | `STOCKTAKE_SYNC`／`STOCKTAKE_WRITE` | 讀取曾跑到「欄位資訊」（V1.3.0 卡住，V1.3.1 修正）；寫回未實測 |
 | 自動登入、閒置關閉 | ERP 登入畫面 | — | 自動登入正常；作業閒置 10 分鐘關閉正常（2026-10-28 LOG） |
 | CY Web 關閉／暫停 | — | claim `control` | 立即關閉、關閉 15 分鐘正常（使用者 2026-10-28）；強制關閉未遇到 |
@@ -49,6 +51,7 @@
 
 - V1.4.4：庫別輪替時，沒有庫別的品號回傳 `warehouses=[]`（LOG `no export tab=單身`）、沒有批號的品號 LOG `invq01: no data`。
 - V1.4.5：狀態列「檢查更新」（LOG `update: check now clicked`）。
+- V1.4.6：官方檔案代下載（LOG `download: url=… status=… bytes=… sha256=…`）。
 - 庫存盤點：INVR11 讀取（「欄位資訊」N→Y）、INVI14 單筆寫入、INVI06 新增批號與確認。
 - V1.2.1：COPI01 找 Ribbon「Excel」，LOG 應為 `clicked Excel in group=Excel`；若仍出現 `whole Ribbon OCR failed`，看之後的逐群組結果。
 - ERP 人數已滿（LOG `ERP 人數已滿`）、強制關閉 ERP（LOG `ERP window owner`／`ERP process closed`）、閒置登出授權訊息（LOG `licence`）：遇到時對照 LOG，不刻意製造。
@@ -64,6 +67,7 @@
 - **設定與更新**：`ErpLoginSettings`／`ErpLoginSettingsForm`、`StartupRegistration`、`AppUpdater`、`UpdateVisuals`、`MainForm.Update`、`AppVersionInfo`。
 - **畫面**：`MainForm`（`.Erp`、`.Purchases`、`.Update`）、`OrderDetailForm`（未收款憑證另開視窗）。
 - **由 CYERPAutoInput 複製（日後抽共用庫）**：`Win32Automation`、`NativeMethods`、`VisionServices`、`OcrWordFinder`、`OcrTextNormalizer`、`AutomationSession`、`PhysicalMouseLock`、`CyVisualControls`、`CyVisualTheme`、`UpdateVisuals`／`MainForm.Update`（兩支程式同一套更新顯示）。
+- **官方檔案代下載**：`OfficialDownload`（白名單、重新導向、大小上限），由 `ErpAgent` 直接執行，不經 `ItemQueryService`。
 - **檔案**：`ExportFiles`（TEMP 路徑、等待寫完、讀取、刪除、啟動清理）、`AppLogger`。
 - **測試**：`tests/CYERPAutoQuery.Tests`（純邏輯，任何 OS 可跑）；`LiveCyWebTests` 為 opt-in（需 `CYQ_LIVE_BASE`／`CYQ_LIVE_TOKEN`）。
 

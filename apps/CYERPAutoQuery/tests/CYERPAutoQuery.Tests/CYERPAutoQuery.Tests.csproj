@@ -34,6 +34,7 @@
     <Compile Include="..\..\StocktakeQuery.cs" Link="Linked\StocktakeQuery.cs" />
     <Compile Include="..\..\StocktakeExecution.cs" Link="Linked\StocktakeExecution.cs" />
     <Compile Include="..\..\ErpAgent.cs" Link="Linked\ErpAgent.cs" />
+    <Compile Include="..\..\OfficialDownload.cs" Link="Linked\OfficialDownload.cs" />
     <Compile Include="..\..\UpdateCheck.cs" Link="Linked\UpdateCheck.cs" />
     <Compile Include="..\..\ErpLoginSettings.cs" Link="Linked\ErpLoginSettings.cs" />
   </ItemGroup>

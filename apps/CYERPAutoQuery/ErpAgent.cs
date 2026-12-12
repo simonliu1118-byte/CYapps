@@ -79,7 +79,8 @@ internal sealed class ErpAgentLoop(
     Func<ErpAgentJob, CancellationToken, Task<(bool Found, string Body)>>? runBusiness = null,
     Func<string, CancellationToken, Task<string?>>? runControl = null,
     Action<DateTimeOffset?>? holdChanged = null,
-    Func<ErpAgentJob, CancellationToken, Task<(bool Found, string Body)>>? runStocktake = null)
+    Func<ErpAgentJob, CancellationToken, Task<(bool Found, string Body)>>? runStocktake = null,
+    Action<string>? logDownload = null)
 {
     public static readonly TimeSpan IdleInterval = TimeSpan.FromSeconds(3);
     public static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(30);
@@ -188,7 +189,15 @@ internal sealed class ErpAgentLoop(
         string outcome;
         try
         {
-            if (job.QueryType is ErpAgentJob.StocktakeSyncType or ErpAgentJob.StocktakeWriteType)
+            if (job.QueryType == ErpAgentJob.OfficialDownloadType)
+            {
+                // No ERP and no UI: fetched right here, whatever state ERP is in.
+                var file = await OfficialDownload.FetchAsync(OfficialDownload.Check(job.Url), job.MaxBytes, agentVersion, cancellationToken);
+                logDownload?.Invoke($"url={job.Url} final={file.FinalUrl} status={file.HttpStatus} bytes={file.Body.Length} sha256={file.Sha256}");
+                body = ErpAgentProtocol.DownloadBody(job, file, watch.ElapsedMilliseconds, agentVersion);
+                outcome = "FOUND";
+            }
+            else if (job.QueryType is ErpAgentJob.StocktakeSyncType or ErpAgentJob.StocktakeWriteType)
             {
                 if (runStocktake is null) throw new NotSupportedException("庫存盤點未接上。");
                 var reply = await runStocktake(job, cancellationToken);
@@ -223,7 +232,10 @@ internal sealed class ErpAgentLoop(
         {
             // Esc, or the Agent being stopped mid-query, is reported as CANCELLED.
             var code = ErpAgentProtocol.Classify(ex);
-            body = ErpAgentProtocol.FailedBody(code, watch.ElapsedMilliseconds, agentVersion);
+            body = ex is QueryFailure { Code: ErpAgentErrorCode.DOWNLOAD_REJECTED or ErpAgentErrorCode.DOWNLOAD_FAILED } download
+                ? ErpAgentProtocol.DownloadFailedBody(download, watch.ElapsedMilliseconds, agentVersion)
+                : ErpAgentProtocol.FailedBody(code, watch.ElapsedMilliseconds, agentVersion);
+            if (job.QueryType == ErpAgentJob.OfficialDownloadType) logDownload?.Invoke($"url={job.Url} failed {code}: {ex.Message}");
             outcome = code.ToString();
         }
 

@@ -5,7 +5,7 @@ namespace CYERPAutoQuery;
 
 /// <summary>FAILED error codes of the CY Web ERP item query contract (chihyuan-web #169).</summary>
 /// <summary>ERP_SEATS_FULL: ERP refused the login, 「人數已滿」 (user, 2026-10-27: report exactly that).</summary>
-internal enum ErpAgentErrorCode { ERP_NOT_OPEN, ERP_BUSY, ERP_STATE, EXPORT_FAILED, CANCELLED, INTERNAL, ERP_SEATS_FULL }
+internal enum ErpAgentErrorCode { ERP_NOT_OPEN, ERP_BUSY, ERP_STATE, EXPORT_FAILED, CANCELLED, INTERNAL, ERP_SEATS_FULL, DOWNLOAD_REJECTED, DOWNLOAD_FAILED }
 
 /// <summary>The ERP 關閉／暫停 part of a claim: what CY Web asks of ERP, and the hold on opening it.</summary>
 internal sealed record ErpAgentControl(string? Request, DateTimeOffset? HoldUntil)
@@ -59,11 +59,13 @@ internal sealed record ErpAgentJob(string Id, string ItemNo, bool IncludeHistory
     public const string RestockQueryType = "RESTOCK";
     /// <summary>商品主檔同步 (CY Web, user 2026-12-09): many 品號's 單頭 from INVI02 資料瀏覽 轉出全部.</summary>
     public const string ItemSyncType = "ITEM_SYNC";
+    /// <summary>官方檔案代下載 (user 2026-12-12): 健保署 answers Taiwan IP addresses only; no ERP involved.</summary>
+    public const string OfficialDownloadType = "OFFICIAL_DOWNLOAD";
     public const string StocktakeSyncType = "STOCKTAKE_SYNC";
     public const string StocktakeWriteType = "STOCKTAKE_WRITE";
     /// <summary>Every query type this Agent runs; sent with each claim so CY Web only hands those out.</summary>
     public static readonly IReadOnlyList<string> SupportedTypes =
-        [ItemQuery, NameSearch, CustomerQuery, CustomerSearch, SupplierQuery, SupplierSearch, PurchaseQueryType, SalesQueryType, ReceivableQueryType, OrderQueryType, RestockQueryType, StocktakeSyncType, StocktakeWriteType, ItemSyncType];
+        [ItemQuery, NameSearch, CustomerQuery, CustomerSearch, SupplierQuery, SupplierSearch, PurchaseQueryType, SalesQueryType, ReceivableQueryType, OrderQueryType, RestockQueryType, StocktakeSyncType, StocktakeWriteType, ItemSyncType, OfficialDownloadType];
 
     public string QueryType { get; init; } = ItemQuery;
     public string? Keyword { get; init; }
@@ -93,6 +95,10 @@ internal sealed record ErpAgentJob(string Id, string ItemNo, bool IncludeHistory
     public string? OrderNo { get; init; }
     /// <summary>ITEM_SYNC: the 品號 asked for (at most <see cref="ItemCodeConditions.MaxBatch"/>), or else the range CodeFrom～CodeTo.</summary>
     public IReadOnlyList<string> Codes { get; init; } = [];
+    /// <summary>OFFICIAL_DOWNLOAD: the file, why it is wanted (echoed) and the most bytes taken.</summary>
+    public string? Url { get; init; }
+    public string? Purpose { get; init; }
+    public int MaxBytes { get; init; } = OfficialDownload.DefaultMaxBytes;
     public string? CodeFrom { get; init; }
     public string? CodeTo { get; init; }
     /// <summary>STOCKTAKE_WRITE: the 盤點底稿編號; STOCKTAKE_SYNC: skipSheets／onlySheet.</summary>
@@ -114,6 +120,7 @@ internal sealed record ErpAgentJob(string Id, string ItemNo, bool IncludeHistory
         ReceivableQueryType => Scope == "ALL" ? "全部未收款" : $"{(Scope == "CUSTOMER" ? "客戶" : "業務員")} {Code} 未收款",
         OrderQueryType => $"單號 {OrderNo}",
         RestockQueryType => $"進貨輔助（{DateFrom}～{DateTo}）",
+        OfficialDownloadType => $"官方檔案下載（{Purpose}）",
         ItemSyncType => Codes.Count > 0 ? $"商品同步 {Codes.Count} 個品號" : $"商品同步 {CodeFrom}～{CodeTo}",
         StocktakeSyncType => OnlySheet is null ? "盤點更新" : $"盤點更新 {OnlySheet}",
         StocktakeWriteType => $"盤點寫回 {SheetNo}",
@@ -266,6 +273,14 @@ internal static partial class ErpAgentProtocol
                 };
             case ErpAgentJob.ItemSyncType:
                 return ParseItemSyncClaim(job, id!);
+            case ErpAgentJob.OfficialDownloadType:
+                // The url is checked when the job runs, so a bad one is reported as DOWNLOAD_REJECTED, not lost.
+                return new ErpAgentJob(id!, string.Empty)
+                {
+                    QueryType = type, Url = OptionalString(job["url"]), Purpose = OptionalString(job["purpose"]),
+                    MaxBytes = job["maxBytes"] is JsonValue m && m.TryGetValue<int>(out var max) && max > 0
+                        ? Math.Min(max, OfficialDownload.MaxMaxBytes) : OfficialDownload.DefaultMaxBytes
+                };
             case ErpAgentJob.ItemQuery:
                 break;
             default:
@@ -530,6 +545,30 @@ internal static partial class ErpAgentProtocol
 
     public static string FailedBody(ErpAgentErrorCode code, long elapsedMs, string agentVersion) =>
         Complete("FAILED", [], [], code, elapsedMs, agentVersion);
+
+    /// <summary>
+    /// A failed OFFICIAL_DOWNLOAD carries its reason (HTTP status or error kind, written by OfficialDownload, never
+    /// a local path), unlike ERP failures.
+    /// </summary>
+    public static string DownloadFailedBody(QueryFailure failure, long elapsedMs, string agentVersion)
+    {
+        var body = CompleteObject("FAILED", [], [], failure.Code, elapsedMs, agentVersion);
+        body["errorMessage"] = failure.Message.Length <= 200 ? failure.Message : failure.Message[..200];
+        return body.ToJsonString(JsonOptions);
+    }
+
+    /// <summary>OFFICIAL_DOWNLOAD: the raw bytes (Base64) with HTTP status, final URL, content type and SHA-256.</summary>
+    public static string DownloadBody(ErpAgentJob job, OfficialFile file, long elapsedMs, string agentVersion)
+    {
+        var body = CompleteObject("FOUND", [], [], null, elapsedMs, agentVersion);
+        body["purpose"] = job.Purpose;
+        body["download"] = new JsonObject
+        {
+            ["httpStatus"] = file.HttpStatus, ["finalUrl"] = file.FinalUrl, ["contentType"] = file.ContentType,
+            ["byteLength"] = file.Body.Length, ["sha256"] = file.Sha256, ["bodyBase64"] = Convert.ToBase64String(file.Body)
+        };
+        return body.ToJsonString(JsonOptions);
+    }
 
     /// <summary>
     /// Contract code for a failed query. The message itself is never sent: CY Web stores a
