@@ -1,5 +1,9 @@
 # CYApps Governance Changelog
 
+## 2.3.69 — 2026/12/12
+
+- CYERPAutoQuery PROJECT_RULES 新增 ERP 以外的唯一網路下載例外 `OFFICIAL_DOWNLOAD`（V1.4.6，使用者 2026-12-12）：健保署只接受台灣 IP，由本程式代為下載官方檔案。限制為 https、白名單寫死在程式、只用 GET、有大小上限、內容不改寫、不碰 ERP；增加白名單主機須經使用者同意。不變更其他 App 規則。
+
 ## 2.3.68 — 2026/11/29
 
 - CYPriceDesk 增加由 GitHub Connector 更新發布分支的入口。部署由使用者授權，以非強制快轉更新 `deploy/cypricedesk-production`。執行前驗證來源為當前 `main`，完成後驗證公開版本資訊。不變更 App 版本。CYID Consumer Impact: NONE。
