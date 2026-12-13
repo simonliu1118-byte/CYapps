@@ -1,5 +1,9 @@
 # CYApps Governance Changelog
 
+## 2.3.72 — 2026/12/13
+
+- CYPriceDesk CY Web 連動（V1.10.0，使用者 2026-12-13）：`PROJECT_RULES.md` 加入以 private Service Binding `CYWEB` 唯讀讀取 CY Web 商品與網路售價的固定欄位；售價只在 CY Web 修改、一個品號對應一件追蹤商品；從 CY Web 讀到的售價快取與查價快照不寫 audit（實際修改由 CY Web audit）。共用解析器 `.github/scripts/resolve-deploy-runtime.mjs` 新增 `portalServices`：CYPriceDesk 的 `CYWEB` binding 以 `CYWEB_PORTAL_URL` 主機名稱查 custom domain 得到 CY Web Worker 名稱並先遮蔽（第一次加上此 binding 時也能解析，不經 GitHub variables）。CYAccountingWeb 不受影響。不變更 App 版本。CYID Consumer Impact: NONE。
+
 ## 2.3.71 — 2026/12/13
 
 - CYPriceDesk `PROJECT_RULES.md` §4 新增兩項例外（使用者 2026-12-13，CYPriceDesk V1.9.0）：資料保留期限（商品還在或不屬於商品的 audit 永久保留；商品永久刪除時標記其 audit，5 年後由排程以系統身分刪除；超過 365 天的歷史價格每天只留一筆摘要；期限只限管理員修改並寫 audit），以及測試商品標記、一次永久刪除測試商品與資料庫管理頁只限管理員。不變更 App 版本。CYID Consumer Impact: NONE。

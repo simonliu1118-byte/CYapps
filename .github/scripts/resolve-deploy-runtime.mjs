@@ -29,6 +29,9 @@ const fail = code => { throw new Error(code); };
  * r2:      [{ binding, env }]                                  R2 binding 的 bucket_name
  * texts:   [{ binding, env, test, optional? }]                 plain_text 變數（optional：允許空字串）
  * markers: [{ binding, test }]                                 只驗證、不輸出；證明該主機名稱確實是本應用程式的 Worker
+ * portalServices: [{ env, urlBinding }]                        指向另一個應用程式的 service binding：以 urlBinding（plain_text 網址）
+ *                                                              的主機名稱查 custom domain 找出該 Worker；不靠本 Worker 現有的 binding，
+ *                                                              因此第一次加上這個 binding 的部署也能解析（必須不是 Worker 自己）
  */
 export const SPECS = {
   cypricedesk: {
@@ -42,6 +45,8 @@ export const SPECS = {
       { binding: "CYWEB_PORTAL_URL", env: "CF_CYWEB_PORTAL_URL", test: httpsRoot },
       { binding: "CYPD_FETCHER_URL", env: "CF_CYPD_FETCHER_URL", test: httpsUrl, optional: true },
     ],
+    // V1.10.0 CY Web 連動：binding CYWEB 指向 CY Web 的 Worker（服務 CYWEB_PORTAL_URL 主機名稱的那一個）。
+    portalServices: [{ env: "CF_CYWEB_SERVICE", urlBinding: "CYWEB_PORTAL_URL" }],
     // CYPriceDesk 的 wrangler 範本一定會宣告這四個 vars；缺少代表該主機名稱不是本應用程式。
     markers: [
       { binding: "CYPD_FETCHER_URL", test: v => v === "" || httpsUrl(v) },
@@ -118,6 +123,16 @@ export async function resolveDeployRuntime({ spec, accountId, apiToken, publicHo
     if (value === null || (value === "" && item.optional)) { if (item.optional) { values[item.env] = ""; continue; } fail("DEPLOY_RESOLVE_TEXT_UNBOUND " + item.binding); }
     if (!item.test(value)) fail("DEPLOY_RESOLVE_TEXT_INVALID " + item.binding);
     values[item.env] = value;
+  }
+
+  for (const item of spec.portalServices ?? []) {
+    const url = text(item.urlBinding);
+    const host = url && httpsUrl(url) ? new URL(url).hostname : "";
+    if (!hostname.test(host) || host === publicHostname) fail("DEPLOY_RESOLVE_PORTAL_UNVERIFIED " + item.urlBinding);
+    const rows = ((await read(`/workers/domains?hostname=${encodeURIComponent(host)}`)) ?? []).filter(row => row.hostname === host
+      && row.enabled !== false && [undefined, "production"].includes(row.environment));
+    if (rows.length !== 1 || !workerName.test(rows[0].service ?? "") || rows[0].service === worker) fail("DEPLOY_RESOLVE_PORTAL_UNVERIFIED " + item.urlBinding);
+    values[item.env] = rows[0].service;
   }
 
   // wrangler 會印出 workers.dev 網址，其中含帳號子網域。

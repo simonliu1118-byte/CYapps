@@ -11,6 +11,7 @@
 
 - 後端採 Cloudflare Workers，靜態網站由 Workers Static Assets 提供；前端採瀏覽器原生 HTML／CSS／JavaScript。
 - 資料庫採 Cloudflare D1，binding 固定為 `DB`；schema 以 `migrations/` 為唯一版本來源，不得只在 Dashboard 手動修改。
+- 讀 CY Web 商品與網路售價只透過 private Service Binding `CYWEB`（CY Web 具名入口 `PriceDeskReader`，RPC 唯讀），不另開公開 API；CY Web 只提供固定欄位（品號、品名、規格、單位、是否停用、三平台網路售價、網路價調價紀錄），不得要求成本、毛利、批發價等其他欄位（使用者 2026-12-13）。
 - 比價、注意度排序、手動比價計入與走勢圖資料整理以 `public/compare.js` 為唯一實作（規格解析為 `public/catalog-core.js`），Worker 與瀏覽器共用，不建立第二套。
 
 ## 3. CYCloud Identity consumer contract
@@ -22,8 +23,10 @@
 ## 4. 業務授權與資料
 
 - 追蹤商品、比價與價格資料全站只有一份，不分使用者（使用者 2026-11-16）。
-- 有 CYPriceDesk Application Access 的人都可以查價、新增與修改追蹤商品、調整售價、手動比價與判斷，不依 Workspace Role 區分（使用者 2026-11-16）。
+- 有 CYPriceDesk Application Access 的人都可以查價、新增與修改追蹤商品、手動比價與判斷，不依 Workspace Role 區分（使用者 2026-11-16）。
+- 我的售價只在 CY Web 修改，本 App 不能改；售價與調價紀錄以 CY Web 為準，平台以 CY Web 平台 id 對應。一個 CY Web 品號只對應一件追蹤商品（使用者 2026-12-13）。
 - 所有寫入都必須寫 append-only audit，與資料變更在同一個 D1 batch 內；操作者只取自已解析的 CYID principal。
+- 例外（使用者 2026-12-13 決定售價只在 CY Web 修改）：從 CY Web 讀到的售價寫回本地快取（`my_price_*`、讀取狀態與時間）及每次查價留下的售價快照只是副本，不是使用者操作，不寫 audit；售價的實際修改由 CY Web 自己的 audit 記錄。
 - 例外（使用者 2026-11-27）：Grok Bot 以專屬機器憑證呼叫 `/api/grok/*`，只能寫入 Grok 任務、進度、提問與待確認回填等 Grok 專用資料表，並限該任務範圍；不得直接寫入追蹤商品、人工判斷、價格觀測或售價等正式資料。正式資料一律由使用者同意或修正後寫入，操作者為該使用者的 CYID principal。Grok 的寫入同樣在同一 batch 寫 audit，操作者記為固定機器身分，不得冒用使用者。機器憑證不是 CYID Session 或 App Access，不得用於其他路徑。
 - 例外（使用者 2026-12-13）：刪除的追蹤商品先進垃圾桶，30 天後永久刪除。查看垃圾桶、救回與立即永久刪除只限 CYID Workspace Role 為 ADMIN 或 SUPER_ADMIN 的管理員（只讀取 CYID principal 的 `workspaceRole`，不另建 app-local Role）。到期永久刪除由排程執行，在同一 batch 寫 audit，操作者記為固定系統身分，不得冒用使用者。永久刪除只刪該商品自己的資料；audit、跨商品共用的規格設定與查價快取不刪。
 - 例外（使用者 2026-12-13，V1.9.0）：資料保留期限。商品還在（含垃圾桶）的 audit 與不屬於任何商品的 audit 永久保留；商品永久刪除時，在同一 batch 把該商品的 audit 標上永久刪除時間（只寫 `product_purged_at`，不改其他欄位），從那天起保留 5 年後由排程刪除。歷史價格超過 365 天的，每件商品每個平台每天只留一筆摘要（最低價、中位數、筆數）。兩個期限是設定值，修改只限管理員並寫 audit。排程整理在同一 batch 寫 audit，操作者記為固定系統身分，不得冒用使用者。
