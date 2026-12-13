@@ -19,6 +19,8 @@ function closeNav() { $('nav').classList.remove('open'); $('nav-backdrop').class
 $('nav').addEventListener('click', e => { if (e.target.closest('a')) closeNav(); });
 document.addEventListener('keydown', e => { if (e.key==='Escape' && $('nav').classList.contains('open')) {closeNav(); $('menu-toggle').focus();} });
 window.addEventListener('hashchange', showPage);
+// Page tabs (系統：操作紀錄、資料庫) follow CY Web's tabs: buttons with role=tab; each one opens its page's address.
+for (const b of document.querySelectorAll('[data-tab-href]')) b.onclick = () => { location.hash = b.dataset.tabHref; };
 $('menu-toggle').onclick = () => { $('nav').classList.add('open'); $('nav-backdrop').classList.add('open'); };
 $('nav-backdrop').onclick = closeNav;
 

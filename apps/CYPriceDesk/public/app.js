@@ -9,6 +9,8 @@ const ACTION_LABELS = {'classification.update': '設定規格', 'classification.
   'grok.draft':'Grok 補完','grok.results':'Grok 判讀','grok.questions':'Grok 提問','grok.answer':'回答 Grok',
   'grok.review':'複審 Grok 判讀','price.confirm':'確認規格價','price.unconfirm':'取消價格確認','settings.update':'修改保留期限','retention.run':'每日整理','listing.rekey':'整理飛比連結','grok.expired':'Grok 過期','grok.recheck':'Grok 再查','grok.discard':'捨棄補完','grok.resend':'重送 Grok'};
 
+const ROLE_LABELS = {SUPER_ADMIN: '超級管理員', ADMIN: '管理員', USER: '一般使用者'};
+
 async function loadAudit() {
   $('audit-list').innerHTML = '<p class="muted">載入中…</p>';
   try {
@@ -28,6 +30,10 @@ route();
     const name = me.displayName || me.employeeNo;
     document.querySelectorAll('[data-user-name]').forEach(x => { x.textContent = name; });
     document.querySelectorAll('[data-user-avatar]').forEach(x => { x.textContent = [...name][0] || ''; });
+    // Same person button as CY Web: role under the name, gold for 超級管理員, copper for 管理員.
+    const role = ROLE_LABELS[me.workspaceRole] ? me.workspaceRole : 'USER';
+    document.querySelectorAll('[data-user-role]').forEach(x => { x.textContent = ROLE_LABELS[role]; });
+    $('account').dataset.role = role;
     await loadPending();
   } catch { /* api() already sends the browser back to / on 401 (the Worker then starts the CY Web sign-in) */ }
 })();

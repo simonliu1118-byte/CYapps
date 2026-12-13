@@ -44,7 +44,18 @@ test('選單：操作紀錄和資料庫合併成「系統」，資料庫頁籤�
   assert.match(nav, /href="#audit" data-title="系統" data-pages="audit database"/);
   assert.doesNotMatch(nav, /href="#database"/);
   assert.doesNotMatch(nav, />操作紀錄</);
-  const tabs = html.match(/<nav class="segmented page-tabs"[^]*?<\/nav>/g);
+  // 頁籤照 CY Web：role=tab 的按鈕，選到的有 active。
+  const tabs = html.match(/<div class="op-tabs page-tabs" role="tablist"[^]*?<\/div>/g);
   assert.equal(tabs.length, 2);
-  for (const t of tabs) assert.match(t, /<a href="#database" data-admin-only hidden/);
+  for (const t of tabs) assert.match(t, /<button type="button" role="tab" data-tab-href="#database" data-admin-only hidden/);
+  assert.match(tabs[0], /data-tab-href="#audit" class="active" aria-selected="true"/);
+  assert.match(tabs[1], /data-tab-href="#database" data-admin-only hidden class="active" aria-selected="true"/);
+});
+
+test('右上角使用者：和 CY Web 一樣，名字下面有權限', async () => {
+  const {readFile} = await import('node:fs/promises');
+  const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
+  assert.match(html, /<span class="account-name"><strong data-user-name><\/strong><span class="account-role" data-user-role><\/span><\/span>/);
+  const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.match(app, /SUPER_ADMIN: '超級管理員', ADMIN: '管理員', USER: '一般使用者'/);
 });

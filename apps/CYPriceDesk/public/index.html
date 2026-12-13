@@ -28,7 +28,7 @@
       <button class="menu-toggle" id="menu-toggle" type="button" aria-label="開啟選單"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
       <h1 id="page-title">查價</h1>
       <div class="account topbar-end" id="account">
-        <button class="account-trigger" id="account-trigger" type="button" aria-haspopup="menu" aria-expanded="false"><span class="avatar" data-user-avatar></span><strong data-user-name></strong><svg viewBox="0 0 24 24" width="14" height="14"><path d="m6 9 6 6 6-6"/></svg></button>
+        <button class="account-trigger" id="account-trigger" type="button" aria-haspopup="menu" aria-expanded="false"><span class="avatar" data-user-avatar></span><span class="account-name"><strong data-user-name></strong><span class="account-role" data-user-role></span></span><svg class="account-caret" viewBox="0 0 24 24" width="14" height="14"><path d="m6 9 6 6 6-6"/></svg></button>
         <div class="account-popover" id="account-popover" role="menu" hidden><form action="/api/auth/logout" method="post"><button type="submit" role="menuitem">登出</button></form></div>
       </div>
     </header>
@@ -72,7 +72,7 @@
     </main>
 
     <main class="page" id="audit" hidden>
-      <nav class="segmented page-tabs" aria-label="系統"><a href="#audit" class="selected" aria-current="page">操作紀錄</a><a href="#database" data-admin-only hidden>資料庫</a></nav>
+      <div class="op-tabs page-tabs" role="tablist" aria-label="系統"><button type="button" role="tab" data-tab-href="#audit" class="active" aria-selected="true">操作紀錄</button><button type="button" role="tab" data-tab-href="#database" data-admin-only hidden aria-selected="false">資料庫</button></div>
       <div id="audit-list"></div>
     </main>
     <main class="page" id="trash" hidden>
@@ -81,7 +81,7 @@
     </main>
 
     <main class="page" id="database" hidden>
-      <nav class="segmented page-tabs" aria-label="系統"><a href="#audit">操作紀錄</a><a href="#database" data-admin-only hidden class="selected" aria-current="page">資料庫</a></nav>
+      <div class="op-tabs page-tabs" role="tablist" aria-label="系統"><button type="button" role="tab" data-tab-href="#audit" aria-selected="false">操作紀錄</button><button type="button" role="tab" data-tab-href="#database" data-admin-only hidden class="active" aria-selected="true">資料庫</button></div>
       <div id="db-body" class="sections"><p class="muted loading">載入中…</p></div>
     </main>
   </div>
