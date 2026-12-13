@@ -22,6 +22,10 @@ function detailOf(action, before, after) {
   if (action==='tracked.restore') return `${record.name}（${record.model || '未設定型號'}）· 從垃圾桶救回，維持停用`;
   if (action==='tracked.purge') return `${before.name}（${before.model || '未設定型號'}）· ${after?.reason === 'expired' ? '垃圾桶 30 天到期自動清除' : after?.reason === 'test' ? '管理員清除全部測試商品' : '管理員從垃圾桶永久刪除'}`;
   if (action==='price.confirm' || action==='price.unconfirm') return `${record.name} · ${PLATFORM_LABEL[record.source] || record.source} · ${action==='price.confirm' ? '確認價格是真的' : '取消價格確認'} ${record.price} · ${record.title}`;
+  if (action==='page_check.set' || action==='page_check.delete') {
+    const what = action==='page_check.delete' ? '取消頁面核對價' : record.available ? `頁面核對價 ${record.price}（${record.checkedOn}，查價結果 ${record.searchPrice ?? '—'}）` : `頁面上已沒有這個選項（${record.checkedOn}）`;
+    return `${record.name} · ${PLATFORM_LABEL[record.source] || record.source} · ${what} · ${record.title}`;
+  }
   if (action==='settings.update') return Object.entries(after || {}).map(([k, v]) => `${SETTING_LABEL[k] || k}：${before?.[k] ?? '預設'} → ${v}`).join('；');
   if (action==='retention.run') return `每日整理：刪除 ${after.auditDeleted} 筆到期操作紀錄，${after.pricesSummarized} 筆歷史價格併成 ${after.summaryRows} 筆每日摘要`;
   if (action==='listing.rekey') return `飛比連結改用商品編號：${after.changed} 筆`;

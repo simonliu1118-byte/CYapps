@@ -6,11 +6,12 @@ import {auditStmt} from './audit.js';
 import {normalizeKeyword} from './search.js';
 import {sanitizeAttributes, normalize} from '../public/catalog-core.js';
 import {validateLink} from '../public/core.js';
-import {PLATFORMS, buildChart, compareAll, conversionLabel, conversionOf, convertedPrices, countedPrices, attentionOf, dayOf, listingId, manualCounts} from '../public/compare.js';
+import {PLATFORMS, buildChart, compareAll, conversionLabel, conversionOf, convertedPrices, countedPrices, attentionOf, dayOf, listingId, manualCounts, pageCheckCounts, withPageChecks} from '../public/compare.js';
 import {classifyListing, judgmentOf, normalizeUnit, parsedOf} from './grouping.js';
 import {randomRunTime, runTracked, toTracked} from './tracking-run.js';
 import {handleManual, toManual} from './manual.js';
 import {confirmedPrices, handleVariantPrices} from './variant.js';
+import {handlePageChecks, pageChecks} from './page-checks.js';
 import {isAdmin} from './trash.js';
 import {cacheFrom, cacheStatement, myPriceChanges, normalizeItemNo, readCywebItem, readCywebItems, readCywebPriceChanges, sameCache, validItemNo} from './cyweb.js';
 
@@ -108,9 +109,9 @@ export async function list(env) {
   const same = new Map(), other = new Map();
   for (const r of (await DB.prepare("SELECT product_id, source, listing_key, price, grp, parsed_json FROM latest_candidates WHERE grp IN ('same','other') AND price IS NOT NULL").all()).results) {
     if (r.grp === 'same') same.set(r.product_id, [...(same.get(r.product_id) || []), {source: r.source, key: r.listing_key, price: r.price}]);
-    else other.set(r.product_id, [...(other.get(r.product_id) || []), convertible({source: r.source, price: r.price, parsed: JSON.parse(r.parsed_json)})]);
+    else other.set(r.product_id, [...(other.get(r.product_id) || []), {source: r.source, key: r.listing_key, price: r.price, parsed: JSON.parse(r.parsed_json)}]);
   }
-  const confirmed = await confirmedPrices(DB);
+  const confirmed = await confirmedPrices(DB), checked = await pageChecks(DB);
   const manual = new Map();
   for (const r of (await DB.prepare('SELECT * FROM manual_comparisons').all()).results) manual.set(r.product_id, [...(manual.get(r.product_id) || []), toManual(r)]);
   const pending = new Map((await DB.prepare("SELECT product_id, COUNT(*) n FROM latest_candidates WHERE grp='pending' GROUP BY product_id").all()).results.map(r => [r.product_id, r.n]));
@@ -122,16 +123,19 @@ export async function list(env) {
     SELECT * FROM history WHERE n=1`).all()).results.map(row=>[row.product_id,row]));
   const today = dayOf(new Date().toISOString());
   return products.map(p => {
-    const {pricesBy} = countedPrices(same.get(p.id) || [], confirmed.get(p.id));
-    const platforms = compareAll({myPrices: p.myPrices, pricesBy, convertedBy: convertedPrices(p, other.get(p.id) || []), manual: manual.get(p.id) || [], today});
+    const checks = checked.get(p.id);
+    const {pricesBy} = countedPrices(withPageChecks(same.get(p.id) || [], checks, today), confirmed.get(p.id));
+    const converted = convertedPrices(p, withPageChecks(other.get(p.id) || [], checks, today).map(convertible));
+    const platforms = compareAll({myPrices: p.myPrices, pricesBy, convertedBy: converted, manual: manual.get(p.id) || [], today});
     return {...p, freshness:latest.get(p.id) ?? null, platforms, attention: attentionOf(platforms), pendingCount: pending.get(p.id) || 0};
   });
 }
 
 // 換算說明，例如「2 盒×200 片 $180 → 每盒 $90」；沒辦法換算的（例如不知道盒數）不標。
-function withConversion(product, c) {
-  const conv = conversionOf(product, convertible(c));
-  return conv ? {...c, conversion: {price: conv.price, boxes: conv.boxes, content: conv.content, label: conversionLabel(product, conv, c.price)}} : c;
+// With a counted 頁面核對價 the conversion uses the page price.
+function withConversion(product, c, price = c.price) {
+  const conv = conversionOf(product, convertible({...c, price}));
+  return conv ? {...c, conversion: {price: conv.price, boxes: conv.boxes, content: conv.content, label: conversionLabel(product, conv, price)}} : c;
 }
 
 async function detail(env, id) {
@@ -150,8 +154,14 @@ async function detail(env, id) {
   const observations = (await DB.prepare('SELECT run_id, source, listing_key, price, median_price, observed_at FROM price_observations WHERE product_id=? ORDER BY observed_at').bind(id).all()).results
     .map(r => ({runId: r.run_id, source: r.source, key: r.listing_key, at: r.observed_at, price: r.price, median: r.median_price}));
   const confirmed = (await confirmedPrices(DB, id)).get(id) || new Map();
-  const {pricesBy, variants} = countedPrices(candidates.filter(c => c.group === 'same' && c.price !== null).map(c => ({source: c.source, key: c.listingKey, price: c.price})), confirmed);
-  const others = candidates.filter(c => c.group === 'other' && c.price !== null);
+  const checks = (await pageChecks(DB, id)).get(id) || new Map();
+  const {pricesBy, variants} = countedPrices(withPageChecks(candidates.filter(c => c.group === 'same' && c.price !== null).map(c => ({source: c.source, key: c.listingKey, price: c.price})), checks, today), confirmed);
+  const others = withPageChecks(candidates.filter(c => c.group === 'other' && c.price !== null).map(c => ({...c, key: c.listingKey})), checks, today);
+  // 頁面核對價：candidate.price stays the search price; pageCheck says what the page showed and whether it counts now.
+  const pageCheckOf = c => {
+    const check = checks.get(listingId(c.source, c.listingKey));
+    return check ? {...check, counted: pageCheckCounts(check, today)} : null;
+  };
   // 標成自家賣場的商品不列入候選；這裡只列標題，讓人可以改回來（下次查價會再出現）。
   const ownListings = (await DB.prepare("SELECT source, listing_key, title_snapshot, decided_at FROM listing_judgments WHERE product_id=? AND verdict='own' ORDER BY source, decided_at").bind(id).all()).results
     .map(r => ({source: r.source, listingKey: r.listing_key, title: r.title_snapshot, decidedAt: r.decided_at}));
@@ -163,8 +173,13 @@ async function detail(env, id) {
     today,
     priceChanges,
     // 第 19 項：variantPrice = 可能是規格價（不計入）；priceConfirmed = 有人確認過這個價格是真的。
-    candidates: candidates.map(c => c.group === 'other' ? withConversion(product, c) : c.group !== 'same' ? c : {...c, variantPrice: variants.has(listingId(c.source, c.listingKey)),
-      priceConfirmed: c.price !== null && confirmed.get(listingId(c.source, c.listingKey)) === c.price}),
+    candidates: candidates.map(c => ({...c, pageCheck: pageCheckOf(c)})).map(c => {
+      const page = c.pageCheck?.counted ? c.pageCheck : null;
+      if (c.group === 'other') return page && !page.available ? c : withConversion(product, c, page ? page.price : c.price);
+      if (c.group !== 'same') return c;
+      return {...c, variantPrice: variants.has(listingId(c.source, c.listingKey)),
+        priceConfirmed: c.price !== null && confirmed.get(listingId(c.source, c.listingKey)) === c.price};
+    }),
     manual: manual.map(m => ({...m, counted: manualCounts(m, today)})),
     lastRun: run ? {startedAt: run.started_at, momoStatus: run.momo_status, feebeeStatus: run.feebee_status, trigger: run.trigger} : null
   };
@@ -261,6 +276,8 @@ export async function handleTrackingApi(request, env, url, actor) {
     }
     const variant = path.match(/^\/api\/tracked\/([^/]+)\/variant-prices$/);
     if (variant) return await handleVariantPrices(request, url, DB, actor, await getProduct(DB, decodeURIComponent(variant[1])));
+    const pageCheck = path.match(/^\/api\/tracked\/([^/]+)\/page-checks$/);
+    if (pageCheck) return await handlePageChecks(request, url, DB, actor, await getProduct(DB, decodeURIComponent(pageCheck[1])));
     const match = path.match(/^\/api\/tracked\/([^/]+)(?:\/(run|judgments|manual)(?:\/([^/]+))?)?$/);
     if (!match) return null;
     const id = decodeURIComponent(match[1]);

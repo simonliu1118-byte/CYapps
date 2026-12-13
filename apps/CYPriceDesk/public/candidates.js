@@ -1,6 +1,6 @@
 import {displayTime,money} from './core.js';
 import {$, api, esc, showError, tag, toast} from './ui.js';
-import {PLATFORM_LABEL} from './compare.js';
+import {PLATFORM_LABEL, PAGE_CHECK_DAYS, dayOf} from './compare.js';
 import {judgePhase, phaseLabel, questionForms, running, taskAction, taskList, taskPath, tasksPath, taskStatus} from './grok.js';
 
 const verdicts = {same:'同規格', other_package:'其他包裝', not_same:'不是同一商品', own:'自家賣場', insufficient:'依據不足'};
@@ -14,7 +14,19 @@ const variantPath = product => `/api/tracked/${encodeURIComponent(product)}/vari
 // 清單第 19 項：比同規格中位數低三成以上的價格不算進最低價，人可以確認它是真的。
 // 換算（使用者 2026-12-13）：其他包裝寫出原規格與換算後的價格，例如「2 盒×200 片 $180 → 每盒 $90」。
 const conversionCell = c => c.conversion ? `<small class="conversion" title="同規格不到 3 筆時，這個換算價會算進中位數">${esc(c.conversion.label)}</small>` : '';
-const priceCell = c => priceText(c.price) + conversionCell(c) + (c.variantPrice
+const pageCheckPath = product => `/api/tracked/${encodeURIComponent(product)}/page-checks`;
+// 頁面核對價（使用者 2026-12-14）：人在商品頁看到的現價，30 天內取代查價結果（飛比）的價格；頁面上沒有這個選項的不計入。
+const shownPrice = c => !c.pageCheck?.counted ? priceText(c.price) : c.pageCheck.available ? money(c.pageCheck.price) : '—';
+function pageCheckCell(c) {
+  const p = c.pageCheck;
+  if (!p) return '';
+  if (!p.counted) return `<small class="muted">頁面核對 ${esc(p.checkedOn)} 已超過 ${PAGE_CHECK_DAYS} 天，改用查價結果</small>`;
+  const note = p.note ? ` · ${esc(p.note)}` : '';
+  return p.available
+    ? `<small><span class="chip" title="人在商品頁看到的價格，比查價結果準">頁面價</span> ${esc(p.checkedOn)} 核對 · 查價結果 ${priceText(c.price)}${note}</small>`
+    : `<small><span class="chip warning">頁面已沒有這個選項</span> ${esc(p.checkedOn)} 核對，不計入 · 查價結果 ${priceText(c.price)}${note}</small>`;
+}
+const priceCell = c => shownPrice(c) + pageCheckCell(c) + conversionCell(c) + (c.variantPrice
   ? `<small><span class="chip warning" title="比同規格中位數低三成以上，多半是多規格商品的最低選項價，不算進最低價">可能是規格價</span></small><button type="button" class="btn small" data-candidate-action="confirm-price">確認價格是真的</button>`
   : c.priceConfirmed ? '<small><span class="chip">已確認價格</span></small>' : '');
 
@@ -30,7 +42,9 @@ function candidateActions(c) {
       .filter(([v]) => v!=='insufficient' && !(v==='same' && c.group==='same') && !(v==='other_package' && c.group==='other'))
       .map(([value,label]) => button(value,label)).join('');
     const edit = c.group==='other' ? button('other_package','修改盒數與片數') : '';
-    options = (review ? button('correct','修正並採用')+button('recheck','請 Grok 再查') : '')+edit+manual+(c.priceConfirmed ? button('unconfirm-price','取消價格確認') : '');
+    const page = ['same','other','pending'].includes(c.group)
+      ? button('page-check', c.pageCheck ? '修改頁面價' : '記錄頁面價') + (c.pageCheck ? button('clear-page-check','取消頁面價') : '') : '';
+    options = (review ? button('correct','修正並採用')+button('recheck','請 Grok 再查') : '')+edit+page+manual+(c.priceConfirmed ? button('unconfirm-price','取消價格確認') : '');
   }
   const primary = approve ? '<button type="button" class="btn primary small" data-candidate-action="approve">同意</button>' : '';
   // 不相關的候選也能改判（清單第 13 項）：選單直接寫「改判」，讓人知道可以拉回來。
@@ -58,7 +72,7 @@ function resultHtml(item) {
     </details></div>`;
 }
 export const candidateTable = (rows, productId) => `<div class="table-wrap"><table class="data-table wide candidate-table"><thead><tr>
-  <th class="grok-pick" hidden>選送</th><th>候選商品</th><th class="num">搜尋價</th><th>Grok 判讀</th><th>操作</th></tr></thead>
+  <th class="grok-pick" hidden>選送</th><th>候選商品</th><th class="num">價格</th><th>Grok 判讀</th><th>操作</th></tr></thead>
   <tbody>${rows.map(c => `<tr data-candidate="${esc(JSON.stringify(c))}" data-product="${esc(productId)}" class="${c.group==='excluded' ? 'muted-row' : ''}">
     <td class="grok-pick" hidden>${eligible(c) ? `<label class="grok-selection"><input type="checkbox" aria-label="選送 ${esc(c.title)} 給 Grok"><span>選送</span></label>` : ''}</td>
     <td class="candidate-title"><div class="candidate-merchant">${tag(c.source)}${c.seller ? `<small>${esc(c.seller)}</small>` : ''}</div>
@@ -164,6 +178,40 @@ packForm.addEventListener('submit', async e => {
     await onDone();
     toast('已記錄判斷');
   } catch (error) { showError('package-error', error); }
+});
+
+const pageForm = $('page-check-form');
+const syncPageForm = () => {
+  const gone = pageForm.elements.gone.checked;
+  $('page-check-price').hidden = gone;
+  pageForm.elements.price.required = !gone;
+};
+pageForm.elements.gone.addEventListener('change', syncPageForm);
+function openPageCheck(context) {
+  pending = context;
+  const {c} = context, f = pageForm.elements, p = c.pageCheck, today = dayOf(new Date().toISOString());
+  pageForm.reset();
+  $('page-check-summary').textContent = [PLATFORM_LABEL[c.source], c.seller, c.title, '查價結果 ' + priceText(c.price)].filter(Boolean).join(' · ');
+  f.gone.checked = p ? !p.available : false;
+  f.price.value = p?.price ?? '';
+  f.checkedOn.max = today;
+  f.checkedOn.value = p?.checkedOn ?? today;
+  f.note.value = p?.note ?? '';
+  syncPageForm();
+  $('page-check-error').hidden = true;
+  $('page-check-dialog').showModal();
+}
+pageForm.addEventListener('submit', async e => {
+  e.preventDefault();
+  const {c, product, onDone} = pending, f = pageForm.elements;
+  const body = {source:c.source, listingKey:c.listingKey, runId:c.runId, available:!f.gone.checked,
+    price:f.gone.checked ? null : Number(f.price.value), checkedOn:f.checkedOn.value, note:f.note.value};
+  try {
+    await api('PUT', pageCheckPath(product), body);
+    $('page-check-dialog').close();
+    await onDone();
+    toast(body.available ? '已記錄頁面價，30 天內用這個價格比價' : '已標示頁面上沒有這個選項，30 天內不計入');
+  } catch (error) { showError('page-check-error', error); }
 });
 
 const actionForm = $('candidate-action-form');
@@ -353,13 +401,15 @@ export function bindJudging(root, onDone) {
       if (menu) menu.open = false;
       if (action === 'delete' || action === 'recheck') return openCandidateAction(context, action);
       if (action === 'correct' || action === 'other_package') return openJudgment(context, action === 'correct');
+      if (action === 'page-check') return openPageCheck(context);
       if (action === 'confirm-price') await api('PUT', variantPath(product), {source:c.source, listingKey:c.listingKey, runId:c.runId});
       else if (action === 'unconfirm-price') await api('DELETE', variantPath(product) + `?source=${c.source}&listingKey=${encodeURIComponent(c.listingKey)}`);
+      else if (action === 'clear-page-check') await api('DELETE', pageCheckPath(product) + `?source=${c.source}&listingKey=${encodeURIComponent(c.listingKey)}`);
       else if (action === 'approve') await api('POST', itemPath(c) + '/approve');
       else if (action === 'restore') await api('DELETE', judgmentPath(product) + `?source=${c.source}&listingKey=${encodeURIComponent(c.listingKey)}&runId=${encodeURIComponent(c.runId)}`);
       else await api('PUT', judgmentPath(product), {source:c.source, listingKey:c.listingKey, runId:c.runId, verdict:action});
       await onDone();
-      toast(action === 'own' ? '已標成自家賣場，不列入候選也不比價' : action === 'restore' ? '已恢復' : action === 'confirm-price' ? '已確認價格，這筆會算進最低價' : action === 'unconfirm-price' ? '已取消價格確認' : '已記錄判斷');
+      toast(action === 'own' ? '已標成自家賣場，不列入候選也不比價' : action === 'restore' ? '已恢復' : action === 'confirm-price' ? '已確認價格，這筆會算進最低價' : action === 'unconfirm-price' ? '已取消價格確認' : action === 'clear-page-check' ? '已取消頁面價，改用查價結果' : '已記錄判斷');
     } catch (error) {
       toast(error.message);
       if (error.status===409 && box) await check();

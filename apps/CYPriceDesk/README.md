@@ -32,6 +32,7 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 | `src/trash.js` | 垃圾桶：管理員列出、救回、立即永久刪除、一次永久刪除全部測試商品；排程清除到期（30 天）商品；永久刪除時標記該商品的操作紀錄 |
 | `src/retention.js` | 保留期限與每日整理（操作紀錄、歷史價格摘要）、資料庫管理頁 API（只限管理員） |
 | `src/variant.js` | 可能是規格價的人工確認（`price_confirmations`） |
+| `src/page-checks.js` | 頁面核對價（`page_price_checks`）：人在商品頁看到的現價，30 天內取代查價結果 |
 | `src/classifications.js` | 人工規格分類 API（D1、全站共用、依來源隔離、寫 audit） |
 | `fetcher/` | Python 抓價服務（Vercel）：`app.py`（Vercel Flask 預設入口）、`momo.py`、`feebee.py`、`tests/` |
 | `public/tracked.js`、`public/shell.js` | 追蹤商品頁；頁面切換、使用者選單 |
@@ -41,7 +42,7 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 | `public/app.js`、`ui.js`、`chart.js`、`candidates.js`、`pending.js` | 使用者與操作紀錄頁、共用小工具、走勢圖（原生 SVG）、候選商品與判斷、待確認頁 |
 | `public/trash.js`、`public/database.js` | 垃圾桶、資料庫管理頁（只限管理員） |
 | `public/index.html`／`styles.css` | 主畫面（PC／手機共用）、RWD |
-| `migrations/` | D1 schema（`0001` 價格紀錄、`0002` 自動查價、`0003` 追蹤商品、`0004` 改版：三平台售價、手動比價、`0005` Grok、`0006` 垃圾桶、`0007` 保留期限與測試商品、`0008` CY Web 連動） |
+| `migrations/` | D1 schema（`0001` 價格紀錄、`0002` 自動查價、`0003` 追蹤商品、`0004` 改版：三平台售價、手動比價、`0005` Grok、`0006` 垃圾桶、`0007` 保留期限與測試商品、`0008` CY Web 連動、`0009` 自家賣場與換算、`0010` 頁面核對價） |
 | `wrangler.template.jsonc`、`scripts/render-wrangler.mjs` | 只含 `__PLACEHOLDER__` 的設定模板，與部署時由環境變數產生設定的 script |
 | `scripts/build.mjs` | 產生可供 public-package scan 的 `dist/` |
 | `tests/` | `compare.test.js`（比價與走勢圖資料規則）、`worker.test.js`（Worker＋假 IDENTITY＋node:sqlite D1 替身）、`search.test.js`、`tracking.test.js`、`ui.test.cjs`（Playwright，另備） |
@@ -77,6 +78,7 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 | `PUT／DELETE /api/tracked/:id/judgments` | 人工判斷 `{source, listingKey, verdict: same｜other_package｜not_same, packageQuantity, packageUnit}`／恢復 |
 | `POST /api/tracked/:id/manual`、`PUT／DELETE /api/tracked/:id/manual/:mid` | 手動比價 `{platform: shopee｜momo｜coupang｜other, seller, url, price, checkedAt(YYYY-MM-DD), note}`；修改與刪除帶 `revision` |
 | `GET /api/pending` | 所有追蹤商品的待確認候選（依商品分組，含蝦皮／momo／酷澎各幾筆）與總數（導覽徽章）；不含測試商品 |
+| `PUT／DELETE /api/tracked/:id/page-checks` | 頁面核對價 `{source, listingKey, runId, available, price, checkedOn(YYYY-MM-DD，30 天內), note}`／取消（`?source=&listingKey=`）|
 | `PUT／DELETE /api/tracked/:id/variant-prices` | 確認「可能是規格價」的價格是真的 `{source, listingKey, runId}`（記下目前價格，價格變了要再確認）／取消確認 |
 | `GET /api/admin/database`、`PUT /api/admin/settings`、`POST /api/admin/rekey` | 資料庫管理（只限管理員）：大小、各表筆數、保留期限；整理飛比轉址連結要帶頁面上看到的 `expectedLinks`，筆數變了回 409 |
 
@@ -87,6 +89,7 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 - 導覽：查價（預設首頁）、追蹤商品、待確認（徽章）、垃圾桶（管理員）、系統。「系統」分「操作紀錄」「資料庫」兩個頁籤，資料庫頁籤只給管理員（V1.10.1，使用者 2026-12-13）。手機寬度的垃圾桶（V1.10.1）和操作紀錄（V1.10.4）是一筆一張卡片，不左右捲動。
 - **查價**：關鍵字＋來源（全部／momo／蝦皮／酷澎）；結果一張表（來源標籤、名稱、賣家、價格、規格、操作），來源／價格／名稱可排序，可依來源篩選；各來源狀態一行提示；momo 可載入更多；每列可「設定規格」「不使用」「加入追蹤」；無查詢時列出最近查價。
 - **追蹤商品**：我的售價分蝦皮／momo（MO店+）／酷澎，依 CY Web 品號從 CY Web 讀取（見「CY Web 連動」），CY Web 該平台網路價留空或填 0＝該平台不比價（V1.10.2），查價時也不查該平台、候選不進待確認（V1.10.3）；沒有品號就沒有自己的售價。共用關鍵字（必填）＋進階的 momo／飛比覆寫。每平台各自比較「我的售價」與「該平台最新一次查價的同規格中位數」：差距 =（我的 − 中位數）÷ 中位數，≥ 5% 以警示色顯示（V1.11.0 起；之前比最低價，使用者 2026-12-13 改成中位數，因為總有人開不賺錢的超低價）。列表同時顯示中位數與最低價。手動比價（蝦皮／momo／酷澎）查價日期在 30 天內計入該平台同規格比較，超過顯示「已過期，不計入」，「其他」平台只列出。列表預設「最需要注意」：先依三平台最大正差距，再依待確認筆數，再依名稱。
+- **頁面核對價**（V1.13.0，使用者 2026-12-14）：人在商品頁看到的現價比查價結果準（飛比有時間差，多規格商品只給最低的選項價）。候選記了頁面價，核對日起 30 天內用它取代查價結果的價格；標「頁面上已沒有這個選項」的 30 天內不計入。套用規則只在 `public/compare.js` 的 `withPageChecks`。
 - **自家賣場與換算**（V1.12.0，使用者 2026-12-13）：自家賣場名單上的賣場、或逐筆標成「自家賣場」的商品，不列入候選也不算市場價。同規格（含手動比價）不到 3 筆的平台，「其他包裝」換算成我們的規格一起算（多盒組÷盒數、不同片數×我們的片數），標「含換算 N 筆」，候選顯示原規格與換算價。
 - **待確認**（V1.10.5）：一張表，每件商品一列，分蝦皮／momo／酷澎筆數與合計，整列點進逐筆確認；手機一件一張卡片。查價最久的排在最前面。
 - **系統 › 資料庫**（管理員，V1.10.5）：用量卡片（大小、總筆數、1 GB 提醒線），資料表分「商品與查價」「判斷與比價」「Grok 助手」「紀錄與設定」四組，每列有保留多久；保留期限設定、整理蝦皮與酷澎連結。

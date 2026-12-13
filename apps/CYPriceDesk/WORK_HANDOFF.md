@@ -40,6 +40,10 @@
 - 由 `cypricedesk/v1.6.0-grok` 提交建檔補完、候選判讀與刪除，審查範圍及驗證見 [WO-1.6.0](docs/work-orders/WO-1.6.0.md)。
 - 設定 routine 時使用 [Grok routine 說明](docs/GROK_ROUTINE.md) 與 [部署設定](README.md#部署)。
 
+## V1.13.0 頁面核對價
+
+- `page_price_checks`（`src/page-checks.js`）：人在商品頁看到的現價；套用只在 `public/compare.js` 的 `withPageChecks`（30 天內取代查價價格、`available=0` 不計入），`tracking.js` 的 `list()` 與 `detail()` 都先套用再算同規格與換算。候選的 `price` 仍是查價結果，`pageCheck` 另外帶頁面價與是否計入。
+
 ## V1.12.0 自家賣場與換算
 
 - 換算只在 `public/compare.js`（`conversionOf`、`conversionLabel`、`convertedPrices`，`comparePlatform` 的 `converted`）；伺服器與畫面都用它，不得另寫一份。同規格不到 `MIN_SAME`（3）筆才用換算價。
