@@ -455,6 +455,7 @@ dialog::backdrop { background: var(--backdrop); }
   .db-stats > div { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; }
   .db-stats small { grid-column: 1 / -1; }
   .db-table td:last-child { white-space: normal; }
+  .db-table .chip { white-space: normal; height: auto; }
 }
 
 /* 待確認頁（V1.10.5，使用者 2026-12-13 核准的設計稿）：一張表，分蝦皮／momo／酷澎筆數，整列可點；手機一件一張卡片 */
