@@ -399,6 +399,7 @@ test('百件清單：重送新增、待確認摘要、舊輪次人工判斷',asy
   assert.deepEqual(await (await a.call('GET','/api/pending?view=count')).json(),{count:1});
   const groups=await (await a.call('GET','/api/pending?view=groups')).json();
   assert.equal(groups.products[0].count,1);
+  assert.deepEqual([groups.products[0].shopee,groups.products[0].momo,groups.products[0].coupang],[0,1,0]); // 三平台各幾筆（V1.10.5）
   assert.equal(groups.products[0].candidates,undefined);
 });
 

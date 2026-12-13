@@ -237,20 +237,20 @@ const DESKTOP = {width: 1440, height: 1000}, MOBILE = {width: 390, height: 844};
 
   // ---- 待確認 page: grouped by product, judge in place ----
   await nav('#pending');
-  await page.waitForFunction(() => document.querySelectorAll('#pending-list .panel').length === 2);
-  assert.equal(await page.locator('#pending-list a.panel[href^="#tracked/"]').count(), 2);
+  await page.waitForFunction(() => document.querySelectorAll('#pending-list tr[data-href]').length === 2);
+  assert.equal(await page.locator('#pending-list a[href^="#tracked/review/"]').count(), 2);
   await snap('pending');
-  const logitech = rowOf('#pending-list .panel','羅技');
+  const logitech = rowOf('#pending-list tr[data-href]','羅技');
   await logitech.click();
   await page.locator('#review-pane .candidate-menu summary').click();
   await page.locator('#review-pane [data-candidate-action="not_same"]').click();
   await page.waitForFunction(() => document.getElementById('pending-badge').textContent==='1');
   await nav('#pending');
-  await page.waitForFunction(() => document.querySelectorAll('#pending-list .panel').length === 1);
+  await page.waitForFunction(() => document.querySelectorAll('#pending-list tr[data-href]').length === 1);
   assert.equal(await page.locator('#pending-badge').innerText(), '1');
 
   if (grok) {
-    await page.locator('#pending-list a.panel').click();
+    await page.locator('#pending-list a[href^="#tracked/review/"]').click();
     await page.locator('#review-pane a[href="#tracked/t-1"]').click();
     await page.locator('#tracked-detail-view .batch-tools summary').click();
     await page.locator('#tracked-detail-view [data-grok-batches]').click();
