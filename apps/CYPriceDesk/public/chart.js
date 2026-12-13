@@ -21,13 +21,25 @@ function niceTicks(lo, hi, count = 4) {
   return ticks;
 }
 
-// state: {range, on} kept by the caller across re-renders; on = Set of enabled line ids (null = defaults).
+// Turns on each default line the first time it is offered; lines already offered keep the user's choice.
+export function syncEnabledLines(state, defaults, offered) {
+  state.on ||= new Set();
+  state.seen ||= new Set();
+  for (const id of defaults) if (!state.seen.has(id)) state.on.add(id);
+  for (const id of offered) state.seen.add(id);
+  return state.on;
+}
+
+// state: {range, on, seen} kept by the caller across re-renders; on = Set of enabled line ids, seen = ids already offered.
+// A line that appears after the first render (e.g. the first manual comparison) starts on, like it would after a reload,
+// while a line the user switched off stays off.
 export function createChart(root, data, today, state) {
   const lines = PLATFORMS.flatMap(p => ['min', 'median', 'mine'].map(kind => ({id: `${p}:${kind}`, platform: p, kind, points: data.platforms[p][kind]})))
     .filter(l => l.points.length);
   const manualIn = p => data.manual.some(m => m.platform === p);
   state.range ||= '3m';
-  state.on ||= new Set([...lines.filter(l => l.kind !== 'median').map(l => l.id), ...PLATFORMS.filter(manualIn).map(p => `${p}:manual`)]);
+  const manualIds = PLATFORMS.filter(manualIn).map(p => `${p}:manual`);
+  syncEnabledLines(state, [...lines.filter(l => l.kind !== 'median').map(l => l.id), ...manualIds], [...lines.map(l => l.id), ...manualIds]);
 
   root.innerHTML = `<div class="chart-controls"><div class="chart-toggles"></div><div class="segmented" role="group" aria-label="時間範圍">${Object.entries(RANGE_LABEL).map(([k, label]) => `<button type="button" data-range="${k}">${label}</button>`).join('')}</div></div>
     <div class="chart-plot"><svg role="img" aria-label="價格走勢圖"></svg><div class="chart-tip" hidden></div></div><p class="chart-empty muted" hidden>目前沒有可顯示的資料：查價後才會有市場價格，調整售價後才會有售價線。</p>`;

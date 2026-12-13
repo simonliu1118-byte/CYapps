@@ -388,3 +388,17 @@ dialog::backdrop { background: var(--backdrop); }
 #pcards,#chart-box,#history-panel {scroll-margin-top:70px}
 .trash-table td small { display: block; }
 .trash-table .row-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+
+/* 手機走查修正（V1.10.1）：「更多」選單打開時浮在卡片上，不把卡片撐寬；垃圾桶改成一筆一張卡片，不左右捲動 */
+@media (max-width: 680px) {
+  .tracked-table .tracked-delete details { position: relative; }
+  .tracked-table .tracked-delete details[open] > .tracked-trash { position: absolute; top: calc(100% + 4px); right: 0; z-index: 5; background: var(--surface); box-shadow: 0 4px 12px rgb(0 0 0 / 0.15); }
+  .data-table.wide.trash-table { min-width: 0; }
+  .trash-table, .trash-table tbody { display: block; }
+  .trash-table thead { display: none; }
+  .trash-table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2px 8px; padding: 8px; border-bottom: 1px solid var(--border); }
+  .trash-table tbody td { width: auto; min-width: 0; border: 0; padding: 4px; overflow-wrap: anywhere; }
+  .trash-table tbody td:first-child, .trash-table tbody .row-actions { grid-column: 1 / -1; }
+  .trash-table tbody td[data-mobile-label]:not(:first-child)::before { content: attr(data-mobile-label) " "; color: var(--text-muted); }
+  .trash-table .row-actions { justify-content: flex-start; }
+}
