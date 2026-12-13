@@ -3,15 +3,15 @@
 // `PriceDeskNotifier.replaceAlerts`（Service Binding `CYWEB_NOTIFY`，RPC，沒有公開網址），不在清單裡的就從鈴鐺消失。
 //
 // 什麼時候要看：連動 CY Web 品號的商品（不含測試商品；CY Web 停用或找不到的不算），任一個有比價的平台，我的售價比
-// 市場同規格最低價高 5% 以上（跟列表上紅色的差距同一條線，public/compare.js 的 isWarn）。
-// signature 是「哪幾個平台、市場最低價多少」的雜湊，CY Web 看不出價格；市場最低價變了，已經看過的人會再收到一次。
+// 市場同規格中位數高 5% 以上（跟列表上紅色的差距同一條線，public/compare.js 的 isWarn；使用者 2026-12-13 改成中位數）。
+// signature 是「哪幾個平台、市場中位數多少」的雜湊，CY Web 看不出價格；中位數變了，已經看過的人會再收到一次。
 import {PLATFORMS} from '../public/compare.js';
 import {list} from './tracking.js';
 
 const notifier = env => env.CYWEB_NOTIFY && typeof env.CYWEB_NOTIFY.replaceAlerts === 'function' ? env.CYWEB_NOTIFY : null;
 
 async function signatureOf(platforms) {
-  const text = PLATFORMS.filter(p => platforms[p].warn).map(p => `${p}:${platforms[p].min}`).join('|');
+  const text = PLATFORMS.filter(p => platforms[p].warn).map(p => `${p}:${platforms[p].median}`).join('|');
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
   return [...digest.slice(0, 12)].map(b => b.toString(16).padStart(2, '0')).join('');
 }

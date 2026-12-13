@@ -42,6 +42,7 @@
 
 ## V1.11.0 CY Web 通知
 
+- 差距一律比同規格中位數（`public/compare.js` 的 `gapOf(mine, median)`），不是最低價（使用者 2026-12-13）。
 - `src/cyweb-alerts.js`：排程查價後把要看的品號整份送給 `CYWEB_NOTIFY.replaceAlerts`；不得送任何價格（只送品號與雜湊）。CY Web 讀不到時不送。
 - 測試以 `tests/support/env.js` 的 `createFakeNotifier()` 代替 CY Web（`sent`、`down`）。CY Web 端在 chihyuan-web `worker/item/item-price-desk-alerts.ts`。
 

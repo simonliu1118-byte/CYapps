@@ -27,7 +27,12 @@ test('單一平台比較：同規格價格與有效手動比價合併取最低�
   const manual = [{platform: 'momo', checkedAt: '2026-11-10', price: 240}, {platform: 'momo', checkedAt: '2026-08-01', price: 100}];
   const c = comparePlatform({mine: 320, prices: [259, 275], manual, today: TODAY});
   assert.deepEqual([c.min, c.median, c.count, c.warn], [240, 259, 3, true]);
-  assert.equal(Math.round(c.gap * 1000), 333);
+  assert.equal(Math.round(c.gap * 1000), 236);   // 差距比中位數 259，不是最低價 240（使用者 2026-12-13）
+  // 一家開超低價拉低最低價，不會讓我們變成「太貴」：中位數 130、我 134 = +3.1%，不警示
+  const cheap = comparePlatform({mine: 134, prices: [60, 130, 130, 135], manual: [], today: TODAY});
+  assert.deepEqual([cheap.min, cheap.median, cheap.warn], [60, 130, false]);
+  // A00194 的情況：蝦皮中位數 99、我 130 = +31.3%，警示
+  assert.equal(comparePlatform({mine: 130, prices: [80, 99, 120], manual: [], today: TODAY}).warn, true);
   const noPrice = comparePlatform({mine: null, prices: [259], manual: [], today: TODAY});
   assert.deepEqual([noPrice.mine, noPrice.min, noPrice.gap, noPrice.warn], [null, 259, null, false]);
   assert.deepEqual(comparePlatform({mine: 300, prices: [], manual: [], today: TODAY}), {mine: 300, min: null, median: null, count: 0, gap: null, warn: false, manualDay: null});

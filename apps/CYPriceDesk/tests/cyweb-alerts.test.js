@@ -30,11 +30,11 @@ async function setup(t) {
   return {...a, call, run};
 }
 
-const platform = (warn, min) => ({warn, min});
+const platform = (warn, median) => ({warn, median});
 const fake = (over = {}) => ({cywebItemNo: 'A-1', isTest: false, cyweb: {status: 'ok', live: true},
   platforms: {shopee: platform(false, null), momo: platform(true, 250), coupang: platform(false, 90)}, ...over});
 
-test('要看的商品：連動、不是測試、CY Web 讀得到、有平台差 5% 以上；簽章不含價格，市場最低價變了才變', async () => {
+test('要看的商品：連動、不是測試、CY Web 讀得到、有平台差 5% 以上；簽章不含價格，市場中位數變了才變', async () => {
   const [one] = await cywebAlerts([fake()]);
   assert.equal(one.itemNo, 'A-1');
   assert.match(one.signature, /^[0-9a-f]{24}$/);
@@ -51,7 +51,7 @@ test('排程把整份清單送給 CY Web；CY Web 讀不到或通知失敗時不
   const a = await setup(t);
   a.cyweb.set('A-100', {prices: {1: 320, 2: 300}});   // momo 售價 300
   const id = (await (await a.call('POST', '/api/tracked', product)).json()).product.id;
-  await a.run(id, 259);                                // momo 最低 259：高 15.8%，要看
+  await a.run(id, 259);                                // momo 中位數 259：高 15.8%，要看
   let pending;
   worker.scheduled({}, a.env, {waitUntil: promise => { pending = promise; }});
   await pending;
