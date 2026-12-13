@@ -6,6 +6,7 @@ import {handleSearchApi} from './search.js';
 import {handleClassificationsApi} from './classifications.js';
 import {handleTrackingApi} from './tracking.js';
 import {runScheduled} from './tracking-run.js';
+import {syncCywebAlerts} from './cyweb-alerts.js';
 import {handleTrashApi, isAdmin, purgeExpired} from './trash.js';
 import {handleAdminApi, runRetention} from './retention.js';
 
@@ -63,8 +64,9 @@ export default {
 
   // Cron */10: runs at most one due tracked product (see tracking-run.js), empties expired trash (see trash.js) and,
   // 03:00-05:00 Taipei, removes expired audit rows and folds old price history into daily summaries (see retention.js).
+  // After that check, the list of items to look at goes to CY Web's bell (see cyweb-alerts.js).
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(Promise.all([runScheduled(env), purgeExpired(env), runRetention(env)]));
+    ctx.waitUntil(Promise.all([runScheduled(env).then(() => syncCywebAlerts(env)), purgeExpired(env), runRetention(env)]));
   }
 };
 

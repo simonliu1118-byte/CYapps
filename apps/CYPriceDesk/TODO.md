@@ -9,12 +9,18 @@
 
 ## 待辦
 
+### V1.11.0 CY Web 連動第二階段：通知（2026-12-14）
+
+- [ ] 審查兩個 PR：chihyuan-web V0.33.28（`PriceDeskNotifier`、鈴鐺、migration `0103`）、本 repo V1.11.0（`CYWEB_NOTIFY`），以及 governance PR（`PROJECT_RULES.md` 加 `CYWEB_NOTIFY`）。
+- [ ] 使用者同意後依序：合併並部署 CY Web（套用 migration `0103`）→ 合併 governance → 合併並部署價格觀測室。
+- [ ] 部署後驗收：A00194 這類比市場貴 5% 以上的連動商品，10 分鐘內出現在有商品權限的管理員鈴鐺；點了開價格觀測室那一件、鈴鐺消失；一般使用者看不到；手機寬度。
+
 ### V1.10.0 CY Web 連動第一階段（2026-12-13）
 
 - [ ] 審查兩個 PR：chihyuan-web V0.33.26（`PriceDeskReader` 與商品頁按鈕）、本 repo V1.10.0。
 - [ ] 使用者同意後依序：合併並部署 CY Web → 合併並部署價格觀測室（套用 migration `0008`，會刪除空的 `my_price_changes` 表）。
 - [ ] 部署後驗收：CY Web 商品頁按鈕（有權限、沒權限變灰）、`?cyweb=` 已追蹤開明細／未追蹤開新增並帶入、未登入登入後回原網址；在 CY Web 改網路價後價格觀測室列表與明細更新、調價紀錄出現；同一品號不能追蹤兩件；手機寬度。
-- 第二階段（通知）另案，開工前再與使用者確認。
+- 第二階段（通知）：V1.11.0，見下。
 
 ### V1.9.0 待改清單剩餘項目（2026-12-13）
 
@@ -56,7 +62,7 @@
 
 ### 之後
 
-- [ ] 價格異動提醒（某平台市場最低低於我的售價超過一定比例時通知，可接 CY Web 通知）；等資料累積後再定門檻。
+- [x] 價格異動提醒：V1.11.0 接上 CY Web 鈴鐺，門檻先用列表的 5%；資料累積後再看要不要調。
 - [ ] 部署流程改為與 CYAccountingWeb 一致（使用者 2026-11-16）：改用 `apps/CYAccountingWeb/scripts/resolve-cyid-production-runtime.mjs` 從正式 CYID 讀取並核對 service、Workspace ID，部署環境只保留本 App 自己的值；配合全站 CYID 部署命名統一一起處理。
 - [x] **部署 log 識別值**（使用者 2026-11-16 選方案 2；governance 2.3.62 實作）：CYPriceDesk、CYAccountingWeb 部署已改為由公開主機名稱經 Cloudflare API 解析並先 `::add-mask::`（共用 `.github/scripts/resolve-deploy-runtime.mjs`），CYID D1 ID 改為 secret。CY Web 已於 chihyuan-web 完成。
   - [x] 2026-11-18 合併（#628）後首次 CYPriceDesk 部署：完整 log 不含 Worker／D1／Identity service／Application／Workspace／fetcher 網址／workers.dev 子網域。**自此停止「每次部署後刪除 run log」**。

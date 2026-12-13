@@ -40,6 +40,11 @@
 - 由 `cypricedesk/v1.6.0-grok` 提交建檔補完、候選判讀與刪除，審查範圍及驗證見 [WO-1.6.0](docs/work-orders/WO-1.6.0.md)。
 - 設定 routine 時使用 [Grok routine 說明](docs/GROK_ROUTINE.md) 與 [部署設定](README.md#部署)。
 
+## V1.11.0 CY Web 通知
+
+- `src/cyweb-alerts.js`：排程查價後把要看的品號整份送給 `CYWEB_NOTIFY.replaceAlerts`；不得送任何價格（只送品號與雜湊）。CY Web 讀不到時不送。
+- 測試以 `tests/support/env.js` 的 `createFakeNotifier()` 代替 CY Web（`sent`、`down`）。CY Web 端在 chihyuan-web `worker/item/item-price-desk-alerts.ts`。
+
 ## V1.10.0 CY Web 連動
 
 - 售價唯一來源是 CY Web（`src/cyweb.js`）：`CYWEB` binding 的 `getItemByNo`／`getItemsByNos`／`getPriceChanges`，平台以 CY Web id 對應，不用名稱。`my_price_*` 只是快取；讀不到 CY Web 時不得讓頁面失敗。
