@@ -16,6 +16,7 @@ const GROUPS = [
     ['listing_judgments', '同規格判斷結果', () => '跟著商品'],
     ['own_stores', '自家賣場名單', () => '永久'],
     ['price_confirmations', '已確認的規格價', () => '跟著商品'],
+    ['page_price_checks', '頁面核對價', () => '跟著商品'],
     ['manual_comparisons', '手動比價', () => '跟著商品'],
     ['listing_classifications', '商品分類', () => '永久（所有商品共用）']]},
   {title: 'Grok 助手', tables: [

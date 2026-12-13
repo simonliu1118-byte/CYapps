@@ -205,6 +205,23 @@
     <div class="dialog-footer"><button class="btn" type="button" data-close="package-dialog">取消</button><button class="btn primary" type="submit">儲存</button></div>
   </form>
 </dialog>
+<dialog id="page-check-dialog" class="dialog-mini" aria-labelledby="page-check-title">
+  <form id="page-check-form" class="dialog-surface">
+    <div class="dialog-header"><h2 id="page-check-title">頁面核對價</h2><button type="button" class="dialog-close" data-close="page-check-dialog" aria-label="關閉">×</button></div>
+    <div class="dialog-body">
+      <p class="hint" id="page-check-summary"></p>
+      <p class="hint">在商品頁選好規格後看到的價格。核對日起 30 天內用這個價格比價，取代查價結果（飛比可能比較舊，多規格商品只給最低的選項價）。</p>
+      <div class="form-grid">
+        <label class="check wide"><input name="gone" type="checkbox">商品頁上已經沒有這個選項（30 天內不計入）</label>
+        <label id="page-check-price">頁面價格（NT$）<input name="price" type="number" min="0.01" step="0.01" max="1000000000" required></label>
+        <label>核對日期<input name="checkedOn" type="date" required></label>
+        <label class="wide">備註<input name="note" maxlength="200" placeholder="例如 選 200片×2盒"></label>
+      </div>
+      <div class="form-error" id="page-check-error" role="alert" hidden></div>
+    </div>
+    <div class="dialog-footer"><button class="btn" type="button" data-close="page-check-dialog">取消</button><button class="btn primary" type="submit">儲存</button></div>
+  </form>
+</dialog>
 <dialog id="own-stores-dialog" class="dialog-small" aria-labelledby="own-stores-title">
   <form id="own-stores-form" class="dialog-surface">
     <div class="dialog-header"><h2 id="own-stores-title">自家賣場</h2><button type="button" class="dialog-close" data-close="own-stores-dialog" aria-label="關閉">×</button></div>

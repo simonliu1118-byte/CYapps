@@ -18,7 +18,7 @@ export const SETTINGS = {
   auditYearsAfterPurge: {label: '商品永久刪除後，操作紀錄保留幾年', default: 5, min: 1, max: 50},
   priceDetailDays: {label: '歷史價格逐筆保留幾天（更舊的每天只留一筆摘要）', default: 365, min: 90, max: 3650}
 };
-const REKEY_TABLES = ['listing_judgments', 'listing_classifications', 'latest_candidates', 'price_observations', 'price_confirmations'];
+const REKEY_TABLES = ['listing_judgments', 'listing_classifications', 'latest_candidates', 'price_observations', 'price_confirmations', 'page_price_checks'];
 
 export async function readSettings(DB) {
   const rows = (await DB.prepare('SELECT key, value FROM app_settings').all()).results;

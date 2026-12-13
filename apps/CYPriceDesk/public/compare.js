@@ -35,7 +35,8 @@ export function variantPrices(rows, confirmed = new Map()) {
   if (!stats || stats.count < 2) return found;
   for (const r of priced) {
     const id = listingId(r.source, r.key);
-    if (r.price < stats.median * (1 - VARIANT_BELOW) && confirmed.get(id) !== r.price) found.add(id);
+    // 頁面核對價是人在商品頁看到的現價，不會是搞錯的規格價。
+    if (!r.pageChecked && r.price < stats.median * (1 - VARIANT_BELOW) && confirmed.get(id) !== r.price) found.add(id);
   }
   return found;
 }
@@ -44,6 +45,22 @@ export function countedPrices(rows, confirmed) {
   const variants = variantPrices(rows, confirmed), pricesBy = {};
   for (const r of rows) if (r.price !== null && r.price !== undefined && !variants.has(listingId(r.source, r.key))) (pricesBy[r.source] ||= []).push(r.price);
   return {pricesBy, variants};
+}
+
+// 頁面核對價（使用者 2026-12-14：「蝦皮頁面就是真正的真實數據」「飛比是撈資料可能會有時間差」）：人在商品頁看到的現價，
+// 核對日起 30 天內取代查價結果的價格；標「頁面上已沒有這個選項」的，這 30 天內不計入。
+export const PAGE_CHECK_DAYS = MANUAL_DAYS;
+export const pageCheckCounts = (check, today) => Boolean(check) && dayNumber(today) - dayNumber(check.checkedOn) <= PAGE_CHECK_DAYS;
+// rows: [{source, key, price, ...}]; checks: Map listingId → {available, price, checkedOn}. Returns the rows with the checked
+// price in place (pageChecked: true), leaving out the rows marked gone; expired checks change nothing.
+export function withPageChecks(rows, checks = new Map(), today) {
+  const out = [];
+  for (const r of rows) {
+    const check = checks.get(listingId(r.source, r.key));
+    if (!pageCheckCounts(check, today)) out.push(r);
+    else if (check.available) out.push({...r, price: check.price, pageChecked: true});
+  }
+  return out;
 }
 
 // 換算價（使用者 2026-12-13）：一個平台同規格不到 3 筆（含 30 天內的手動比價）時，把其他包裝換算成我們的規格一起算
