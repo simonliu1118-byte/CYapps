@@ -183,6 +183,39 @@ test('CY Web 連動：列表與明細每次讀最新售價；讀不到時顯示�
   assert.deepEqual([p.myPrices, p.cyweb.status], [{shopee: null, momo: null, coupang: null}, 'not_found']);
 });
 
+test('不比價的平台不查：momo 留空就不查 momo，蝦皮酷澎都不比價就不查飛比；舊候選離開待確認；沒有品號的照常三個都查', async t => {
+  const a = await setup();
+  t.after(a.fetcher.restore);
+  const paths = [];
+  a.fetcher.respond = ({path}) => { paths.push(path); return path === '/v1/momo' ? momoResults(TITLES) : feebeeResults(['3M 1530-0 通氣膠帶 半吋 12入', 240, '甲店']); };
+  const id = (await (await a.call('POST', '/api/tracked', product)).json()).product.id;   // A-100：蝦皮 320、momo 300、酷澎未設定
+  a.open();
+  assert.equal((await a.call('POST', `/api/tracked/${id}/run`)).status, 200);
+  assert.deepEqual(paths.sort(), ['/v1/feebee', '/v1/momo']);
+  assert(a.sql.prepare("SELECT COUNT(*) n FROM latest_candidates WHERE product_id=? AND source='momo'").get(id).n > 0);
+  // momo 改成 0：下次不查 momo，momo 的舊候選也離開待確認
+  a.cyweb.set('A-100', {prices: {1: 320, 2: 0}});
+  paths.length = 0; a.sql.exec('DELETE FROM search_cache'); a.open();
+  const run = await (await a.call('POST', `/api/tracked/${id}/run`)).json();
+  assert.deepEqual([run.momoStatus, run.feebeeStatus], ['skipped', 'ok']);
+  assert.deepEqual(paths, ['/v1/feebee']);
+  assert.equal(a.sql.prepare("SELECT COUNT(*) n FROM latest_candidates WHERE product_id=? AND source='momo'").get(id).n, 0);
+  assert.equal(a.sql.prepare("SELECT COUNT(*) n FROM latest_candidates WHERE product_id=? AND source='coupang'").get(id).n, 0);
+  const next = a.sql.prepare('SELECT next_run_at v FROM tracked_products WHERE id=?').get(id).v;
+  assert(next - Date.now() > 6 * DAY);   // 不比價不算查價失敗，不會 1 小時後重試
+  // 三個平台都不比價：什麼都不查
+  a.cyweb.set('A-100', {prices: {}});
+  paths.length = 0; a.sql.exec('DELETE FROM search_cache'); a.open();
+  const none = await (await a.call('POST', `/api/tracked/${id}/run`)).json();
+  assert.deepEqual([none.momoStatus, none.feebeeStatus, paths.length], ['skipped', 'skipped', 0]);
+  assert.equal(a.sql.prepare('SELECT COUNT(*) n FROM latest_candidates WHERE product_id=?').get(id).n, 0);
+  // 沒有 CY Web 品號：沒有自己的售價可比，照常三個平台都查
+  const plain = (await (await a.call('POST', '/api/tracked', {...product, name: '沒有品號', cywebItemNo: ''})).json()).product.id;
+  paths.length = 0; a.sql.exec('DELETE FROM search_cache'); a.open();
+  assert.equal((await a.call('POST', `/api/tracked/${plain}/run`)).status, 200);
+  assert.deepEqual(paths.sort(), ['/v1/feebee', '/v1/momo']);
+});
+
 test('網路價填 0 和留空一樣是「不比價」：售價、比較、快照、調價紀錄都當成沒有售價', async t => {
   const a = await setup();
   t.after(a.fetcher.restore);
