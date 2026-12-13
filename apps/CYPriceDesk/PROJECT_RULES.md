@@ -25,6 +25,7 @@
 - 有 CYPriceDesk Application Access 的人都可以查價、新增與修改追蹤商品、調整售價、手動比價與判斷，不依 Workspace Role 區分（使用者 2026-11-16）。
 - 所有寫入都必須寫 append-only audit，與資料變更在同一個 D1 batch 內；操作者只取自已解析的 CYID principal。
 - 例外（使用者 2026-11-27）：Grok Bot 以專屬機器憑證呼叫 `/api/grok/*`，只能寫入 Grok 任務、進度、提問與待確認回填等 Grok 專用資料表，並限該任務範圍；不得直接寫入追蹤商品、人工判斷、價格觀測或售價等正式資料。正式資料一律由使用者同意或修正後寫入，操作者為該使用者的 CYID principal。Grok 的寫入同樣在同一 batch 寫 audit，操作者記為固定機器身分，不得冒用使用者。機器憑證不是 CYID Session 或 App Access，不得用於其他路徑。
+- 例外（使用者 2026-12-13）：刪除的追蹤商品先進垃圾桶，30 天後永久刪除。查看垃圾桶、救回與立即永久刪除只限 CYID Workspace Role 為 ADMIN 或 SUPER_ADMIN 的管理員（只讀取 CYID principal 的 `workspaceRole`，不另建 app-local Role）。到期永久刪除由排程執行，在同一 batch 寫 audit，操作者記為固定系統身分，不得冒用使用者。永久刪除只刪該商品自己的資料；audit、跨商品共用的規格設定與查價快取不刪。
 
 ## 5. 公開安全與部署
 

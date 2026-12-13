@@ -1,5 +1,9 @@
 # CYApps Governance Changelog
 
+## 2.3.70 — 2026/12/13
+
+- CYPriceDesk `PROJECT_RULES.md` §4 新增垃圾桶例外（使用者 2026-12-13）：刪除的追蹤商品先進垃圾桶 30 天，查看、救回與立即永久刪除只限 CYID Workspace Role 為 ADMIN／SUPER_ADMIN；到期由排程永久刪除，audit 操作者記為固定系統身分；audit、共用規格設定與查價快取不刪。其他寫入仍不依 Workspace Role 區分。不變更 App 版本。CYID Consumer Impact: NONE。
+
 ## 2.3.69 — 2026/12/12
 
 - CYERPAutoQuery PROJECT_RULES 新增 ERP 以外的唯一網路下載例外 `OFFICIAL_DOWNLOAD`（V1.4.6，使用者 2026-12-12）：健保署只接受台灣 IP，由本程式代為下載官方檔案。限制為 https、白名單寫死在程式、只用 GET、有大小上限、內容不改寫、不碰 ERP；增加白名單主機須經使用者同意。不變更其他 App 規則。
