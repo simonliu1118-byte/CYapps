@@ -16,9 +16,10 @@ export const dayNumber = day => Date.parse(`${day}T00:00:00Z`) / DAY_MS;  // who
 // A manual comparison counts toward its platform only within the last 30 days; "other" is listed but never counted.
 export const manualCounts = (row, today) => PLATFORMS.includes(row.platform) && dayNumber(today) - dayNumber(row.checkedAt) <= MANUAL_DAYS;
 
-// (mine - market lowest) / market lowest, or null when either side is missing.
-export const gapOf = (mine, min) => mine === null || mine === undefined || min === null || min === undefined || min <= 0 ? null : (mine - min) / min;
-// "+5% or more above the lowest" is judged on the rounded percentage that is shown (one decimal).
+// (mine - market) / market, or null when either side is missing. The market price is the same-spec median
+// (使用者 2026-12-13：比中位數，不是最低價；總有人開不賺錢的價格).
+export const gapOf = (mine, market) => mine === null || mine === undefined || market === null || market === undefined || market <= 0 ? null : (mine - market) / market;
+// "+5% or more above the median" is judged on the rounded percentage that is shown (one decimal).
 export const isWarn = gap => gap !== null && Math.round(gap * 1000) >= WARN_PERCENT * 10;
 
 // 可能是規格價（清單第 19 項）：同規格價格比中位數低三成以上的，多半是多規格商品的最低選項價（例如蝦皮 $1），
@@ -50,7 +51,7 @@ export function countedPrices(rows, confirmed) {
 export function comparePlatform({mine, prices, manual, today}) {
   const counted = manual.filter(r => manualCounts(r, today));
   const stats = calcStats([...prices, ...counted.map(r => r.price)]);
-  const gap = gapOf(mine, stats?.min);
+  const gap = gapOf(mine, stats?.median);
   const fromManual = stats && !prices.some(p => p <= stats.min) ? counted.filter(r => r.price === stats.min).map(r => r.checkedAt).sort().at(-1) : null;
   return {mine: mine ?? null, min: stats?.min ?? null, median: stats?.median ?? null, count: stats?.count ?? 0, gap, warn: isWarn(gap), manualDay: fromManual ?? null};
 }

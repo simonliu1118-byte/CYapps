@@ -36,6 +36,11 @@
       "binding": "CYWEB",
       "service": "__CF_CYWEB_SERVICE__",
       "entrypoint": "PriceDeskReader"
+    },
+    {
+      "binding": "CYWEB_NOTIFY",
+      "service": "__CF_CYWEB_SERVICE__",
+      "entrypoint": "PriceDeskNotifier"
     }
   ],
   "triggers": {

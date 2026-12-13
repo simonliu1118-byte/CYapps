@@ -38,14 +38,30 @@ export function createFakeCyweb() {
   return cyweb;
 }
 
+// Stand-in for CY Web's PriceDeskNotifier entrypoint: records each list sent to the bell; `down` makes the call fail.
+export function createFakeNotifier() {
+  const notifier = {
+    sent: [], down: false,
+    binding: {
+      async replaceAlerts(alerts) {
+        if (notifier.down) throw new Error('down');
+        notifier.sent.push(structuredClone(alerts));
+        return {flagged: alerts.length, changed: alerts.length, cleared: 0, total: alerts.length};
+      }
+    }
+  };
+  return notifier;
+}
+
 export function createTestEnv() {
   const identity = createFakeIdentity();
   const DB = createD1();
   const cyweb = createFakeCyweb();
+  const notifier = createFakeNotifier();
   return {
-    identity, cyweb,
+    identity, cyweb, notifier,
     env: {
-      DB, ASSETS, IDENTITY: identity, CYWEB: cyweb.binding,
+      DB, ASSETS, IDENTITY: identity, CYWEB: cyweb.binding, CYWEB_NOTIFY: notifier.binding,
       CYID_APPLICATION_ID: APPLICATION_ID, CYID_WORKSPACE_ID: WORKSPACE_ID, CYWEB_PORTAL_URL: 'https://portal.example.test/',
       CYPD_FETCHER_URL: 'https://fetcher.example.test', CYPD_FETCHER_SECRET: FETCHER_SECRET
     }

@@ -100,7 +100,7 @@ async function getProduct(DB, id) {
   return row;
 }
 
-async function list(env) {
+export async function list(env) {
   const {DB} = env;
   const products = (await syncRows(env, (await DB.prepare('SELECT * FROM tracked_products WHERE deleted_at IS NULL ORDER BY name, id').all()).results)).map(toTracked);
   const same = new Map();
