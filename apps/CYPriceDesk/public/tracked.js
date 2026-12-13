@@ -154,9 +154,9 @@ function platformCard(platform) {
   const {product: p, platforms} = detail, c = platforms[platform];
   return `<div class="pcard" style="--c:${PLATFORM_COLOR[platform]}">
     <div class="pcard-head"><strong>${PLATFORM_LABEL[platform]}${platform === 'momo' ? '（MO店+）' : ''}</strong>${p.myUrls[platform] ? `<a href="${esc(p.myUrls[platform])}" target="_blank" rel="noopener noreferrer">我的商品頁</a>` : ''}</div>
-    <div class="pcard-mine"><span>我的售價</span><b>${c.mine === null ? '未設定' : money(c.mine)}</b>${p.cywebItemNo ? '<small class="muted">來自 CY Web</small>' : ''}</div>
+    <div class="pcard-mine"><span>我的售價</span><b>${c.mine === null ? '不比價' : money(c.mine)}</b>${p.cywebItemNo ? '<small class="muted">來自 CY Web</small>' : ''}</div>
     <dl class="pcard-stats"><div><dt>同規格最低</dt><dd>${money0(c.min)}${manualTag(c)}</dd></div><div><dt>中位數</dt><dd>${money0(c.median)}</dd></div><div><dt>差距</dt><dd>${gapHtml(c)}</dd></div><div><dt>計入筆數</dt><dd>${c.count}</dd></div></dl>
-    ${c.mine === null ? `<p class="hint">${p.cywebItemNo ? 'CY Web 沒有這個平台的售價，不與此平台比價。' : '沒有 CY Web 品號，不比價。'}</p>` : ''}</div>`;
+    ${c.mine === null ? `<p class="hint">${p.cywebItemNo ? 'CY Web 網路價留空或填 0，不與此平台比價。' : '沒有 CY Web 品號，不比價。'}</p>` : ''}</div>`;
 }
 
 const manualStatus = m => ['shopee', 'momo', 'coupang'].includes(m.platform) ? (m.counted ? '<span class="chip success">計入</span>' : '<span class="chip">已過期，不計入</span>') : '<span class="chip">僅列出</span>';
@@ -187,7 +187,7 @@ function renderDetail() {
       <td><div class="row-actions"><button class="btn small" type="button" data-manual-edit="${esc(m.id)}">修改</button><button class="btn small" type="button" data-manual-del="${esc(m.id)}">刪除</button></div></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">尚無手動比價。看到其他賣場的價格，可以手動記一筆。</p>'}</section>
   <section class="panel" id="history-panel"><div class="panel-head"><h2>售價調整紀錄 <small>來自 CY Web，售價請在 CY Web 商品頁修改</small></h2></div>
     ${!p.cywebItemNo ? '<p class="muted">沒有 CY Web 品號，沒有售價紀錄。</p>' : priceChanges === null ? '<p class="muted">暫時讀不到 CY Web 的調價紀錄，請稍後再看。</p>'
-      : priceChanges.length ? `<div class="table-wrap"><table class="data-table wide"><thead><tr><th>時間</th><th>平台</th><th>操作者</th><th class="num">改前</th><th class="num">改後</th></tr></thead><tbody>${priceChanges.map(c => `<tr><td>${when(c.at)}</td><td>${tag(c.platform)}</td><td>${esc(c.actorName) || '—'}</td><td class="num">${money0(c.oldPrice)}</td><td class="num">${c.newPrice === null ? '已清除' : money(c.newPrice)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">CY Web 尚無這個品號的網路價調整紀錄。</p>'}</section>`;
+      : priceChanges.length ? `<div class="table-wrap"><table class="data-table wide"><thead><tr><th>時間</th><th>平台</th><th>操作者</th><th class="num">改前</th><th class="num">改後</th></tr></thead><tbody>${priceChanges.map(c => `<tr><td>${when(c.at)}</td><td>${tag(c.platform)}</td><td>${esc(c.actorName) || '—'}</td><td class="num">${c.oldPrice === null ? '不比價' : money(c.oldPrice)}</td><td class="num">${c.newPrice === null ? '不比價' : money(c.newPrice)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">CY Web 尚無這個品號的網路價調整紀錄。</p>'}</section>`;
   createChart($('chart-box'), detail.chart, detail.today, chartState);
   refreshCandidateTasks($('tracked-detail-view'));
 }
@@ -291,7 +291,7 @@ $('tracked-form').addEventListener('submit', async e => {
 // 型號 comes from CY Web 規格 (only the model; 規格屬性 stay manual), 包裝單位 from 單位; 包裝數量 is left for the person to confirm.
 const cywebNotice = (text, warn = true) => { $('tr-cyweb-state').innerHTML = `<small class="cyweb-state${warn ? ' warn' : ''}">${text}</small>`; };
 function showCywebItem(item) {
-  cywebNotice(`CY Web：${esc(item.name)}${item.spec ? ` · ${esc(item.spec)}` : ''} · ${esc(item.unit)}${item.active ? '' : '（CY Web 已停用）'}<br>售價 ${PLATFORMS.map(p => `${esc(PLATFORM_LABEL[p])} ${money0(item.prices[p])}`).join('、')}。包裝數量請自行確認。`, !item.active);
+  cywebNotice(`CY Web：${esc(item.name)}${item.spec ? ` · ${esc(item.spec)}` : ''} · ${esc(item.unit)}${item.active ? '' : '（CY Web 已停用）'}<br>售價 ${PLATFORMS.map(p => `${esc(PLATFORM_LABEL[p])} ${item.prices[p] === null ? '不比價' : money(item.prices[p])}`).join('、')}。包裝數量請自行確認。`, !item.active);
 }
 function applyCywebItem(item) {
   const f = $('tracked-form').elements;

@@ -17,7 +17,10 @@ export const validItemNo = value => !String(value ?? '').trim() || Boolean(norma
 const reader = env => env.CYWEB && typeof env.CYWEB.getItemByNo === 'function' ? env.CYWEB : null;
 
 const price = value => value === null || value === undefined || !Number.isFinite(Number(value)) ? null : Math.round(Number(value) * 100) / 100;
-export const pricesOf = item => Object.fromEntries(Object.entries(CYWEB_PLATFORM).map(([p, id]) => [p, price(item?.prices?.[id])]));
+// 網路價留空或填 0 意思一樣：這個平台不比價（使用者 2026-12-13）。0 在這裡一律當成沒有售價（null），
+// 所以卡片、比價、快照、走勢圖和調價紀錄都用同一種說法「不比價」。
+export const sellingPrice = value => { const p = price(value); return p !== null && p > 0 ? p : null; };
+export const pricesOf = item => Object.fromEntries(Object.entries(CYWEB_PLATFORM).map(([p, id]) => [p, sellingPrice(item?.prices?.[id])]));
 const cleanItem = item => item && typeof item === 'object' ? {
   itemNo: String(item.itemNo ?? ''), name: String(item.name ?? ''), spec: String(item.spec ?? ''), unit: String(item.unit ?? ''),
   active: item.active !== false, prices: pricesOf(item)
@@ -59,7 +62,8 @@ export async function readCywebPriceChanges(env, itemNo) {
   try {
     return (await cyweb.getPriceChanges(no) ?? [])
       .filter(c => PLATFORM_OF_ID[String(c.platformId)])
-      .map(c => ({platform: PLATFORM_OF_ID[String(c.platformId)], at: String(c.at), actorName: c.actorName ? String(c.actorName) : '', oldPrice: price(c.before), newPrice: price(c.after)}));
+      .map(c => ({platform: PLATFORM_OF_ID[String(c.platformId)], at: String(c.at), actorName: c.actorName ? String(c.actorName) : '', oldPrice: sellingPrice(c.before), newPrice: sellingPrice(c.after)}))
+      .filter(c => c.oldPrice !== c.newPrice);   // 留空改成 0（或反過來）在這裡不是調價
   } catch { return null; }
 }
 
