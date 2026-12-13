@@ -6,15 +6,15 @@ import {auditStmt} from './audit.js';
 import {normalizeKeyword} from './search.js';
 import {sanitizeAttributes, normalize} from '../public/catalog-core.js';
 import {validateLink} from '../public/core.js';
-import {PLATFORMS, buildChart, compareAll, countedPrices, attentionOf, dayOf, listingId, manualCounts} from '../public/compare.js';
-import {classifyListing, normalizeUnit} from './grouping.js';
+import {PLATFORMS, buildChart, compareAll, conversionLabel, conversionOf, convertedPrices, countedPrices, attentionOf, dayOf, listingId, manualCounts} from '../public/compare.js';
+import {classifyListing, judgmentOf, normalizeUnit, parsedOf} from './grouping.js';
 import {randomRunTime, runTracked, toTracked} from './tracking-run.js';
 import {handleManual, toManual} from './manual.js';
 import {confirmedPrices, handleVariantPrices} from './variant.js';
 import {isAdmin} from './trash.js';
 import {cacheFrom, cacheStatement, myPriceChanges, normalizeItemNo, readCywebItem, readCywebItems, readCywebPriceChanges, sameCache, validItemNo} from './cyweb.js';
 
-const VERDICTS = ['same', 'other_package', 'not_same'];
+const VERDICTS = ['same', 'other_package', 'not_same', 'own'];
 const conflict = () => new ApiError(409, '資料已被他人更新，請重新整理');
 
 function price(value, label) {
@@ -53,6 +53,8 @@ function validated(body) {
   };
 }
 
+// An other-package candidate as compare.js converts it.
+const convertible = c => ({source: c.source, price: c.price, quantity: c.parsed.quantity, unit: c.parsed.unit, boxCount: c.parsed.boxCount, contentQuantity: c.parsed.contentQuantity});
 export const toCandidate = row => ({runId:row.run_id, grok:row.grok_id ? {taskId:row.grok_id,status:row.grok_status,result:JSON.parse(row.grok_result)} : null, source: row.source, listingKey: row.listing_key, title: row.title, price: row.price, seller: row.seller, url: row.url, group: row.grp, parsed: JSON.parse(row.parsed_json)});
 const auditFields = p => ({name: p.name, model: p.model, attributes: p.attributes, packageQuantity: p.packageQuantity, packageUnit: p.packageUnit, cywebItemNo: p.cywebItemNo, keyword: p.keyword, momoKeyword: p.momoKeyword, feebeeKeyword: p.feebeeKeyword, myUrls: p.myUrls, active: p.active, isTest: p.isTest});
 
@@ -103,9 +105,10 @@ async function getProduct(DB, id) {
 export async function list(env) {
   const {DB} = env;
   const products = (await syncRows(env, (await DB.prepare('SELECT * FROM tracked_products WHERE deleted_at IS NULL ORDER BY name, id').all()).results)).map(toTracked);
-  const same = new Map();
-  for (const r of (await DB.prepare("SELECT product_id, source, listing_key, price FROM latest_candidates WHERE grp='same' AND price IS NOT NULL").all()).results) {
-    same.set(r.product_id, [...(same.get(r.product_id) || []), {source: r.source, key: r.listing_key, price: r.price}]);
+  const same = new Map(), other = new Map();
+  for (const r of (await DB.prepare("SELECT product_id, source, listing_key, price, grp, parsed_json FROM latest_candidates WHERE grp IN ('same','other') AND price IS NOT NULL").all()).results) {
+    if (r.grp === 'same') same.set(r.product_id, [...(same.get(r.product_id) || []), {source: r.source, key: r.listing_key, price: r.price}]);
+    else other.set(r.product_id, [...(other.get(r.product_id) || []), convertible({source: r.source, price: r.price, parsed: JSON.parse(r.parsed_json)})]);
   }
   const confirmed = await confirmedPrices(DB);
   const manual = new Map();
@@ -120,9 +123,15 @@ export async function list(env) {
   const today = dayOf(new Date().toISOString());
   return products.map(p => {
     const {pricesBy} = countedPrices(same.get(p.id) || [], confirmed.get(p.id));
-    const platforms = compareAll({myPrices: p.myPrices, pricesBy, manual: manual.get(p.id) || [], today});
+    const platforms = compareAll({myPrices: p.myPrices, pricesBy, convertedBy: convertedPrices(p, other.get(p.id) || []), manual: manual.get(p.id) || [], today});
     return {...p, freshness:latest.get(p.id) ?? null, platforms, attention: attentionOf(platforms), pendingCount: pending.get(p.id) || 0};
   });
+}
+
+// 換算說明，例如「2 盒×200 片 $180 → 每盒 $90」；沒辦法換算的（例如不知道盒數）不標。
+function withConversion(product, c) {
+  const conv = conversionOf(product, convertible(c));
+  return conv ? {...c, conversion: {price: conv.price, boxes: conv.boxes, content: conv.content, label: conversionLabel(product, conv, c.price)}} : c;
 }
 
 async function detail(env, id) {
@@ -142,14 +151,19 @@ async function detail(env, id) {
     .map(r => ({runId: r.run_id, source: r.source, key: r.listing_key, at: r.observed_at, price: r.price, median: r.median_price}));
   const confirmed = (await confirmedPrices(DB, id)).get(id) || new Map();
   const {pricesBy, variants} = countedPrices(candidates.filter(c => c.group === 'same' && c.price !== null).map(c => ({source: c.source, key: c.listingKey, price: c.price})), confirmed);
+  const others = candidates.filter(c => c.group === 'other' && c.price !== null);
+  // 標成自家賣場的商品不列入候選；這裡只列標題，讓人可以改回來（下次查價會再出現）。
+  const ownListings = (await DB.prepare("SELECT source, listing_key, title_snapshot, decided_at FROM listing_judgments WHERE product_id=? AND verdict='own' ORDER BY source, decided_at").bind(id).all()).results
+    .map(r => ({source: r.source, listingKey: r.listing_key, title: r.title_snapshot, decidedAt: r.decided_at}));
   return {
     product,
-    platforms: compareAll({myPrices: product.myPrices, pricesBy, manual, today}),
+    platforms: compareAll({myPrices: product.myPrices, pricesBy, convertedBy: convertedPrices(product, others.map(convertible)), manual, today}),
+    ownListings,
     chart: buildChart({observations, changes: myPriceChanges(history, snapshots), manual, confirmed}),
     today,
     priceChanges,
     // 第 19 項：variantPrice = 可能是規格價（不計入）；priceConfirmed = 有人確認過這個價格是真的。
-    candidates: candidates.map(c => c.group !== 'same' ? c : {...c, variantPrice: variants.has(listingId(c.source, c.listingKey)),
+    candidates: candidates.map(c => c.group === 'other' ? withConversion(product, c) : c.group !== 'same' ? c : {...c, variantPrice: variants.has(listingId(c.source, c.listingKey)),
       priceConfirmed: c.price !== null && confirmed.get(listingId(c.source, c.listingKey)) === c.price}),
     manual: manual.map(m => ({...m, counted: manualCounts(m, today)})),
     lastRun: run ? {startedAt: run.started_at, momoStatus: run.momo_status, feebeeStatus: run.feebee_status, trigger: run.trigger} : null
@@ -326,12 +340,17 @@ export async function handleTrackingApi(request, env, url, actor) {
 // for the next run (清單第 14 項). Each write only lands if the product update in the same batch did (revision check).
 async function regroupStatements(DB, id, product, revision) {
   const judgments = new Map((await DB.prepare('SELECT * FROM listing_judgments WHERE product_id=?').bind(id).all()).results
-    .map(j => [`${j.source}\u001f${j.listing_key}`, {verdict: j.verdict, packageQuantity: j.package_quantity, packageUnit: j.package_unit, titleSnapshot: j.title_snapshot}]));
+    .map(j => [`${j.source}\u001f${j.listing_key}`, judgmentOf(j)]));
   const rows = (await DB.prepare('SELECT source, listing_key, title, grp, parsed_json FROM latest_candidates WHERE product_id=?').bind(id).all()).results;
   const writes = [];
   for (const row of rows) {
     const result = classifyListing(product, row.title, judgments.get(`${row.source}\u001f${row.listing_key}`));
-    const parsed = JSON.stringify({...result.parsed, quantity: result.quantity, unit: result.unit, reason: result.reason});
+    const parsed = JSON.stringify(parsedOf(result));
+    if (result.group === 'own') {
+      writes.push(DB.prepare(`DELETE FROM latest_candidates WHERE product_id=? AND source=? AND listing_key=?
+        AND EXISTS(SELECT 1 FROM tracked_products WHERE id=? AND revision=? AND deleted_at IS NULL)`).bind(id, row.source, row.listing_key, id, revision));
+      continue;
+    }
     if (result.group === row.grp && parsed === row.parsed_json) continue;
     writes.push(DB.prepare(`UPDATE latest_candidates SET grp=?, parsed_json=? WHERE product_id=? AND source=? AND listing_key=?
       AND EXISTS(SELECT 1 FROM tracked_products WHERE id=? AND revision=? AND deleted_at IS NULL)`)
@@ -340,10 +359,30 @@ async function regroupStatements(DB, id, product, revision) {
   return writes;
 }
 
+// 盒數與每盒片數（換算用，可留空）。
+function optionalCount(value, label) {
+  if (value === '' || value === null || value === undefined) return null;
+  const n = Number(value);
+  if (!(n > 0) || n > 100000) throw new ApiError(400, `${label}不正確`);
+  return n;
+}
+
 export async function writeJudgment(DB, actor, id, method, body, expectedResult) {
   if (!PLATFORMS.includes(body.source)) throw new ApiError(400, '不支援的查詢來源');
   const row = await getProduct(DB, id);
   const product = toTracked(row);
+  // 改回「不是自家賣場」：那筆已經不在候選裡，只刪標記，下次查價會再出現。
+  if (method === 'DELETE') {
+    const own = await DB.prepare("SELECT * FROM listing_judgments WHERE product_id=? AND source=? AND listing_key=? AND verdict='own'").bind(id, body.source, String(body.listingKey ?? '')).first();
+    if (own) {
+      const now = new Date().toISOString();
+      await DB.batch([
+        DB.prepare("DELETE FROM listing_judgments WHERE product_id=? AND source=? AND listing_key=? AND verdict='own'").bind(id, body.source, own.listing_key),
+        auditStmt(DB, actor, now, 'judgment.delete', `${id}:${body.source}:${own.listing_key}`, {name: product.name, source: body.source, title: own.title_snapshot, verdict: 'own'}, null, true)
+      ]);
+      return json({ok: true, group: null});
+    }
+  }
   const candidate = await DB.prepare('SELECT * FROM latest_candidates WHERE product_id=? AND source=? AND listing_key=?').bind(id, body.source, String(body.listingKey ?? '')).first();
   if (!candidate) throw new ApiError(404, '找不到這筆候選商品，請重新查價');
   if (body.runId!==undefined && body.runId!==candidate.run_id) throw conflict();
@@ -352,17 +391,23 @@ export async function writeJudgment(DB, actor, id, method, body, expectedResult)
   const entity = `${id}:${body.source}:${candidate.listing_key}`;
   const now = new Date().toISOString();
   const label = {name: product.name, source: body.source, title: candidate.title};
-  const before = old ? {...label, verdict: old.verdict, quantity: old.package_quantity, unit: old.package_unit} : null;
+  const before = old ? {...label, verdict: old.verdict, quantity: old.package_quantity, unit: old.package_unit, boxCount: old.box_count ?? null, contentQuantity: old.content_quantity ?? null} : null;
   let judgment = null, group, parsed;
   if (method === 'PUT') {
     if (!VERDICTS.includes(body.verdict)) throw new ApiError(400, '判斷結果不正確');
+    if (body.verdict === 'own' && body.grokTaskId) throw new ApiError(400, '判斷結果不正確');
     const other = body.verdict === 'other_package' ? quantityAndUnit(body) : {quantity: null, unit: ''};
-    judgment = {verdict: body.verdict, packageQuantity: other.quantity, packageUnit: other.unit, titleSnapshot: candidate.title};
+    const boxCount = body.verdict === 'other_package' ? optionalCount(body.boxCount, '盒數') : null;
+    const contentQuantity = body.verdict === 'other_package' ? optionalCount(body.contentQuantity, '每盒片數') : null;
+    judgment = {verdict: body.verdict, packageQuantity: other.quantity, packageUnit: other.unit, boxCount, contentQuantity, titleSnapshot: candidate.title};
   } else if (!old) throw new ApiError(404, '找不到這筆判斷');
   const result = classifyListing(product, candidate.title, judgment);
   group = result.group;
-  parsed = {...result.parsed, quantity: result.quantity, unit: result.unit, reason: result.reason};
-  const regroup = DB.prepare('UPDATE latest_candidates SET grp=?, parsed_json=? WHERE product_id=? AND source=? AND listing_key=?').bind(group, JSON.stringify(parsed), id, body.source, candidate.listing_key);
+  parsed = parsedOf(result);
+  // 自家賣場不列入候選：標記後這筆直接從清單拿掉。
+  const regroup = group === 'own'
+    ? DB.prepare('DELETE FROM latest_candidates WHERE product_id=? AND source=? AND listing_key=?').bind(id, body.source, candidate.listing_key)
+    : DB.prepare('UPDATE latest_candidates SET grp=?, parsed_json=? WHERE product_id=? AND source=? AND listing_key=?').bind(group, JSON.stringify(parsed), id, body.source, candidate.listing_key);
   if (method === 'DELETE') {
     await DB.batch([guard,
       DB.prepare('DELETE FROM listing_judgments WHERE product_id=? AND source=? AND listing_key=?').bind(id, body.source, candidate.listing_key), regroup,
@@ -378,7 +423,7 @@ export async function writeJudgment(DB, actor, id, method, body, expectedResult)
     const {item}=await currentItem(DB,task,body.source,body.listingKey);
     if(item.status!=='answered' || (expectedResult!==undefined && item.result_json!==expectedResult)) throw conflict();
     reviewedPrice=body.price==null ? null : price(body.price,'選項價格');
-    const review={verdict:body.verdict,packageQuantity:judgment.packageQuantity,packageUnit:judgment.packageUnit,price:reviewedPrice};
+    const review={verdict:body.verdict,packageQuantity:judgment.packageQuantity,packageUnit:judgment.packageUnit,boxCount:judgment.boxCount,contentQuantity:judgment.contentQuantity,price:reviewedPrice};
     reviewWrites.push(DB.prepare(`UPDATE grok_task_items SET status='reviewed',review_json=?,reviewed_at=?,reviewed_by=?
       WHERE task_id=? AND source=? AND listing_key=? AND status='answered' AND result_json=?
       AND EXISTS(SELECT 1 FROM grok_tasks WHERE id=grok_task_items.task_id AND status<>'discarded')
@@ -399,11 +444,11 @@ export async function writeJudgment(DB, actor, id, method, body, expectedResult)
     reviewWrites.push(auditStmt(DB,actor,now,'grok.review',task.id,null,{...label,...review}));
   }
   await DB.batch([guard,...reviewWrites,
-    DB.prepare(`INSERT INTO listing_judgments (product_id,source,listing_key,verdict,package_quantity,package_unit,title_snapshot,decided_at,decided_by) VALUES (?,?,?,?,?,?,?,?,?)
-      ON CONFLICT(product_id,source,listing_key) DO UPDATE SET verdict=excluded.verdict,package_quantity=excluded.package_quantity,package_unit=excluded.package_unit,title_snapshot=excluded.title_snapshot,decided_at=excluded.decided_at,decided_by=excluded.decided_by`)
-      .bind(id, body.source, candidate.listing_key, judgment.verdict, judgment.packageQuantity, judgment.packageUnit, judgment.titleSnapshot, now, actor.employeeId),
+    DB.prepare(`INSERT INTO listing_judgments (product_id,source,listing_key,verdict,package_quantity,package_unit,box_count,content_quantity,title_snapshot,decided_at,decided_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(product_id,source,listing_key) DO UPDATE SET verdict=excluded.verdict,package_quantity=excluded.package_quantity,package_unit=excluded.package_unit,box_count=excluded.box_count,content_quantity=excluded.content_quantity,title_snapshot=excluded.title_snapshot,decided_at=excluded.decided_at,decided_by=excluded.decided_by`)
+      .bind(id, body.source, candidate.listing_key, judgment.verdict, judgment.packageQuantity, judgment.packageUnit, judgment.boxCount, judgment.contentQuantity, judgment.titleSnapshot, now, actor.employeeId),
     regroup,
-    auditStmt(DB, actor, now, 'judgment.update', entity, before, {...label, verdict: judgment.verdict, quantity: judgment.packageQuantity, unit: judgment.packageUnit})
+    auditStmt(DB, actor, now, 'judgment.update', entity, before, {...label, verdict: judgment.verdict, quantity: judgment.packageQuantity, unit: judgment.packageUnit, boxCount: judgment.boxCount, contentQuantity: judgment.contentQuantity})
   ]);
   return json({ok: true, group});
 }

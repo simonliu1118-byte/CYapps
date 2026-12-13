@@ -22,7 +22,9 @@ const attrLines = attrs => Object.entries(attrs || {}).map(([k, v]) => `${k}=${v
 const packText = p => `${p.packageQuantity} ${esc(p.packageUnit)}`;
 const when = value => value ? esc(displayTime(value)) : '—';
 const stateChip = p => p.active ? '<span class="chip success">啟用</span>' : '<span class="chip">停用</span>';
-const gapHtml = c => c.gap === null ? '<span class="muted">—</span>' : `<span class="gap ${c.warn ? 'warn' : 'ok'}">${c.gap > 0 ? '+' : ''}${(c.gap * 100).toFixed(1)}%</span>`;
+// 用了換算價的（同規格不到 3 筆），差距和中位數旁都標「含換算」（使用者 2026-12-13）。
+const convertedTag = c => c.convertedCount ? ` <span class="chip" title="同規格不到 3 筆，中位數含 ${c.convertedCount} 筆其他包裝的換算價">含換算 ${c.convertedCount} 筆</span>` : '';
+const gapHtml = c => c.gap === null ? '<span class="muted">—</span>' : `<span class="gap ${c.warn ? 'warn' : 'ok'}">${c.gap > 0 ? '+' : ''}${(c.gap * 100).toFixed(1)}%${c.convertedCount ? ' · 含換算' : ''}</span>`;
 const money0 = value => value === null ? '—' : money(value);
 // 清單第 23 項：最低價來自手動比價時，價格旁標「手動 MM-DD」，最後成功也寫手動比價的日期。
 const manualTag = c => c.manualDay ? ` <span class="chip">手動 ${esc(c.manualDay.slice(5))}</span>` : '';
@@ -43,7 +45,7 @@ function platformCell(p, platform) {
   const c = p.platforms[platform];
   // Say why a platform has no price instead of a bare dash (清單第 6 項).
   if (!stale(p,platform) && c.min === null && c.mine === null) return `<span class="muted">${p.lastRunAt ? '尚未採用' : '尚未查價'}</span>`;
-  return `<div class="pcell">${c.mine === null ? '' : `<span>我的 <b>${money(c.mine)}</b></span>`}<span class="${c.mine === null ? '' : 'muted'}">${c.min === null ? `市場 ${stale(p,platform) ? '查價失敗' : '尚未採用'}` : `市場中位 ${money(c.median)} · 最低 ${money(c.min)}`}${manualTag(c)}</span>${c.mine === null ? '' : gapHtml(c)}<small>${stale(p,platform)?'查價異常 · ':''}最後成功 ${c.manualDay ? `手動 ${esc(c.manualDay)}` : when(p.freshness?.[platform==='momo'?'momoAt':'feebeeAt'])}</small></div>`;
+  return `<div class="pcell">${c.mine === null ? '' : `<span>我的 <b>${money(c.mine)}</b></span>`}<span class="${c.mine === null ? '' : 'muted'}">${c.min === null ? `市場 ${stale(p,platform) ? '查價失敗' : '尚未採用'}` : `市場中位 ${money(c.median)} · 最低 ${money(c.min)}`}${manualTag(c)}${convertedTag(c)}</span>${c.mine === null ? '' : gapHtml(c)}<small>${stale(p,platform)?'查價異常 · ':''}最後成功 ${c.manualDay ? `手動 ${esc(c.manualDay)}` : when(p.freshness?.[platform==='momo'?'momoAt':'feebeeAt'])}</small></div>`;
 }
 function renderList() {
   const q = $('tr-search').value.trim().toLocaleLowerCase(), sort = $('tr-sort').value;
@@ -155,7 +157,7 @@ function platformCard(platform) {
   return `<div class="pcard" style="--c:${PLATFORM_COLOR[platform]}">
     <div class="pcard-head"><strong>${PLATFORM_LABEL[platform]}${platform === 'momo' ? '（MO店+）' : ''}</strong>${p.myUrls[platform] ? `<a href="${esc(p.myUrls[platform])}" target="_blank" rel="noopener noreferrer">我的商品頁</a>` : ''}</div>
     <div class="pcard-mine"><span>我的售價</span><b>${c.mine === null ? '不比價' : money(c.mine)}</b>${p.cywebItemNo ? '<small class="muted">來自 CY Web</small>' : ''}</div>
-    <dl class="pcard-stats"><div><dt>同規格最低</dt><dd>${money0(c.min)}${manualTag(c)}</dd></div><div><dt>中位數</dt><dd>${money0(c.median)}</dd></div><div><dt>比中位數</dt><dd>${gapHtml(c)}</dd></div><div><dt>計入筆數</dt><dd>${c.count}</dd></div></dl>
+    <dl class="pcard-stats"><div><dt>同規格最低</dt><dd>${money0(c.min)}${manualTag(c)}</dd></div><div><dt>中位數</dt><dd>${money0(c.median)}${convertedTag(c)}</dd></div><div><dt>比中位數</dt><dd>${gapHtml(c)}</dd></div><div><dt>計入筆數</dt><dd>${c.count}${c.convertedCount ? `<small class="muted">（同規格 ${c.count - c.convertedCount}、換算 ${c.convertedCount}）</small>` : ''}</dd></div></dl>
     ${c.mine === null ? `<p class="hint">${p.cywebItemNo ? 'CY Web 網路價留空或填 0，不與此平台比價。' : '沒有 CY Web 品號，不比價。'}</p>` : ''}</div>`;
 }
 
@@ -179,7 +181,8 @@ function renderDetail() {
   <section class="panel"><div class="panel-head"><h2>價格走勢 <small>市場為同規格商品；虛線為中位數，粗線為我的售價</small></h2></div><div id="chart-box"></div></section>
   <section class="panel"><div class="panel-head"><h2>候選商品</h2><div class="segmented" role="group" aria-label="候選分類">${TABS.map(([k, label]) => `<button type="button" data-tab="${k}" class="${candTab === k ? 'selected' : ''}">${label} ${groupOf(k).length}</button>`).join('')}</div></div>
     ${candidateTasks(p.id,p.name,candidates.filter(sendable).length,candTab==='pending' && shown.length>0)}
-    ${shown.length ? candidateTable(shown, p.id) : '<p class="muted">這個分類目前沒有商品。</p>'}</section>
+    ${shown.length ? candidateTable(shown, p.id) : '<p class="muted">這個分類目前沒有商品。</p>'}
+    ${detail.ownListings?.length ? `<details class="own-listings"><summary>自家賣場 ${detail.ownListings.length} 筆不列入</summary><ul>${detail.ownListings.map(o => `<li>${tag(o.source)} ${esc(o.title)} <button class="btn small" type="button" data-own-restore="${esc(JSON.stringify({source:o.source, listingKey:o.listingKey}))}">不是自家賣場</button></li>`).join('')}</ul></details>` : ''}</section>
   <section class="panel"><div class="panel-head"><h2>手動比價 <small>平台為蝦皮、momo、酷澎者，30 天內計入該平台比較</small></h2><button class="btn" id="manual-add" type="button">新增手動比價</button></div>
     ${manual.length ? `<div class="table-wrap"><table class="data-table wide"><thead><tr><th>平台</th><th>賣家</th><th class="num">價格</th><th>查價日期</th><th>狀態</th><th>備註</th><th>操作</th></tr></thead><tbody>${manual.map(m => `<tr class="${m.counted || !['shopee', 'momo', 'coupang'].includes(m.platform) ? '' : 'muted-row'}">
       <td>${m.platform === 'other' ? '<span class="chip">其他</span>' : tag(m.platform)}</td><td>${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">${esc(m.seller) || '連結'}</a>` : esc(m.seller) || '—'}</td>
@@ -202,6 +205,12 @@ $('tracked-detail-view').addEventListener('click', async e => {
     else if (button.id === 'tr-run') await runNow(button);
     else if (button.dataset.tab) { candTab = button.dataset.tab; renderDetail(); }
     else if (button.id === 'manual-add') openManual(null);
+    else if (button.dataset.ownRestore) {
+      const {source, listingKey} = JSON.parse(button.dataset.ownRestore);
+      await api('DELETE', `/api/tracked/${encodeURIComponent(detail.product.id)}/judgments?source=${source}&listingKey=${encodeURIComponent(listingKey)}`);
+      await refreshDetail();
+      toast('已改回，下次查價會再列入');
+    }
     else if (button.dataset.manualEdit) openManual(detail.manual.find(m => m.id === button.dataset.manualEdit));
     else if (button.dataset.manualDel) {
       deleting = detail.manual.find(m => m.id === button.dataset.manualDel);
@@ -373,3 +382,37 @@ $('confirm-delete').onclick = async () => {
 };
 
 window.addEventListener('review-changed',()=>{if(location.hash.startsWith('#tracked/review/'))loadList();});
+
+// ---- 自家賣場名單（使用者 2026-12-13）----
+async function loadOwnStores() {
+  const box = $('own-stores-list');
+  try {
+    const {stores} = await api('GET', '/api/own-stores');
+    box.innerHTML = stores.length ? `<ul class="own-store-list">${stores.map(s => `<li>${tag(s.source)} ${esc(s.name)} <button class="btn small" type="button" data-own-store="${esc(JSON.stringify({source: s.source, name: s.name}))}">移出</button></li>`).join('')}</ul>` : '<p class="muted">名單是空的。</p>';
+  } catch (error) { box.innerHTML = `<div class="notice error">${esc(error.message)}</div>`; }
+}
+$('tr-own-stores').addEventListener('click', () => {
+  $('own-stores-form').reset();
+  $('own-stores-error').hidden = true;
+  $('own-stores-dialog').showModal();
+  loadOwnStores();
+});
+$('own-stores-list').addEventListener('click', async e => {
+  const button = e.target.closest('[data-own-store]');
+  if (!button) return;
+  const {source, name} = JSON.parse(button.dataset.ownStore);
+  button.disabled = true;
+  try { await api('DELETE', `/api/own-stores?source=${source}&name=${encodeURIComponent(name)}`); await loadOwnStores(); toast('已移出名單，下次查價會再列入'); }
+  catch (error) { showError('own-stores-error', error); button.disabled = false; }
+});
+$('own-stores-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target.elements;
+  try {
+    const r = await api('POST', '/api/own-stores', {source: f.source.value, name: f.name.value});
+    f.name.value = '';
+    await loadOwnStores();
+    await loadList();
+    toast(r.removedCandidates ? `已加入，移除 ${r.removedCandidates} 筆候選` : '已加入名單');
+  } catch (error) { showError('own-stores-error', error); }
+});

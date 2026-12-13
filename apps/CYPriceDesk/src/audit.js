@@ -8,7 +8,7 @@ export const auditStmt = (DB, actor, now, action, entityId, before, after, after
   `INSERT INTO audit_log (at,actor_employee_id,actor_name,action,entity_id,before_json,after_json) SELECT ?,?,?,?,?,?,?${afterChange ? ' WHERE changes() > 0' : ''}`
 ).bind(now, actor.employeeId, actor.displayName, action, entityId, before && JSON.stringify(before), after && JSON.stringify(after));
 
-const VERDICT = {same: '同規格', other_package: '其他包裝', not_same: '不是同一商品'};
+const VERDICT = {same: '同規格', other_package: '其他包裝', not_same: '不是同一商品', own: '自家賣場'};
 const SETTING_LABEL = {auditYearsAfterPurge: '商品永久刪除後操作紀錄保留（年）', priceDetailDays: '歷史價格逐筆保留（天）'};
 const shorten = text => !text ? '' : text.length > 60 ? text.slice(0, 60) + '…' : text;
 
@@ -28,7 +28,9 @@ function detailOf(action, before, after) {
   if (action.startsWith('tracked.') && action !== 'tracked.price') return `${record.name}（${record.model || '未設定型號'}）`;
   if (action === 'tracked.price') return `${record.name} · ${PLATFORM_LABEL[record.platform]}：${before?.myPrice ?? '未設定'} → ${after.myPrice ?? '停止比價'}`;
   if (action.startsWith('manual.')) return `${record.name} · ${PLATFORM_LABEL[record.platform]} · ${record.price}${record.seller ? ` · ${record.seller}` : ''}`;
-  if (action === 'judgment.update') return `${record.name} · ${PLATFORM_LABEL[record.source]} · ${VERDICT[record.verdict]} · ${record.title}`;
+  if (action.startsWith('own_store.')) return `${PLATFORM_LABEL[record.source] || record.source} · ${action === 'own_store.create' ? '加入' : '移出'}自家賣場：${record.name}`;
+  if (action === 'judgment.update') return `${record.name} · ${PLATFORM_LABEL[record.source]} · ${VERDICT[record.verdict]}${record.boxCount ? `（${record.boxCount} 盒${record.contentQuantity ? `×${record.contentQuantity}` : ''}）` : ''} · ${record.title}`;
+  if (action === 'judgment.delete' && record.verdict === 'own') return `${record.name} · ${PLATFORM_LABEL[record.source]} · 不再當成自家賣場 · ${record.title}`;
   if (action === 'judgment.delete') return `${record.name} · ${PLATFORM_LABEL[record.source]} · 恢復 ${record.title}`;
   return [PLATFORM_LABEL[record.source] || record.source, record.model, record.listingKey].filter(Boolean).join(' · ');   // classification.*
 }

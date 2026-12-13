@@ -3,7 +3,7 @@ import {$, api, esc, showError, tag, toast} from './ui.js';
 import {PLATFORM_LABEL} from './compare.js';
 import {judgePhase, phaseLabel, questionForms, running, taskAction, taskList, taskPath, tasksPath, taskStatus} from './grok.js';
 
-const verdicts = {same:'同規格', other_package:'其他包裝', not_same:'不是同一商品', insufficient:'依據不足'};
+const verdicts = {same:'同規格', other_package:'其他包裝', not_same:'不是同一商品', own:'自家賣場', insufficient:'依據不足'};
 const eligible = c => ['momo','coupang'].includes(c.source);
 // Candidates sent when nothing is selected: momo / 酷澎 pending or other-package ones Grok has not answered this run.
 export const sendable = c => ['momo','coupang'].includes(c.source) && ['pending','other'].includes(c.group) && !['answered','reviewed'].includes(c.grok?.status);
@@ -12,7 +12,9 @@ const candidatePath = (product, source, key) => `/api/tracked/${encodeURICompone
 const priceText = price => price == null ? '—' : money(price);
 const variantPath = product => `/api/tracked/${encodeURIComponent(product)}/variant-prices`;
 // 清單第 19 項：比同規格中位數低三成以上的價格不算進最低價，人可以確認它是真的。
-const priceCell = c => priceText(c.price) + (c.variantPrice
+// 換算（使用者 2026-12-13）：其他包裝寫出原規格與換算後的價格，例如「2 盒×200 片 $180 → 每盒 $90」。
+const conversionCell = c => c.conversion ? `<small class="conversion" title="同規格不到 3 筆時，這個換算價會算進中位數">${esc(c.conversion.label)}</small>` : '';
+const priceCell = c => priceText(c.price) + conversionCell(c) + (c.variantPrice
   ? `<small><span class="chip warning" title="比同規格中位數低三成以上，多半是多規格商品的最低選項價，不算進最低價">可能是規格價</span></small><button type="button" class="btn small" data-candidate-action="confirm-price">確認價格是真的</button>`
   : c.priceConfirmed ? '<small><span class="chip">已確認價格</span></small>' : '');
 
@@ -27,7 +29,8 @@ function candidateActions(c) {
     const manual = Object.entries(verdicts)
       .filter(([v]) => v!=='insufficient' && !(v==='same' && c.group==='same') && !(v==='other_package' && c.group==='other'))
       .map(([value,label]) => button(value,label)).join('');
-    options = (review ? button('correct','修正並採用')+button('recheck','請 Grok 再查') : '')+manual+(c.priceConfirmed ? button('unconfirm-price','取消價格確認') : '');
+    const edit = c.group==='other' ? button('other_package','修改盒數與片數') : '';
+    options = (review ? button('correct','修正並採用')+button('recheck','請 Grok 再查') : '')+edit+manual+(c.priceConfirmed ? button('unconfirm-price','取消價格確認') : '');
   }
   const primary = approve ? '<button type="button" class="btn primary small" data-candidate-action="approve">同意</button>' : '';
   // 不相關的候選也能改判（清單第 13 項）：選單直接寫「改判」，讓人知道可以拉回來。
@@ -40,7 +43,8 @@ function resultHtml(item) {
   if (item.status==='expired') return '<span class="grok-result muted">判讀已過期</span>';
   const r = item.result;
   if (!r) return '<span class="muted">—</span>';
-  const pack = r.spec.packageQuantity ? r.spec.packageQuantity+' '+r.spec.packageUnit : '';
+  const pack = (r.spec.packageQuantity ? r.spec.packageQuantity+' '+r.spec.packageUnit : '')
+    + (r.spec.boxCount ? `（${r.spec.boxCount} 盒${r.spec.contentQuantity ? '×'+r.spec.contentQuantity : ''}）` : '');
   const spec = [r.spec.model,...Object.entries(r.spec.attributes || {}).map(([key,value]) => key+' '+value),pack].filter(Boolean).join(' · ');
   return `<div class="grok-result"><div class="grok-result-line">
     <span class="chip">${esc(verdicts[r.verdict])}${item.status==='reviewed' ? ' · 已複審' : ''}</span>
@@ -125,7 +129,7 @@ let pending;
 const packForm = $('package-form');
 function syncPackage() {
   const f = packForm.elements, other = f.verdict.value === 'other_package';
-  $('judge-quantity').hidden = $('judge-unit').hidden = !other;
+  $('judge-quantity').hidden = $('judge-unit').hidden = $('judge-boxes').hidden = $('judge-content').hidden = $('judge-convert-hint').hidden = !other;
   f.quantity.required = f.unit.required = other;
   $('judge-price').hidden = !(pending.grok && f.verdict.value === 'same');
 }
@@ -138,7 +142,10 @@ function openJudgment(context, grok) {
   $('judge-verdict').hidden = !grok;
   f.verdict.value = r?.verdict === 'insufficient' ? '' : r?.verdict || 'other_package';
   f.quantity.value = r?.spec.packageQuantity ?? '';
-  f.unit.value = r?.spec.packageUnit ?? '';
+  f.unit.value = r?.spec.packageUnit ?? pending.c.parsed?.unit ?? '';
+  if (!r) f.quantity.value = pending.c.parsed?.quantity ?? '';
+  f.boxCount.value = r?.spec.boxCount ?? pending.c.parsed?.boxCount ?? '';
+  f.contentQuantity.value = r?.spec.contentQuantity ?? pending.c.parsed?.contentQuantity ?? '';
   f.price.value = r?.price ?? '';
   syncPackage();
   $('package-error').hidden = true;
@@ -148,7 +155,8 @@ packForm.addEventListener('submit', async e => {
   e.preventDefault();
   const {product, c, onDone, grok} = pending, f = packForm.elements;
   const body = {source:c.source, listingKey:c.listingKey, runId:c.runId, verdict:f.verdict.value,
-    packageQuantity:Number(f.quantity.value), packageUnit:f.unit.value};
+    packageQuantity:Number(f.quantity.value), packageUnit:f.unit.value,
+    boxCount:f.boxCount.value === '' ? null : Number(f.boxCount.value), contentQuantity:f.contentQuantity.value === '' ? null : Number(f.contentQuantity.value)};
   if (grok) Object.assign(body, {grokTaskId:c.grok.taskId, price:f.price.value === '' ? null : Number(f.price.value)});
   try {
     await api('PUT', judgmentPath(product), body);
@@ -351,7 +359,7 @@ export function bindJudging(root, onDone) {
       else if (action === 'restore') await api('DELETE', judgmentPath(product) + `?source=${c.source}&listingKey=${encodeURIComponent(c.listingKey)}&runId=${encodeURIComponent(c.runId)}`);
       else await api('PUT', judgmentPath(product), {source:c.source, listingKey:c.listingKey, runId:c.runId, verdict:action});
       await onDone();
-      toast(action === 'restore' ? '已恢復' : action === 'confirm-price' ? '已確認價格，這筆會算進最低價' : action === 'unconfirm-price' ? '已取消價格確認' : '已記錄判斷');
+      toast(action === 'own' ? '已標成自家賣場，不列入候選也不比價' : action === 'restore' ? '已恢復' : action === 'confirm-price' ? '已確認價格，這筆會算進最低價' : action === 'unconfirm-price' ? '已取消價格確認' : '已記錄判斷');
     } catch (error) {
       toast(error.message);
       if (error.status===409 && box) await check();

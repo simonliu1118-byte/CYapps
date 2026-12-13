@@ -97,6 +97,6 @@ test('分類：全站共用、依來源隔離、新增／修改／刪除各寫 a
   const actions = a.sql.prepare("SELECT action, actor_name FROM audit_log WHERE action LIKE 'classification.%' ORDER BY id").all();
   assert.deepEqual(actions.map(x => x.action), ['classification.update', 'classification.update', 'classification.update', 'classification.delete']);
   assert.equal(actions[0].actor_name, '測試員工');
-  const entries = (await (await a.call('GET', '/api/audit')).json()).entries;
+  const entries = (await (await a.call('GET', '/api/audit')).json()).entries.filter(e => e.action.startsWith('classification.'));
   assert.equal(entries.length, 4);assert(entries[0].detail.includes('14011391'));
 });

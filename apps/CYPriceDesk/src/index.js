@@ -9,6 +9,7 @@ import {runScheduled} from './tracking-run.js';
 import {syncCywebAlerts} from './cyweb-alerts.js';
 import {handleTrashApi, isAdmin, purgeExpired} from './trash.js';
 import {handleAdminApi, runRetention} from './retention.js';
+import {handleOwnStoresApi} from './own-stores.js';
 
 import {handleGrokApi} from './grok-api.js';
 import {handleGrokTasks} from './grok-tasks.js';
@@ -56,6 +57,7 @@ export default {
       || await handleSearchApi(request, env, url)
       || await handleClassificationsApi(request, env, url, principal)
       || await handleTrackingApi(request, env, url, principal)
+      || await handleOwnStoresApi(request, env, url, principal)
       || await handleTrashApi(request, env, url, principal)
       || await handleAdminApi(request, env, url, principal)
       || await handlePendingApi(request, env, url);

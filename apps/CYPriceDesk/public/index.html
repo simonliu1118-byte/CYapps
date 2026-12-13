@@ -57,7 +57,7 @@
       <section id="tracked-list-view" class="sections">
         <div class="toolbar">
           <div class="toolbar-group"><label class="search"><input id="tr-search" type="search" placeholder="品號、品名、型號或規格" aria-label="搜尋追蹤商品"></label><select id="tr-sort" aria-label="排序"><option value="attention">最需要注意</option><option value="name">名稱</option><option value="last">上次查價</option></select></div>
-          <div class="toolbar-group"><div class="segmented" role="group" aria-label="篩選"><button class="selected" data-tr-filter="all" type="button">全部</button><button data-tr-filter="attention" type="button">需注意</button><button data-tr-filter="pending" type="button">有待確認</button><button data-tr-filter="failed" type="button">查價異常</button><button data-tr-filter="inactive" type="button">已停用</button><button data-tr-filter="test" type="button" data-admin-only hidden>測試商品</button></div><button class="btn primary" id="tr-add" type="button">新增追蹤商品</button></div>
+          <div class="toolbar-group"><div class="segmented" role="group" aria-label="篩選"><button class="selected" data-tr-filter="all" type="button">全部</button><button data-tr-filter="attention" type="button">需注意</button><button data-tr-filter="pending" type="button">有待確認</button><button data-tr-filter="failed" type="button">查價異常</button><button data-tr-filter="inactive" type="button">已停用</button><button data-tr-filter="test" type="button" data-admin-only hidden>測試商品</button></div><button class="btn" id="tr-own-stores" type="button">自家賣場</button><button class="btn primary" id="tr-add" type="button">新增追蹤商品</button></div>
         </div>
         <section id="grok-drafts" class="panel" hidden><div class="panel-head"><h2>Grok 補完</h2></div><div id="grok-draft-list"></div></section>
         <div id="tr-list"><p class="muted loading">載入中…</p></div>
@@ -195,11 +195,29 @@
         </select></label>
         <label class="wide" id="judge-quantity">數量<input name="quantity" type="number" min="1" step="any" max="100000" required></label>
         <label class="wide" id="judge-unit">單位<input name="unit" required maxlength="20" placeholder="入、捲、盒"></label>
+        <p class="wide hint" id="judge-convert-hint">同規格不到 3 筆時，會換算成我們的規格一起比價。多盒組請填盒數；片數不同請填每盒片數。</p>
+        <label id="judge-boxes">盒數<input name="boxCount" type="number" min="1" step="any" max="100000" placeholder="例如 2"></label>
+        <label id="judge-content">每盒片數<input name="contentQuantity" type="number" min="1" step="any" max="100000" placeholder="例如 200"></label>
         <label class="wide" id="judge-price" hidden>價格（NT$）<input name="price" type="number" min="0" step="0.01"></label>
       </div>
       <div class="form-error" id="package-error" role="alert" hidden></div>
     </div>
     <div class="dialog-footer"><button class="btn" type="button" data-close="package-dialog">取消</button><button class="btn primary" type="submit">儲存</button></div>
+  </form>
+</dialog>
+<dialog id="own-stores-dialog" class="dialog-small" aria-labelledby="own-stores-title">
+  <form id="own-stores-form" class="dialog-surface">
+    <div class="dialog-header"><h2 id="own-stores-title">自家賣場</h2><button type="button" class="dialog-close" data-close="own-stores-dialog" aria-label="關閉">×</button></div>
+    <div class="dialog-body">
+      <p class="hint">名單上的賣場是我們自己的，查價時不列入候選、也不比價。酷澎經飛比常看不出賣場名稱，那種商品請在候選的「操作」選「自家賣場」。</p>
+      <div id="own-stores-list"><p class="muted loading">載入中…</p></div>
+      <div class="form-grid">
+        <label>平台<select name="source" required><option value="shopee">蝦皮</option><option value="momo">momo</option><option value="coupang">酷澎</option></select></label>
+        <label>賣場名稱<input name="name" required maxlength="100" placeholder="例如 志遠醫療器材行"></label>
+      </div>
+      <div class="form-error" id="own-stores-error" role="alert" hidden></div>
+    </div>
+    <div class="dialog-footer"><button class="btn" type="button" data-close="own-stores-dialog">關閉</button><button class="btn primary" type="submit">加入名單</button></div>
   </form>
 </dialog>
 <dialog id="grok-batches-dialog" class="dialog-large" aria-labelledby="grok-batches-title">

@@ -21,6 +21,8 @@ function validateResult(data) {
       !data.spec || !Number.isFinite(Date.parse(data.checkedAt)) ||
       !(data.price===null || (Number.isFinite(data.price) && data.price>=0))) invalid();
   if (data.verdict==='other_package' && (!(data.spec.packageQuantity>0) || !data.spec.packageUnit)) invalid();
+  // 盒數、每盒片數（換算用）可不填；填了要是正數。
+  for (const key of ['boxCount','contentQuantity']) if (data.spec[key]!=null && !(Number.isFinite(data.spec[key]) && data.spec[key]>0 && data.spec[key]<=100000)) invalid();
   try { data.url = validateLink(data.url); } catch { invalid(); }
 }
 export async function handleGrokApi(request,env,url) {

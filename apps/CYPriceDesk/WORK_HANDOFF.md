@@ -40,6 +40,12 @@
 - 由 `cypricedesk/v1.6.0-grok` 提交建檔補完、候選判讀與刪除，審查範圍及驗證見 [WO-1.6.0](docs/work-orders/WO-1.6.0.md)。
 - 設定 routine 時使用 [Grok routine 說明](docs/GROK_ROUTINE.md) 與 [部署設定](README.md#部署)。
 
+## V1.12.0 自家賣場與換算
+
+- 換算只在 `public/compare.js`（`conversionOf`、`conversionLabel`、`convertedPrices`，`comparePlatform` 的 `converted`）；伺服器與畫面都用它，不得另寫一份。同規格不到 `MIN_SAME`（3）筆才用換算價。
+- 自家賣場：`own_stores` 表與 `src/own-stores.js`（`/api/own-stores`）；逐筆標記是 `listing_judgments.verdict = 'own'`，`grouping.js` 分到 `own` 群組，查價與重新分組都直接刪掉那筆候選，不寫進 `latest_candidates`。
+- 盒數、每盒片數存在 `listing_judgments.box_count`、`content_quantity`（可空）。
+
 ## V1.11.0 CY Web 通知
 
 - 差距一律比同規格中位數（`public/compare.js` 的 `gapOf(mine, median)`），不是最低價（使用者 2026-12-13）。
