@@ -72,6 +72,8 @@ async function setup() {
   }), shared.env);
   const sql = shared.env.DB.sqlite;
   const open = () => sql.prepare('UPDATE upstream_state SET last_request_at=0, blocked_until=0').run();
+  // The CY Web item behind `product` below: 售價 comes from CY Web (蝦皮 320、momo 300、酷澎未設定).
+  shared.cyweb.set('A-100', {name: '3M 1530-0 通氣膠帶', spec: '1530-0', unit: '盒', prices: {1: 320, 2: 300}});
   return {...shared, fetcher, call, sql, open};
 }
 
@@ -80,20 +82,22 @@ const momoResults = titles => ({status: 'ok', raw_count: titles.length, checked_
 const feebeeResults = (...items) => ({status: 'ok', checked_at: '2026-11-16T02:00:00+00:00', source_url: 'https://feebee.com.tw/s/x/',
   markets: {shopee: {status: 'ok', results: items.map(([title, price, seller], i) => ({title, price, url: 'https://feebee.com.tw/p/' + i, merchant: '蝦皮購物', seller}))}, coupang: {status: 'ok', results: []}}});
 const product = {name: '3M 紙膠帶 半吋 12入', model: '1530-0', attributes: {尺寸: '0.5吋'}, packageQuantity: 12, packageUnit: '入', cywebItemNo: 'A-100', keyword: '3M 1530-0',
-  myPrices: {shopee: 320, momo: 300, coupang: ''}, myUrls: {shopee: 'https://shopee.tw/example'}};
+  myUrls: {shopee: 'https://shopee.tw/example'}};
 const TITLES = [['3M 1530-0 通氣膠帶 半吋 12入', 'A1', 259], ['3M 1530-0 通氣膠帶 半吋 6入', 'A2', 140], ['3M 1530-0 通氣膠帶 12入', 'A3', 250], ['3M 15301 膠帶 半吋 12入', 'A4', 99], ['3M 1530-0 通氣膠帶 半吋 12入 限量', 'A5', 275]];
 
-test('追蹤商品：建立、修改、改售價（分平台）都寫紀錄與 audit，且與資料同一個 batch；revision 衝突回 409', async t => {
+test('追蹤商品：建立、修改都寫 audit 且與資料同一個 batch；售價從 CY Web 讀，不能在價格觀測室改；revision 衝突回 409', async t => {
   const a = await setup();
   t.after(a.fetcher.restore);
   const batches = [];
   const batch = a.env.DB.batch;
   a.env.DB.batch = async list => {batches.push(list.length);return batch(list);};
   assert.equal((await a.call('POST', '/api/tracked', {...product, keyword: ''})).status, 400);
-  const created = await (await a.call('POST', '/api/tracked', product)).json();
+  const created = await (await a.call('POST', '/api/tracked', {...product, myPrices: {shopee: 1, momo: 1, coupang: 1}})).json();
   const id = created.product.id;
-  assert.deepEqual(created.product.myPrices, {shopee: 320, momo: 300, coupang: null});
+  assert.deepEqual(created.product.myPrices, {shopee: 320, momo: 300, coupang: null});   // 送來的售價不算數
   assert.equal(created.product.cywebItemNo, 'A-100');
+  assert.equal(created.product.cyweb.status, 'ok');
+  assert(created.product.cyweb.syncedAt);
   const soon = created.product.nextRunAt - Date.now();
   assert(soon >= -1000 && soon <= 8 * DAY);
   const edited = await a.call('PUT', `/api/tracked/${id}`, {...product, name: '改名', myPrices: {shopee: 1}, momoKeyword: 'momo 專用', revision: 1});
@@ -102,17 +106,91 @@ test('追蹤商品：建立、修改、改售價（分平台）都寫紀錄與 a
   assert.equal(body.product.name, '改名');assert.equal(body.product.myPrices.shopee, 320); // 售價不能由編輯改
   assert.equal(body.product.momoKeyword, 'momo 專用');
   assert.equal((await a.call('PUT', `/api/tracked/${id}`, {...product, revision: 1})).status, 409);
-  assert.equal((await a.call('PUT', `/api/tracked/${id}/price`, {price: 350, revision: 2})).status, 400); // 缺平台
-  const priced = await a.call('PUT', `/api/tracked/${id}/price`, {platform: 'coupang', price: 280, note: '新增酷澎', revision: 2});
-  assert.equal(priced.status, 200);
-  assert.equal((await a.call('PUT', `/api/tracked/${id}/price`, {platform: 'shopee', price: 360, revision: 2})).status, 409);
-  const d = await (await a.call('GET', `/api/tracked/${id}`)).json();
-  assert.deepEqual(d.priceChanges.map(c => [c.platform, c.oldPrice, c.newPrice, c.note, c.actorName]),
-    [['coupang', null, 280, '新增酷澎', '測試員工'], ['momo', null, 300, '建立追蹤商品', '測試員工'], ['shopee', null, 320, '建立追蹤商品', '測試員工']]);
-  assert.deepEqual(batches, [4, 2, 3]);   // 建立：商品＋兩筆售價＋audit，修改，改售價
-  assert.deepEqual(a.sql.prepare("SELECT action FROM audit_log WHERE action LIKE 'tracked.%' ORDER BY id").all().map(x => x.action), ['tracked.create', 'tracked.update', 'tracked.price']);
-  const entries = (await (await a.call('GET', '/api/audit')).json()).entries;
-  assert(entries.some(e => e.action === 'tracked.price' && e.detail.includes('酷澎：未設定 → 280')));
+  // 手動調價功能已移除（售價只在 CY Web 改）
+  assert.equal((await a.call('PUT', `/api/tracked/${id}/price`, {platform: 'coupang', price: 280, revision: 2})).status, 404);
+  assert.deepEqual(batches, [2, 2]);   // 建立：商品＋audit；修改：商品＋audit
+  assert.deepEqual(a.sql.prepare("SELECT action FROM audit_log WHERE action LIKE 'tracked.%' ORDER BY id").all().map(x => x.action), ['tracked.create', 'tracked.update']);
+  assert.equal(a.sql.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name='my_price_changes'").get().n, 0);
+});
+
+test('CY Web 連動：帶入查詢、品號不存在或讀不到、一個品號只對應一件、改品號重新讀', async t => {
+  const a = await setup();
+  t.after(a.fetcher.restore);
+  a.cyweb.set('B-200', {name: '3M 1527 透氣膠帶', spec: '1527-1', unit: '盒', active: false, prices: {1: 410, 3: 199.5}});
+  const look = async no => (await a.call('GET', '/api/tracked/cyweb/' + encodeURIComponent(no))).json();
+  assert.deepEqual(await look('B-200'), {itemNo: 'B-200', status: 'ok', trackedId: null, trackedName: null,
+    item: {itemNo: 'B-200', name: '3M 1527 透氣膠帶', spec: '1527-1', unit: '盒', active: false, prices: {shopee: 410, momo: null, coupang: 199.5}}});
+  assert.equal((await look('NOPE')).status, 'not_found');
+  assert.equal((await a.call('GET', '/api/tracked/cyweb/' + encodeURIComponent('有 空白'))).status, 400);
+  assert.equal((await a.call('POST', '/api/tracked', {...product, cywebItemNo: 'NOPE'})).status, 400);
+  assert.equal((await (await a.call('POST', '/api/tracked', {...product, cywebItemNo: 'NOPE'})).json()).error, 'CY Web 找不到這個品號');
+  a.cyweb.down = true;
+  assert.equal((await look('A-100')).status, 'unavailable');
+  assert.equal((await a.call('POST', '/api/tracked', product)).status, 503);
+  a.cyweb.down = false;
+  // 沒有品號也可以追蹤，但沒有自己的售價
+  const plain = (await (await a.call('POST', '/api/tracked', {...product, cywebItemNo: ''})).json()).product;
+  assert.deepEqual([plain.myPrices, plain.cyweb.status], [{shopee: null, momo: null, coupang: null}, '']);
+  const first = (await (await a.call('POST', '/api/tracked', product)).json()).product;
+  assert.deepEqual((await look('A-100')).trackedId, first.id);
+  const dup = await a.call('POST', '/api/tracked', {...product, name: '另一件'});
+  assert.equal(dup.status, 409);
+  assert.match((await dup.json()).error, /已由「3M 紙膠帶 半吋 12入」追蹤/);
+  assert.equal((await a.call('PUT', `/api/tracked/${plain.id}`, {...product, revision: plain.revision})).status, 409);
+  // 改成停用的品號：重新讀 CY Web，標示停用
+  const relinked = await a.call('PUT', `/api/tracked/${plain.id}`, {...product, cywebItemNo: 'B-200', revision: plain.revision});
+  assert.equal(relinked.status, 200);
+  const moved = (await relinked.json()).product;
+  assert.deepEqual([moved.myPrices, moved.cyweb.status], [{shopee: 410, momo: null, coupang: 199.5}, 'inactive']);
+});
+
+test('CY Web 連動：列表與明細每次讀最新售價；讀不到時顯示上次讀到的；調價紀錄來自 CY Web，讀不到時用查價快照', async t => {
+  const a = await setup();
+  t.after(a.fetcher.restore);
+  const id = (await (await a.call('POST', '/api/tracked', product)).json()).product.id;
+  const listed = async () => (await (await a.call('GET', '/api/tracked')).json()).products[0];
+  a.cyweb.set('A-100', {prices: {1: 330, 2: 300}});
+  let p = await listed();
+  assert.deepEqual([p.myPrices.shopee, p.cyweb.live], [330, true]);
+  assert.equal(a.sql.prepare('SELECT my_price_shopee v FROM tracked_products WHERE id=?').get(id).v, 330);   // 快取更新
+  const before = p.cyweb.syncedAt;
+  a.cyweb.down = true;
+  p = await listed();
+  assert.deepEqual([p.myPrices.shopee, p.cyweb.live, p.cyweb.syncedAt], [330, false, before]);
+  let d = await (await a.call('GET', `/api/tracked/${id}`)).json();
+  assert.equal(d.priceChanges, null);   // 讀不到 CY Web
+  assert.equal(d.product.cyweb.live, false);
+  a.cyweb.down = false;
+  // 每次查價留下當下售價快照
+  a.fetcher.respond = ({path}) => path === '/v1/momo' ? momoResults(TITLES) : feebeeResults();
+  a.open();
+  assert.equal((await a.call('POST', `/api/tracked/${id}/run`)).status, 200);
+  assert.deepEqual(JSON.parse(a.sql.prepare('SELECT my_prices_json v FROM tracked_runs WHERE product_id=?').get(id).v), {shopee: 330, momo: 300, coupang: null});
+  a.cyweb.changes.set('A-100', [
+    {platformId: '1', at: '2026-12-01T00:00:00.000Z', before: null, after: 320, actorName: '測試員工'},
+    {platformId: '1', at: '2026-12-10T00:00:00.000Z', before: 320, after: 330, actorName: '測試員工'},
+    {platformId: '4', at: '2026-12-10T00:00:00.000Z', before: null, after: 99, actorName: '測試員工'}]);   // 露天：不在比較的平台
+  d = await (await a.call('GET', `/api/tracked/${id}`)).json();
+  assert.deepEqual(d.priceChanges.map(c => [c.platform, c.oldPrice, c.newPrice, c.actorName]), [['shopee', 320, 330, '測試員工'], ['shopee', null, 320, '測試員工']]);
+  a.cyweb.down = true;
+  d = await (await a.call('GET', `/api/tracked/${id}`)).json();
+  assert.equal(d.priceChanges, null);
+  assert(JSON.stringify(d.chart).includes('330'));   // 圖表改用查價快照
+  // 品號在 CY Web 被刪掉：售價清空，標示找不到
+  a.cyweb.down = false;
+  a.cyweb.items.delete('A-100');
+  p = await listed();
+  assert.deepEqual([p.myPrices, p.cyweb.status], [{shopee: null, momo: null, coupang: null}, 'not_found']);
+});
+
+test('登入：未登入開 ?cyweb= 網址，登入後回到同一個網址（CY Web 商品頁的按鈕）', async () => {
+  const {env, identity} = createTestEnv();
+  const start = await worker.fetch(new Request(ORIGIN + '/?cyweb=A-100', {redirect: 'manual'}), env);
+  assert.equal(start.status, 303);
+  const state = new URL(start.headers.get('location')).searchParams.get('state');
+  const cookie = start.headers.getSetCookie()[0].split(';')[0];
+  const back = await worker.fetch(new Request(`${ORIGIN}/auth/sso/callback?code=${identity.issueCode('0001')}&state=${state}`, {redirect: 'manual', headers: {cookie}}), env);
+  assert.equal(back.headers.get('location'), '/?cyweb=A-100');
 });
 
 test('手動比價：新增、修改、刪除各一筆 audit 且同一 batch；日期與 revision 檢查；30 天內才計入平台比較', async t => {
@@ -173,7 +251,7 @@ test('查詢關鍵字：共用關鍵字為預設，個別覆寫優先；蝦皮�
   assert.deepEqual(a.fetcher.calls.map(c => [c.path, c.payload.keyword]), [['/v1/momo', '3M 1530-0'], ['/v1/feebee', '3M 1530-0']]);
   a.open();
   a.fetcher.calls.length = 0;
-  const override = (await (await a.call('POST', '/api/tracked', {...product, name: '覆寫', momoKeyword: 'momo 專用', feebeeKeyword: '飛比專用'})).json()).product.id;
+  const override = (await (await a.call('POST', '/api/tracked', {...product, name: '覆寫', cywebItemNo: '', momoKeyword: 'momo 專用', feebeeKeyword: '飛比專用'})).json()).product.id;
   await a.call('POST', `/api/tracked/${override}/run`);
   assert.deepEqual(a.fetcher.calls.map(c => [c.path, c.payload.keyword]), [['/v1/momo', 'momo 專用'], ['/v1/feebee', '飛比專用']]);
 });
@@ -222,7 +300,7 @@ test('排程：只在時間窗內、一次只處理 1 個到期商品、查完 7
   t.after(a.fetcher.restore);
   a.fetcher.respond = ({path}) => path === '/v1/momo' ? momoResults(TITLES) : feebeeResults();
   const ids = [];
-  for (const name of ['甲', '乙', '丙']) ids.push((await (await a.call('POST', '/api/tracked', {...product, name})).json()).product.id);
+  for (const name of ['甲', '乙', '丙']) ids.push((await (await a.call('POST', '/api/tracked', {...product, name, cywebItemNo: ''})).json()).product.id);
   const base = Date.parse('2026-11-16T02:00:00Z'); // 10:00 Taipei
   ids.forEach((id, i) => a.sql.prepare('UPDATE tracked_products SET next_run_at=? WHERE id=?').run(base - (3 - i) * 1000, id));
   a.sql.prepare('UPDATE tracked_products SET next_run_at=? WHERE id=?').run(base + DAY, ids[2]); // 丙 not due
@@ -285,6 +363,6 @@ test('改型號後立刻用本輪候選重新歸類；型號可以留空，留�
   const next = (await (await a.call('GET', `/api/tracked/${created.id}`)).json()).product;
   assert.equal((await a.call('PUT', `/api/tracked/${created.id}`, {...product, model: '', revision: next.revision})).status, 200);
   assert.deepEqual(new Set(Object.values(await groups())), new Set(['pending']));
-  const noModel = await a.call('POST', '/api/tracked', {...product, name: '沒有型號的商品', model: ''});
+  const noModel = await a.call('POST', '/api/tracked', {...product, name: '沒有型號的商品', model: '', cywebItemNo: ''});
   assert.equal(noModel.status, 201);
 });

@@ -27,7 +27,6 @@ const OWN_DATA = [
   'DELETE FROM group_summaries WHERE product_id=?',
   'DELETE FROM listing_judgments WHERE product_id=?',
   'DELETE FROM manual_comparisons WHERE product_id=?',
-  'DELETE FROM my_price_changes WHERE product_id=?',
   'DELETE FROM price_confirmations WHERE product_id=?',
   'DELETE FROM tracked_runs WHERE product_id=?'
 ];
@@ -101,6 +100,9 @@ export async function handleTrashApi(request, env, url, actor) {
     if (match[2] === 'restore' && request.method === 'POST') {
       const body = await readBody(request);
       const row = await trashed(DB, id);
+      // One CY Web 品號 ↔ one tracked product: cannot come back while another product uses its 品號.
+      const sameItemNo = row.cyweb_item_no && await DB.prepare('SELECT name FROM tracked_products WHERE cyweb_item_no=? AND deleted_at IS NULL').bind(row.cyweb_item_no).first();
+      if (sameItemNo) return json({error: `CY Web 品號 ${row.cyweb_item_no} 已由「${sameItemNo.name}」追蹤，請先改掉那一件的品號再救回。`, code: 'CYWEB_ITEM_TAKEN'}, 409);
       const duplicate = await duplicateOf(DB, row);
       if (duplicate && body.confirmDuplicate !== true) {
         return json({error: `追蹤清單已有相同的商品「${duplicate.name}」，救回後會有兩件一樣的。`, code: 'DUPLICATE', duplicate: {id: duplicate.id, name: duplicate.name}}, 409);

@@ -32,7 +32,8 @@ export default {
       const resolved = await resolveIdentitySession(request, env);
       if (!resolved.ok) {
         if (resolved.status >= 500) return errorPage(503, '中央帳號服務目前無法驗證登入狀態，請稍後再試。');
-        return startSso(env, '/', [clearProviderSessionCookie()]);
+        // Keep the query (e.g. ?cyweb=<品號> from CY Web's 商品頁) so sign-in returns to the same page, not the home page.
+        return startSso(env, pathname === '/' ? '/' + url.search : '/', [clearProviderSessionCookie()]);
       }
       return asset(request, env, '/index.html');
     }

@@ -40,6 +40,12 @@
 - 由 `cypricedesk/v1.6.0-grok` 提交建檔補完、候選判讀與刪除，審查範圍及驗證見 [WO-1.6.0](docs/work-orders/WO-1.6.0.md)。
 - 設定 routine 時使用 [Grok routine 說明](docs/GROK_ROUTINE.md) 與 [部署設定](README.md#部署)。
 
+## V1.10.0 CY Web 連動
+
+- 售價唯一來源是 CY Web（`src/cyweb.js`）：`CYWEB` binding 的 `getItemByNo`／`getItemsByNos`／`getPriceChanges`，平台以 CY Web id 對應，不用名稱。`my_price_*` 只是快取；讀不到 CY Web 時不得讓頁面失敗。
+- 測試以 `tests/support/env.js` 的 `createFakeCyweb()` 代替 CY Web（`set()`、`changes`、`down`）。真實 RPC 只能在兩邊都部署後實機驗證。
+- CY Web 端的接口與欄位在 chihyuan-web `worker/item/item-price-desk-reader.ts`；不得加成本、毛利、批發價等欄位。
+
 ## V1.7.0 審查交接
 
 測試環境以 390 px 手機及桌面核對：搜尋品號、待確認摘要、點選待確認數切換複審、採用後續筆、派工及停止、手機查價卡片。雙分頁調價時須顯示最新售價再確認；查價失敗沿用歷史資料時以來源成功時間核對。正式環境由審查後另行決定發布。

@@ -6,7 +6,7 @@ import worker from '../../src/index.js';
 import {createTestEnv} from './env.js';
 import {installFakeFetcher} from './fake-fetcher.js';
 
-const {env, identity} = createTestEnv();
+const {env, identity, cyweb} = createTestEnv();
 const fetcher = installFakeFetcher();
 if (process.env.FAKE_GROK) {
   Object.assign(env, {GROK_WEBHOOK_URL:'https://grok.example.test/hook', GROK_WEBHOOK_TOKEN:'ui-hook', GROK_API_TOKEN:'ui-grok'});
@@ -18,7 +18,7 @@ if (process.env.FAKE_GROK) {
 if (process.env.SEED) seedTracked();
 
 // Screenshot / UI-test data: tracked products with same-spec, other-package, pending, unrelated and excluded candidates,
-// per-platform own prices and price changes, a year-ish of observations for the trend chart, manual comparisons and recent searches.
+// own prices and 調價紀錄 from the stand-in CY Web (A-1530 tracked, B-200 not yet),  a year-ish of observations for the trend chart, manual comparisons and recent searches.
 function seedTracked() {
   const day = 86400000, db = env.DB.sqlite, now = Date.now();
   const iso = ms => new Date(ms).toISOString();
@@ -33,16 +33,16 @@ function seedTracked() {
 
   const product = db.prepare("INSERT INTO tracked_products (id,name,model,attributes_json,package_quantity,package_unit,keyword,momo_keyword,feebee_keyword,my_price_shopee,my_price_momo,my_price_coupang,my_url_shopee,my_url_momo,my_url_coupang,cyweb_item_no,active,next_run_at,last_run_at,revision,created_at,created_by,updated_at,updated_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,5,?,'seed',?,'seed')");
   product.run('t-1', '3M 紙膠帶 半吋 12入', '1530-0', '{"尺寸":"0.5吋"}', 12, '入', '3M 1530-0', '', '3M 1530-0 紙膠帶', 320, 300, 270, 'https://shopee.tw/example', 'https://www.momoshop.com.tw/example', '', 'A-1530', 1, now + 9 * day, now - 2 * day, iso(now - 60 * day), iso(now));
-  product.run('t-2', '羅技 M331 靜音滑鼠', 'M331', '{}', 1, '個', '羅技 M331', '', '', null, 450, null, '', '', '', '', 1, now + 3 * day, now - 5 * day, iso(now - 30 * day), iso(now));
+  product.run('t-2', '羅技 M331 靜音滑鼠', 'M331', '{}', 1, '個', '羅技 M331', '', '', null, null, null, '', '', '', '', 1, now + 3 * day, now - 5 * day, iso(now - 30 * day), iso(now));
   product.run('t-3', '舊款膠台', 'TC-100', '{}', 1, '個', 'TC-100', '', '', null, null, null, '', '', '', '', 0, now + 30 * day, null, iso(now - 30 * day), iso(now));
 
-  const change = db.prepare("INSERT INTO my_price_changes (product_id,platform,at,actor_employee_id,actor_name,old_price,new_price,note) VALUES (?,?,?,'seed','測試員工',?,?,?)");
-  [['shopee', 60, null, 300, '建立追蹤商品'], ['shopee', 31, 300, 310, '成本調整'], ['shopee', 3, 310, 320, '跟進市場價'],
-    ['momo', 60, null, 290, '建立追蹤商品'], ['momo', 20, 290, 300, ''], ['coupang', 60, null, 280, '建立追蹤商品'], ['coupang', 10, 280, 270, '酷澎促銷']]
-    .forEach(([platform, ago, old, now_, note]) => change.run('t-1', platform, iso(now - ago * day), old, now_, note));
-  change.run('t-2', 'momo', iso(now - 30 * day), null, 450, '建立追蹤商品');
+  db.prepare("UPDATE tracked_products SET cyweb_status='ok', cyweb_synced_at=? WHERE id='t-1'").run(iso(now - day));
+  cyweb.set('A-1530', {name: '3M 1530-0 通氣膠帶 半吋', spec: '1530-0', unit: '盒', prices: {1: 320, 2: 300, 3: 270}});
+  cyweb.set('B-200', {name: '3M 1527 透氣膠帶 1吋', spec: '1527-1', unit: '盒', prices: {1: 410, 2: 399, 3: null}});
+  cyweb.changes.set('A-1530', [['1', 60, null, 300], ['1', 31, 300, 310], ['1', 3, 310, 320], ['2', 60, null, 290], ['2', 20, 290, 300], ['3', 60, null, 280], ['3', 10, 280, 270]]
+    .map(([platformId, ago, before, after]) => ({platformId, at: iso(now - ago * day), before, after, actorName: '測試員工'})));
 
-  const run = db.prepare("INSERT INTO tracked_runs VALUES (?,'t-1',?,?,'ok','ok','schedule')"), obs = db.prepare("INSERT INTO price_observations (run_id,product_id,source,listing_key,seller,title,price,url,observed_at) VALUES (?,'t-1',?,?,'',?,?,'',?)");
+  const run = db.prepare("INSERT INTO tracked_runs (id,product_id,started_at,finished_at,momo_status,feebee_status,trigger,my_prices_json) VALUES (?,'t-1',?,?,'ok','ok','schedule','{"shopee":320,"momo":300,"coupang":270}')"), obs = db.prepare("INSERT INTO price_observations (run_id,product_id,source,listing_key,seller,title,price,url,observed_at) VALUES (?,'t-1',?,?,'',?,?,'',?)");
   [[48, [269, 280, 299], [275, 290], [300]], [41, [262, 275, 299], [280], [295, 310]], [34, [255, 270, 295], [270, 285], [290]], [27, [259, 272, 285], [268], [285, 300]],
     [20, [259, 268, 285], [262, 270], [285]], [13, [259, 265, 285], [262, 264], [285, 290]], [2, [259, 275], [262], [285]]].forEach(([ago, momoPrices, shopeePrices, coupangPrices], i) => {
     run.run('r' + i, iso(now - ago * day), iso(now - ago * day + 20000));
@@ -73,7 +73,6 @@ function seedTracked() {
   const cache = db.prepare("INSERT INTO search_cache VALUES ('momo',?,1,'{}',?)");
   [['3M 1530-0', 1], ['羅技 M331', 3], ['醫療膠帶 半吋', 5]].forEach(([keyword, hours]) => cache.run(keyword, now - hours * 3600000));
   const audit = db.prepare('INSERT INTO audit_log (at,actor_employee_id,actor_name,action,entity_id,before_json,after_json) VALUES (?,?,?,?,?,?,?)');
-  audit.run(iso(now - 3 * day), 'seed', '測試員工', 'tracked.price', 't-1', JSON.stringify({platform: 'shopee', myPrice: 310}), JSON.stringify({platform: 'shopee', myPrice: 320, note: '跟進市場價', name: '3M 紙膠帶 半吋 12入'}));
   audit.run(iso(now - 3 * day), 'seed', '測試員工', 'manual.create', 'm-1', null, JSON.stringify({name: '3M 紙膠帶 半吋 12入', platform: 'shopee', seller: '示範特賣店', price: 255}));
 }
 

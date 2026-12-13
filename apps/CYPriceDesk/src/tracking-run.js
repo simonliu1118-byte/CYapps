@@ -5,6 +5,7 @@ import {classifyListing} from './grouping.js';
 import {calcStats, listingKeyOf, uniqueListings} from '../public/catalog-core.js';
 import {auditStmt} from './audit.js';
 import {fetcherConfigured} from './fetcher-client.js';
+import {cacheFrom, cacheStatement, readCywebItem} from './cyweb.js';
 
 const HOUR_MS = 3600 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -17,7 +18,9 @@ export const toTracked = row => ({
   keyword: row.keyword, momoKeyword: row.momo_keyword, feebeeKeyword: row.feebee_keyword,
   myPrices: {shopee: row.my_price_shopee, momo: row.my_price_momo, coupang: row.my_price_coupang},
   myUrls: {shopee: row.my_url_shopee, momo: row.my_url_momo, coupang: row.my_url_coupang},
-  active: Boolean(row.active), nextRunAt: row.next_run_at, lastRunAt: row.last_run_at, revision: row.revision, isTest: Boolean(row.is_test)
+  active: Boolean(row.active), nextRunAt: row.next_run_at, lastRunAt: row.last_run_at, revision: row.revision, isTest: Boolean(row.is_test),
+  // 我的售價 comes from CY Web; status '' (no 品號), ok, inactive (停用 in CY Web), not_found. live=false: CY Web unreachable just now.
+  cyweb: {status: row.cyweb_status ?? '', syncedAt: row.cyweb_synced_at ?? null, live: row.cyweb_live ?? null}
 });
 
 // An override wins; otherwise the shared keyword is used. shopee and coupang share the Feebee query.
@@ -89,12 +92,15 @@ export async function runTracked(env, productRow, trigger, {actor = null, now = 
   for (const [key, list] of others) summaries.push(summaryOf(`other:${key}`, `${list[0].quantity} ${list[0].unit}`, list.map(c => c.price)));
 
   const finished = new Date().toISOString();
+  // Our own CY Web price at this check: refresh the cache and keep a snapshot copy with the run (CY Web stays the source).
+  const linked = product.cywebItemNo ? cacheFrom(product.cywebItemNo, await readCywebItem(env, product.cywebItemNo), finished) : null;
+  const snapshot = product.cywebItemNo ? JSON.stringify(linked?.prices ?? product.myPrices) : null;
   const nextRunAt = Object.values(statuses).every(s => USABLE.includes(s))
     ? randomRunTime(now, 7, 14, rand) : now + HOUR_MS;
   const statements = [
-    DB.prepare(`INSERT INTO tracked_runs (id,product_id,started_at,finished_at,momo_status,feebee_status,trigger)
-      SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM tracked_products WHERE id=? AND deleted_at IS NULL)`)
-      .bind(runId,product.id,started,finished,statuses.momo,statuses.feebee,trigger,product.id),
+    DB.prepare(`INSERT INTO tracked_runs (id,product_id,started_at,finished_at,momo_status,feebee_status,trigger,my_prices_json)
+      SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM tracked_products WHERE id=? AND deleted_at IS NULL)`)
+      .bind(runId,product.id,started,finished,statuses.momo,statuses.feebee,trigger,snapshot,product.id),
     DB.prepare("SELECT CASE WHEN changes()=0 THEN json('tracking_removed') ELSE 1 END"),
     ...sources.map(source => DB.prepare('DELETE FROM latest_candidates WHERE product_id=? AND source=?').bind(product.id, source)),
     ...candidates.map(c => DB.prepare('INSERT OR REPLACE INTO latest_candidates (product_id,source,listing_key,title,price,seller,url,grp,parsed_json,run_id) VALUES (?,?,?,?,?,?,?,?,?,?)')
@@ -103,7 +109,8 @@ export async function runTracked(env, productRow, trigger, {actor = null, now = 
       .bind(runId, product.id, c.source, c.key, c.seller, c.title, c.price, c.url, observedAt)),
     ...summaries.map(s => DB.prepare('INSERT INTO group_summaries (run_id,product_id,group_key,label,count,min_price,median_price,max_price) VALUES (?,?,?,?,?,?,?,?)')
       .bind(runId, product.id, s.key, s.label, s.count, s.min, s.median, s.max)),
-    DB.prepare('UPDATE tracked_products SET last_run_at=?, next_run_at=? WHERE id=?').bind(now, nextRunAt, product.id)
+    DB.prepare('UPDATE tracked_products SET last_run_at=?, next_run_at=? WHERE id=?').bind(now, nextRunAt, product.id),
+    ...(linked ? [cacheStatement(DB, product.id, product.cywebItemNo, linked)] : [])
   ];
   if (actor) statements.push(auditStmt(DB, actor, finished, 'tracked.run', product.id, null, {name: product.name, model: product.model, momo: statuses.momo, feebee: statuses.feebee}));
   // A product may be removed while the external lookups are in flight.

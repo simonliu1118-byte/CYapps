@@ -116,18 +116,19 @@
       <div class="form-grid">
         <label class="wide"><span>名稱 <span class="required">*</span></span><input name="name" required maxlength="200"></label>
         <label><span>型號</span><input name="model" maxlength="80" placeholder="例如 1530-0（沒有可留空）"></label>
-        <label>CY Web 品號<input name="cywebItemNo" maxlength="40"></label>
+        <div class="field cyweb-field"><label for="tr-cyweb-no">CY Web 品號</label><div class="input-with-button"><input id="tr-cyweb-no" name="cywebItemNo" maxlength="64" autocomplete="off"><button class="btn" type="button" id="tr-cyweb-import">從 CY Web 帶入</button></div></div>
+        <div class="wide" id="tr-cyweb-state" aria-live="polite"></div>
         <label class="wide">規格屬性（每行「名稱=內容」）<textarea name="attributes" rows="2" placeholder="尺寸=0.5吋"></textarea></label>
         <label><span>包裝數量 <span class="required">*</span></span><input name="packageQuantity" type="number" min="1" step="any" max="100000" required></label>
         <label><span>包裝單位 <span class="required">*</span></span><input name="packageUnit" required maxlength="20" placeholder="入、捲、盒"></label>
         <label class="wide"><span>查詢關鍵字（三個來源共用） <span class="required">*</span></span><input name="keyword" required maxlength="80" placeholder="例如 3M 1530-0"></label>
       </div>
       <div class="platform-fields">
-        <div class="pf-head"><span></span><span>我的售價（NT$，空白＝不比價）</span><span>我的商品連結（選填）</span></div>
-        <div class="pf-row" style="--c:#EE4D2D"><strong>蝦皮</strong><input name="price_shopee" type="number" min="0" step="0.01" aria-label="蝦皮售價"><input name="url_shopee" type="url" maxlength="2048" placeholder="https://" aria-label="蝦皮連結"></div>
-        <div class="pf-row" style="--c:#B5179E"><strong>momo（MO店+）</strong><input name="price_momo" type="number" min="0" step="0.01" aria-label="momo 售價"><input name="url_momo" type="url" maxlength="2048" placeholder="https://" aria-label="momo 連結"></div>
-        <div class="pf-row" style="--c:#346AFF"><strong>酷澎</strong><input name="price_coupang" type="number" min="0" step="0.01" aria-label="酷澎售價"><input name="url_coupang" type="url" maxlength="2048" placeholder="https://" aria-label="酷澎連結"></div>
-        <p class="hint" id="tr-price-hint" hidden>售價只能在商品詳情的「調整售價」修改。</p>
+        <div class="pf-head"><span></span><span>我的商品連結（選填）</span></div>
+        <div class="pf-row" style="--c:#EE4D2D"><strong>蝦皮</strong><input name="url_shopee" type="url" maxlength="2048" placeholder="https://" aria-label="蝦皮連結"></div>
+        <div class="pf-row" style="--c:#B5179E"><strong>momo（MO店+）</strong><input name="url_momo" type="url" maxlength="2048" placeholder="https://" aria-label="momo 連結"></div>
+        <div class="pf-row" style="--c:#346AFF"><strong>酷澎</strong><input name="url_coupang" type="url" maxlength="2048" placeholder="https://" aria-label="酷澎連結"></div>
+        <p class="hint">我的售價依 CY Web 品號從 CY Web 讀取，只在 CY Web 商品頁修改；沒有品號就不比價。</p>
       </div>
       <details class="advanced"><summary>進階：個別來源關鍵字</summary>
         <div class="form-grid">
@@ -143,20 +144,6 @@
   </form>
 </dialog>
 
-<dialog id="price-dialog" class="dialog-small" aria-labelledby="price-title">
-  <form id="price-form" class="dialog-surface">
-    <div class="dialog-header"><h2 id="price-title">調整售價</h2><button type="button" class="dialog-close" data-close="price-dialog" aria-label="關閉">×</button></div>
-    <div class="dialog-body">
-      <p class="muted" id="price-platform"></p>
-      <div class="form-grid">
-        <label class="wide">新售價（NT$，留空＝不在此平台比價）<input name="price" type="number" min="0" step="0.01"></label>
-        <label class="wide">備註<input name="note" maxlength="200"></label>
-      </div>
-      <div class="form-error" id="price-error" role="alert" hidden></div>
-    </div>
-    <div class="dialog-footer"><button class="btn" type="button" data-close="price-dialog">取消</button><button class="btn primary" type="submit">儲存</button></div>
-  </form>
-</dialog>
 
 <dialog id="manual-dialog" aria-labelledby="manual-title">
   <form id="manual-form" class="dialog-surface">

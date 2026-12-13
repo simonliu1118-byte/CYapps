@@ -8,9 +8,8 @@ import {installFakeFetcher} from './support/fake-fetcher.js';
 
 const ORIGIN = 'https://pricedesk.test';
 const DAY = 24 * 3600 * 1000;
-const OWN_TABLES = ['tracked_runs', 'latest_candidates', 'price_observations', 'group_summaries', 'listing_judgments', 'manual_comparisons', 'my_price_changes', 'grok_tasks', 'grok_task_items', 'grok_questions'];
-const product = {name: '3M 紙膠帶 半吋 12入', model: '1530-0', attributes: {尺寸: '0.5吋'}, packageQuantity: 12, packageUnit: '入', keyword: '3M 1530-0',
-  myPrices: {shopee: 320, momo: 300, coupang: ''}, myUrls: {}};
+const OWN_TABLES = ['tracked_runs', 'latest_candidates', 'price_observations', 'group_summaries', 'listing_judgments', 'manual_comparisons', 'grok_tasks', 'grok_task_items', 'grok_questions'];
+const product = {name: '3M 紙膠帶 半吋 12入', model: '1530-0', attributes: {尺寸: '0.5吋'}, packageQuantity: 12, packageUnit: '入', keyword: '3M 1530-0', myUrls: {}};
 const momo = titles => ({status: 'ok', raw_count: titles.length, checked_at: '2026-11-16T02:00:00+00:00',
   results: titles.map(([title, code, price]) => ({title, code, price, relevance: 1, match_label: '型號相關', url: 'https://www.momoshop.com.tw/product/' + code}))});
 const feebee = {status: 'ok', checked_at: '2026-11-16T02:00:00+00:00', source_url: 'https://feebee.com.tw/s/x/', markets: {shopee: {status: 'ok', results: []}, coupang: {status: 'ok', results: []}}};
@@ -41,7 +40,6 @@ async function setup(t) {
     const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
     assert.equal((await call('user', 'POST', `/api/tracked/${created.id}/manual`, {platform: 'shopee', seller: '示範店', price: 250, checkedAt: today})).status, 201);
     const now = new Date().toISOString();
-    sql.prepare('INSERT INTO my_price_changes (product_id,platform,at,actor_employee_id,actor_name,old_price,new_price) VALUES (?,?,?,?,?,?,?)').run(created.id, 'momo', now, 'emp-0001', '測試員工', 300, 290);
     const task = 'task-' + created.id;
     const run = sql.prepare('SELECT run_id FROM latest_candidates WHERE product_id=? LIMIT 1').get(created.id).run_id;
     sql.prepare(`INSERT INTO grok_tasks (id,kind,product_id,status,event_id,event_json,conditions_json,created_at,created_by,updated_at) VALUES (?,'judge',?,'completed',?,'{}','{}',?,'emp-0001',?)`).run(task, created.id, 'ev-' + task, now, now);
@@ -86,6 +84,18 @@ test('救回：資料都在、恢復成停用；已有相同商品時先提醒�
   assert.equal(detail.product.active, false);
   assert.equal((await a.call('admin', 'POST', `/api/trash/${id}/restore`, {})).status, 404);   // 已不在垃圾桶
   assert.equal(a.sql.prepare("SELECT actor_employee_id FROM audit_log WHERE action='tracked.restore'").get().actor_employee_id, 'emp-0002');
+});
+
+test('救回：CY Web 品號已由另一件追蹤時不能救回（一個品號只對應一件）；垃圾桶裡的不佔用品號', async t => {
+  const a = await setup(t);
+  a.cyweb.set('C-1', {prices: {1: 300}});
+  const id = await a.filled({...product, cywebItemNo: 'C-1'});
+  const other = await a.call('user', 'POST', '/api/tracked', {...product, name: '新的一件', cywebItemNo: 'C-1'});
+  assert.equal(other.status, 201);   // 在垃圾桶裡的商品不佔用品號
+  const blocked = await a.call('admin', 'POST', `/api/trash/${id}/restore`, {confirmDuplicate: true});
+  assert.equal(blocked.status, 409);
+  assert.equal((await blocked.json()).code, 'CYWEB_ITEM_TAKEN');
+  assert(a.sql.prepare('SELECT deleted_at FROM tracked_products WHERE id=?').get(id).deleted_at);
 });
 
 test('立即永久刪除：商品自己的資料一起刪，共用的規格設定、快取和操作紀錄保留', async t => {

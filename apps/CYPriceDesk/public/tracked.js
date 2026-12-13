@@ -1,5 +1,6 @@
 // 追蹤商品: list (per-platform comparison, 最需要注意 ordering), detail (three platform cards, trend chart, candidates,
-// manual comparisons, price history), add / edit, 調整售價 and "check now". All data comes from /api/tracked (audited on the server).
+// manual comparisons, price history), add / edit (從 CY Web 帶入) and "check now". 我的售價 and its history are read from CY Web by
+// CY Web 品號 and are edited only there. All data comes from /api/tracked (audited on the server).
 import {displayTime, money} from './core.js';
 import {sanitizeAttributes} from './catalog-core.js';
 import {PLATFORMS, PLATFORM_COLOR, PLATFORM_LABEL, byAttention, needsAttention} from './compare.js';
@@ -12,8 +13,8 @@ import {bindDraft, prepareDraft, refreshDrafts} from './grok-draft.js';
 const STATUS = {ok: '完成', no_match: '無符合結果', no_price: '無價格', rate_limited: '查詢間隔未到，1 小時後重試', blocked_cooldown: '冷卻中，1 小時後重試', blocked: '被限制，1 小時後重試', provider_refused: '被拒絕，1 小時後重試', network_error: '連線失敗，1 小時後重試'};
 const TABS = [['pending', '待確認'], ['same', '同規格'], ['other', '其他包裝'], ['unrelated', '不相關'], ['excluded', '不是同一商品']];
 
-let page = 1, listScroll = 0, priceRevision, requestId;
-let products = [], filter = 'all', detail = null, candTab = 'pending', chartState = {}, editing = null, priceFor = null, manualEditing = null, deleting = null, busy = false;
+let page = 1, listScroll = 0, requestId;
+let products = [], filter = 'all', detail = null, candTab = 'pending', chartState = {}, editing = null, manualEditing = null, deleting = null, busy = false;
 
 const attrText = attrs => Object.entries(attrs || {}).map(([k, v]) => `${esc(k)}：${esc(v)}`).join('、') || '—';
 const trashIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5"/></svg>';
@@ -139,13 +140,23 @@ async function openDetail(id) {
 }
 async function refreshDetail() { detail = await api('GET', `/api/tracked/${detail.product.id}`); renderDetail(); }
 
+// Where 我的售價 came from (使用者 2026-12-13: 售價只在 CY Web 修改).
+export function cywebState(p) {
+  if (!p.cywebItemNo) return '';
+  const read = p.cyweb.syncedAt ? `（${esc(displayTime(p.cyweb.syncedAt))} 讀取）` : '';
+  if (p.cyweb.live === false) return `<small class="cyweb-state warn">暫時讀不到 CY Web，售價為上次讀到的${read}</small>`;
+  if (p.cyweb.status === 'not_found') return '<small class="cyweb-state warn">CY Web 找不到這個品號</small>';
+  if (p.cyweb.status === 'inactive') return `<small class="cyweb-state warn">CY Web 已停用這個品號${read}</small>`;
+  return `<small class="cyweb-state">售價來自 CY Web${read}</small>`;
+}
+
 function platformCard(platform) {
   const {product: p, platforms} = detail, c = platforms[platform];
   return `<div class="pcard" style="--c:${PLATFORM_COLOR[platform]}">
     <div class="pcard-head"><strong>${PLATFORM_LABEL[platform]}${platform === 'momo' ? '（MO店+）' : ''}</strong>${p.myUrls[platform] ? `<a href="${esc(p.myUrls[platform])}" target="_blank" rel="noopener noreferrer">我的商品頁</a>` : ''}</div>
-    <div class="pcard-mine"><span>我的售價</span><b>${c.mine === null ? '未設定' : money(c.mine)}</b><button class="btn small" type="button" data-price="${platform}">調整售價</button></div>
+    <div class="pcard-mine"><span>我的售價</span><b>${c.mine === null ? '未設定' : money(c.mine)}</b>${p.cywebItemNo ? '<small class="muted">來自 CY Web</small>' : ''}</div>
     <dl class="pcard-stats"><div><dt>同規格最低</dt><dd>${money0(c.min)}${manualTag(c)}</dd></div><div><dt>中位數</dt><dd>${money0(c.median)}</dd></div><div><dt>差距</dt><dd>${gapHtml(c)}</dd></div><div><dt>計入筆數</dt><dd>${c.count}</dd></div></dl>
-    ${c.mine === null ? '<p class="hint">未設定售價，不與此平台比價。</p>' : ''}</div>`;
+    ${c.mine === null ? `<p class="hint">${p.cywebItemNo ? 'CY Web 沒有這個平台的售價，不與此平台比價。' : '沒有 CY Web 品號，不比價。'}</p>` : ''}</div>`;
 }
 
 const manualStatus = m => ['shopee', 'momo', 'coupang'].includes(m.platform) ? (m.counted ? '<span class="chip success">計入</span>' : '<span class="chip">已過期，不計入</span>') : '<span class="chip">僅列出</span>';
@@ -159,7 +170,7 @@ function renderDetail() {
   <div class="detail-head"><div class="toolbar-group"><a class="back" href="#tracked">← 追蹤商品</a><h2>${esc(p.name)}</h2>${stateChip(p)}${p.isTest ? '<span class="chip warning">測試商品</span>' : ''}</div>
     <div class="toolbar-group"><button class="btn" id="tr-edit" type="button">編輯</button><button class="btn primary" id="tr-run" type="button">立即查價</button></div></div>
   <section class="panel"><div class="kv">
-    <div><span>型號</span>${esc(p.model)}</div><div><span>規格屬性</span>${attrText(p.attributes)}</div><div><span>包裝</span>${packText(p)}</div><div><span>CY Web 品號</span>${esc(p.cywebItemNo) || '—'}</div>
+    <div><span>型號</span>${esc(p.model)}</div><div><span>規格屬性</span>${attrText(p.attributes)}</div><div><span>包裝</span>${packText(p)}</div><div><span>CY Web 品號</span>${esc(p.cywebItemNo) || '—'}${cywebState(p)}</div>
     <div class="wide2"><span>查詢關鍵字</span>${keywords}</div>
     <div><span>上次查價</span>${when(p.lastRunAt)}${lastRun ? `<small class="muted run-status">momo：${esc(STATUS[lastRun.momoStatus] || lastRun.momoStatus)}；飛比：${esc(STATUS[lastRun.feebeeStatus] || lastRun.feebeeStatus)}</small>` : ''}</div>
     <div><span>下次查價</span>${p.active ? when(p.nextRunAt) : '只手動查價'}</div></div></section>
@@ -174,8 +185,9 @@ function renderDetail() {
       <td>${m.platform === 'other' ? '<span class="chip">其他</span>' : tag(m.platform)}</td><td>${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">${esc(m.seller) || '連結'}</a>` : esc(m.seller) || '—'}</td>
       <td class="num">${money(m.price)}</td><td>${esc(m.checkedAt)}</td><td>${manualStatus(m)}</td><td>${esc(m.note) || '—'}</td>
       <td><div class="row-actions"><button class="btn small" type="button" data-manual-edit="${esc(m.id)}">修改</button><button class="btn small" type="button" data-manual-del="${esc(m.id)}">刪除</button></div></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">尚無手動比價。看到其他賣場的價格，可以手動記一筆。</p>'}</section>
-  <section class="panel" id="history-panel"><div class="panel-head"><h2>售價調整紀錄</h2></div>
-    ${priceChanges.length ? `<div class="table-wrap"><table class="data-table wide"><thead><tr><th>時間</th><th>平台</th><th>操作者</th><th class="num">改前</th><th class="num">改後</th><th>備註</th></tr></thead><tbody>${priceChanges.map(c => `<tr><td>${when(c.at)}</td><td>${tag(c.platform)}</td><td>${esc(c.actorName)}</td><td class="num">${money0(c.oldPrice)}</td><td class="num">${c.newPrice === null ? '停止比價' : money(c.newPrice)}</td><td>${esc(c.note) || '—'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">尚無售價紀錄。</p>'}</section>`;
+  <section class="panel" id="history-panel"><div class="panel-head"><h2>售價調整紀錄 <small>來自 CY Web，售價請在 CY Web 商品頁修改</small></h2></div>
+    ${!p.cywebItemNo ? '<p class="muted">沒有 CY Web 品號，沒有售價紀錄。</p>' : priceChanges === null ? '<p class="muted">暫時讀不到 CY Web 的調價紀錄，請稍後再看。</p>'
+      : priceChanges.length ? `<div class="table-wrap"><table class="data-table wide"><thead><tr><th>時間</th><th>平台</th><th>操作者</th><th class="num">改前</th><th class="num">改後</th></tr></thead><tbody>${priceChanges.map(c => `<tr><td>${when(c.at)}</td><td>${tag(c.platform)}</td><td>${esc(c.actorName) || '—'}</td><td class="num">${money0(c.oldPrice)}</td><td class="num">${c.newPrice === null ? '已清除' : money(c.newPrice)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">CY Web 尚無這個品號的網路價調整紀錄。</p>'}</section>`;
   createChart($('chart-box'), detail.chart, detail.today, chartState);
   refreshCandidateTasks($('tracked-detail-view'));
 }
@@ -188,7 +200,6 @@ $('tracked-detail-view').addEventListener('click', async e => {
     if (button.dataset.jump) $(button.dataset.jump)?.scrollIntoView({block:'start'});
     else if (button.id === 'tr-edit') openEdit(detail.product);
     else if (button.id === 'tr-run') await runNow(button);
-    else if (button.dataset.price) openPrice(button.dataset.price);
     else if (button.dataset.tab) { candTab = button.dataset.tab; renderDetail(); }
     else if (button.id === 'manual-add') openManual(null);
     else if (button.dataset.manualEdit) openManual(detail.manual.find(m => m.id === button.dataset.manualEdit));
@@ -226,11 +237,12 @@ function openForm(p, prefill = {}) {
   $('tracked-form').reset();
   $('tracked-error').hidden = true;
   $('tracked-title').textContent = p ? '編輯追蹤商品' : '新增追蹤商品';
-  $('tr-price-hint').hidden = !p;
-  for (const platform of PLATFORMS) { f[`price_${platform}`].disabled = Boolean(p); f[`price_${platform}`].value = p?.myPrices[platform] ?? ''; f[`url_${platform}`].value = p?.myUrls[platform] ?? ''; }
+  for (const platform of PLATFORMS) f[`url_${platform}`].value = p?.myUrls[platform] ?? '';
+  $('tr-cyweb-state').innerHTML = p ? cywebState(p) : '';
   f.name.value = p?.name ?? prefill.name ?? '';
   f.model.value = p?.model ?? prefill.model ?? '';
-  f.cywebItemNo.value = p?.cywebItemNo ?? '';
+  f.cywebItemNo.value = p?.cywebItemNo ?? prefill.cywebItemNo ?? '';
+  if (prefill.cywebItem) showCywebItem(prefill.cywebItem);
   f.attributes.value = attrLines(p?.attributes ?? prefill.attributes);
   f.packageQuantity.value = p?.packageQuantity ?? prefill.quantity ?? '';
   f.packageUnit.value = p?.packageUnit ?? prefill.unit ?? '';
@@ -257,7 +269,7 @@ $('tracked-form').addEventListener('submit', async e => {
     const body = {requestId, name: f.name.value, model: f.model.value, cywebItemNo: f.cywebItemNo.value, attributes: parseAttributes(f.attributes.value), packageQuantity: Number(f.packageQuantity.value), packageUnit: f.packageUnit.value,
       keyword: f.keyword.value, momoKeyword: f.momoKeyword.value, feebeeKeyword: f.feebeeKeyword.value, active: f.active.checked,
       ...(f.isTest.closest('[data-admin-only]').hidden ? {} : {isTest: f.isTest.checked}),
-      myPrices: Object.fromEntries(PLATFORMS.map(p => [p, f[`price_${p}`].value])), myUrls: Object.fromEntries(PLATFORMS.map(p => [p, f[`url_${p}`].value]))};
+      myUrls: Object.fromEntries(PLATFORMS.map(p => [p, f[`url_${p}`].value]))};
     let created = null;
     if (editing) {
       await api('PUT', `/api/tracked/${editing.id}`, {...body, revision: editing.revision, grokDraftId: appliedDraft() || undefined});
@@ -275,31 +287,51 @@ $('tracked-form').addEventListener('submit', async e => {
   } finally { submit.disabled=false; }
 });
 
-// ---- 調整售價 (one platform) ----
-function openPrice(platform) {
-  priceFor = platform; priceRevision=detail.product.revision;
-  $('price-form').reset();
-  $('price-error').hidden = true;
-  $('price-platform').innerHTML = `${tag(platform)} 目前售價 ${money0(detail.product.myPrices[platform])}`;
-  $('price-form').elements.price.value = detail.product.myPrices[platform] ?? '';
-  $('price-dialog').showModal();
+// ---- 從 CY Web 帶入（使用者 2026-12-13）----
+// 型號 comes from CY Web 規格 (only the model; 規格屬性 stay manual), 包裝單位 from 單位; 包裝數量 is left for the person to confirm.
+const cywebNotice = (text, warn = true) => { $('tr-cyweb-state').innerHTML = `<small class="cyweb-state${warn ? ' warn' : ''}">${text}</small>`; };
+function showCywebItem(item) {
+  cywebNotice(`CY Web：${esc(item.name)}${item.spec ? ` · ${esc(item.spec)}` : ''} · ${esc(item.unit)}${item.active ? '' : '（CY Web 已停用）'}<br>售價 ${PLATFORMS.map(p => `${esc(PLATFORM_LABEL[p])} ${money0(item.prices[p])}`).join('、')}。包裝數量請自行確認。`, !item.active);
 }
-$('price-form').addEventListener('submit', async e => {
-  e.preventDefault();
-  $('price-error').hidden = true;
-  const f = e.target.elements;
+function applyCywebItem(item) {
+  const f = $('tracked-form').elements;
+  f.name.value = item.name.slice(0, 200);
+  if (item.spec) f.model.value = item.spec.slice(0, 80);
+  if (item.unit) f.packageUnit.value = item.unit.slice(0, 20);
+  showCywebItem(item);
+}
+const lookupCyweb = itemNo => api('GET', `/api/tracked/cyweb/${encodeURIComponent(itemNo)}`);
+const cywebProblem = status => status === 'not_found' ? 'CY Web 找不到這個品號' : '暫時讀不到 CY Web，請稍後再試';
+$('tr-cyweb-import').addEventListener('click', async () => {
+  const button = $('tr-cyweb-import'), itemNo = $('tracked-form').elements.cywebItemNo.value.trim();
+  if (!itemNo) { cywebNotice('請先填 CY Web 品號'); return; }
+  button.disabled = true;
   try {
-    await api('PUT', `/api/tracked/${detail.product.id}/price`, {platform: priceFor, price: f.price.value, note: f.note.value, revision: priceRevision});
-    await refreshDetail();
-    $('price-dialog').close();
-    toast('售價已更新');
-  } catch (error) { showError('price-error', error); if (error.status === 409) {
-      try { await refreshDetail(); } catch (refreshError) {showError('price-error',refreshError); return;}
-      priceRevision=detail.product.revision;
-      $('price-platform').innerHTML=tag(priceFor)+' 最新售價 '+money0(detail.product.myPrices[priceFor]);
-      showError('price-error',new Error('售價已變更，請核對最新售價，再決定是否儲存。'));
-    } }
+    const r = await lookupCyweb(itemNo);
+    if (r.trackedId && r.trackedId !== editing?.id) cywebNotice(`這個品號已經在追蹤：<a href="#tracked/${encodeURIComponent(r.trackedId)}">${esc(r.trackedName)}</a>`);
+    else if (r.status !== 'ok') cywebNotice(cywebProblem(r.status));
+    else applyCywebItem(r.item);
+  } catch (error) { cywebNotice(esc(error.message)); }
+  finally { button.disabled = false; }
 });
+$('tr-cyweb-state').addEventListener('click', e => { if (e.target.closest('a')) $('tracked-dialog').close(); });
+
+// CY Web 商品頁的「價格觀測室」opens /?cyweb=<品號>: an already tracked product opens its detail, otherwise the add form
+// opens with the CY Web data filled in. The query is removed so a reload does not open it again.
+async function openFromCyweb() {
+  const itemNo = new URLSearchParams(location.search).get('cyweb');
+  if (itemNo === null) return;
+  try {
+    // Read first: if the session ran out, ui.js signs in again with ?cyweb kept, and the sign-in comes back here.
+    const r = await lookupCyweb(itemNo);
+    history.replaceState(null, '', location.pathname + location.hash);
+    if (r.trackedId) { location.hash = `#tracked/${encodeURIComponent(r.trackedId)}`; return; }
+    if (location.hash !== '#tracked') location.hash = '#tracked';
+    if (r.status === 'ok') openForm(null, {cywebItemNo: r.itemNo, name: r.item.name, model: r.item.spec, unit: r.item.unit, cywebItem: r.item});
+    else { openForm(null, {cywebItemNo: r.itemNo}); cywebNotice(cywebProblem(r.status)); }
+  } catch (error) { history.replaceState(null, '', location.pathname + location.hash); toast(error.message); }
+}
+openFromCyweb();
 
 // ---- manual comparisons ----
 function openManual(m) {

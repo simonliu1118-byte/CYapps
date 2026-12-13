@@ -13,6 +13,7 @@
    │
 Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
    ├─ IDENTITY（private Service Binding）→ CYCloud Identity：SSO 兌換／resolve／logout
+   ├─ CYWEB（private Service Binding，具名入口 PriceDeskReader）→ CY Web：依 CY Web 品號讀商品、網路售價與調價紀錄（唯讀 RPC）
    ├─ DB（D1）：audit_log、manual_comparisons、search_cache、upstream_state、listing_classifications、tracked_*（見「追蹤商品」）
    ├─ Cron（*/10 * * * *）→ scheduled()：定期查價、清除垃圾桶到期商品、每日整理（保留期限）
    └─ CYPD_FETCHER_URL（HTTPS，HMAC 簽章）→ fetcher/（Vercel，Python）→ momo、飛比
@@ -39,7 +40,7 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 | `public/app.js`、`ui.js`、`chart.js`、`candidates.js`、`pending.js` | 使用者與操作紀錄頁、共用小工具、走勢圖（原生 SVG）、候選商品與判斷、待確認頁 |
 | `public/trash.js`、`public/database.js` | 垃圾桶、資料庫管理頁（只限管理員） |
 | `public/index.html`／`styles.css` | 主畫面（PC／手機共用）、RWD |
-| `migrations/` | D1 schema（`0001` 價格紀錄、`0002` 自動查價、`0003` 追蹤商品、`0004` 改版：三平台售價、手動比價、…、`0007` 保留期限與測試商品） |
+| `migrations/` | D1 schema（`0001` 價格紀錄、`0002` 自動查價、`0003` 追蹤商品、`0004` 改版：三平台售價、手動比價、`0005` Grok、`0006` 垃圾桶、`0007` 保留期限與測試商品、`0008` CY Web 連動） |
 | `wrangler.template.jsonc`、`scripts/render-wrangler.mjs` | 只含 `__PLACEHOLDER__` 的設定模板，與部署時由環境變數產生設定的 script |
 | `scripts/build.mjs` | 產生可供 public-package scan 的 `dist/` |
 | `tests/` | `compare.test.js`（比價與走勢圖資料規則）、`worker.test.js`（Worker＋假 IDENTITY＋node:sqlite D1 替身）、`search.test.js`、`tracking.test.js`、`ui.test.cjs`（Playwright，另備） |
@@ -65,8 +66,8 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 | `GET /api/search/recent` | 最近 10 個不同關鍵字（取自共用 `search_cache`，快取保留 1 天，所以只涵蓋最近一天） |
 | `GET／PUT／DELETE /api/classifications` | 人工規格設定（「設定規格」，D1、全站共用、依來源隔離、寫 audit） |
 | `GET／POST /api/tracked` | 列表（每平台 `{mine,min,median,count,gap,warn}`、`attention`、待確認筆數）／新增 |
-| `GET／PUT /api/tracked/:id` | 詳情（三平台比較、走勢圖資料、候選、手動比價、售價紀錄）／編輯（帶 `revision`，衝突 409；不能改售價） |
-| `PUT /api/tracked/:id/price` | 調整某平台售價 `{platform, price, note, revision}`，寫售價紀錄與 audit |
+| `GET／PUT /api/tracked/:id` | 詳情（三平台比較、走勢圖資料、候選、手動比價、CY Web 調價紀錄 `priceChanges`，讀不到 CY Web 時為 `null`）／編輯（帶 `revision`，衝突 409；不能改售價；改 CY Web 品號會立刻讀 CY Web） |
+| `GET /api/tracked/cyweb/:itemNo` | 從 CY Web 帶入：`{itemNo, status: ok｜not_found｜unavailable, item: {name, spec, unit, active, prices}, trackedId, trackedName}` |
 | `POST /api/tracked/:id/run` | 立即查價 |
 | `GET /api/trash` | 垃圾桶（只限管理員，其他人 403）：`{days: 30, products: [{id, name, model, deletedAt, deletedBy, purgeAt, daysLeft, isTest}]}` |
 | `DELETE /api/trash?test=1` | 一次永久刪除垃圾桶裡所有測試商品（只限管理員），回 `{purged}` |
@@ -78,14 +79,14 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 | `PUT／DELETE /api/tracked/:id/variant-prices` | 確認「可能是規格價」的價格是真的 `{source, listingKey, runId}`（記下目前價格，價格變了要再確認）／取消確認 |
 | `GET /api/admin/database`、`PUT /api/admin/settings`、`POST /api/admin/rekey` | 資料庫管理（只限管理員）：大小、各表筆數、保留期限；整理飛比轉址連結要帶頁面上看到的 `expectedLinks`，筆數變了回 409 |
 
-新增、修改、調整售價、手動比價、判斷、設定規格、立即查價都寫 audit；排程自動查價的紀錄在 `tracked_runs`（`trigger='schedule'`），不寫 audit。
+新增、修改、手動比價、判斷、設定規格、立即查價都寫 audit（舊的「調整售價」紀錄仍可在操作紀錄看到）；從 CY Web 讀到的售價更新快取不是使用者操作，不寫 audit；排程自動查價的紀錄在 `tracked_runs`（`trigger='schedule'`），不寫 audit。
 
 ## 介面（V1.4.0）
 
 - 導覽：查價（預設首頁）、追蹤商品、待確認（徽章）、操作紀錄。
 - **查價**：關鍵字＋來源（全部／momo／蝦皮／酷澎）；結果一張表（來源標籤、名稱、賣家、價格、規格、操作），來源／價格／名稱可排序，可依來源篩選；各來源狀態一行提示；momo 可載入更多；每列可「設定規格」「不使用」「加入追蹤」；無查詢時列出最近查價。
-- **追蹤商品**：我的售價分蝦皮／momo（MO店+）／酷澎，空白＝該平台不比價；共用關鍵字（必填）＋進階的 momo／飛比覆寫；選填 CY Web 品號（本版只儲存與顯示）。每平台各自比較「我的售價」與「該平台最新一次查價的同規格最低價」：差距 =（我的 − 最低）÷ 最低，≥ 5% 以警示色顯示。手動比價（蝦皮／momo／酷澎）查價日期在 30 天內計入該平台同規格比較，超過顯示「已過期，不計入」，「其他」平台只列出。列表預設「最需要注意」：先依三平台最大正差距，再依待確認筆數，再依名稱。
-- **商品詳情**：三張平台卡、走勢圖、候選商品（待確認／同規格／其他包裝／不相關／不是同一商品）、手動比價表、售價調整紀錄。
+- **追蹤商品**：我的售價分蝦皮／momo（MO店+）／酷澎，依 CY Web 品號從 CY Web 讀取（見「CY Web 連動」），CY Web 沒有該平台售價＝該平台不比價；沒有品號就沒有自己的售價。共用關鍵字（必填）＋進階的 momo／飛比覆寫。每平台各自比較「我的售價」與「該平台最新一次查價的同規格最低價」：差距 =（我的 − 最低）÷ 最低，≥ 5% 以警示色顯示。手動比價（蝦皮／momo／酷澎）查價日期在 30 天內計入該平台同規格比較，超過顯示「已過期，不計入」，「其他」平台只列出。列表預設「最需要注意」：先依三平台最大正差距，再依待確認筆數，再依名稱。
+- **商品詳情**：三張平台卡、走勢圖、候選商品（待確認／同規格／其他包裝／不相關／不是同一商品）、手動比價表、售價調整紀錄（來自 CY Web）。
 - **走勢圖**（`public/chart.js`，原生 SVG，不用圖表套件）：市場最低價（實線）、中位數（虛線，預設隱藏）、我的售價（同色粗階梯線）、手動比價（圓點）；可切換各線與 3 個月／1 年／全部；滑鼠移過（手機點按）顯示當日各線數值。平台顏色固定：蝦皮 `#EE4D2D`、momo `#B5179E`、酷澎 `#346AFF`，只用於標籤、線條與卡片色條；主色為 petrol `#0F5E73`。
 - 手機（≤ 820px）導覽收進抽屜，表格可橫向捲動但頁面本身不橫向捲動。
 
@@ -116,6 +117,13 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 **可能是規格價**（`compare.js` 的 `variantPrices`）：同規格價格至少兩筆、某筆比中位數低 30% 以上，就不計入最低價與走勢圖；有人確認（`price_confirmations`）而且價格沒變才計入。
 
 **測試商品**（`tracked_products.is_test`，只有管理員能改）：照常查價，但只在「測試商品」篩選裡出現，不進待確認。
+
+**CY Web 連動（V1.10.0，使用者 2026-12-13）**：售價只在 CY Web 商品頁修改，價格觀測室不能改。CY Web 平台以 id 對應（1 蝦皮、2 momo、3 酷澎）。
+- 列表與明細每次開啟都從 CY Web 讀最新售價並更新快取（`my_price_*`、`cyweb_status`、`cyweb_synced_at`）；讀不到 CY Web 時顯示上次讀到的售價與時間，頁面照常可用。
+- 調價紀錄只存在 CY Web；明細的紀錄與走勢圖「我的售價」線讀 CY Web，讀不到時走勢圖改用查價快照。
+- 一個 CY Web 品號只對應一件追蹤商品（垃圾桶裡的不算，partial unique index）；品號被占用時新增、修改與救回都回 409。
+- 「從 CY Web 帶入」只帶名稱、型號（＝CY Web 規格）與包裝單位，包裝數量由人確認；CY Web 商品頁的「價格觀測室」按鈕開 `/?cyweb=<品號>`：已追蹤就開明細，沒有就開新增並帶入；未登入時登入後回到同一個網址。
+- CY Web 只提供固定欄位（品號、品名、規格、單位、是否停用、三平台網路售價、網路價調價紀錄），不提供成本、毛利、批發價等。
 
 ## 本機開發與驗證
 
@@ -152,7 +160,7 @@ python3 ../../.github/scripts/scan-public-package.py dist
 
 部署需使用者授權。從 `main` 手動觸發 `CYPriceDesk Deploy`，或用 GitHub Connector 的 `update_ref` 將 `deploy/cypricedesk-production` 以 `force=false` 快轉到最新 `main` 的完整 SHA。快轉會觸發同一份 workflow。它會核對事件 SHA、checkout 及遠端 `main` 完全相同，套用 D1 migration 並部署 Worker，最後讀取正式站的 `/release.json` 核對版本、Build 與提交。
 
-部署用的 Worker 名稱、D1 名稱與 ID、Identity service 名稱、Application／Workspace ID、入口網址與 fetcher 網址**不經 GitHub variables**（公開 repo 的 Actions log 會在 `::add-mask::` 之前明文印出 job `env`）：workflow 只帶公開主機名稱 `price.chihyuancm.com`，由 `.github/scripts/resolve-deploy-runtime.mjs` 以 Cloudflare API（唯讀 GET）查出目前服務該主機名稱的 Worker 與其 bindings（`DB` d1、`IDENTITY` service、`CYID_APPLICATION_ID`／`CYID_WORKSPACE_ID`／`CYWEB_PORTAL_URL`／`CYPD_FETCHER_URL` plain_text）、`/d1/database/{id}` 與帳號 workers.dev 子網域，先全部 `::add-mask::` 再寫入 `GITHUB_ENV`，之後才渲染設定。要改任何 binding，須先在 Cloudflare 改，部署才會沿用；source 只放 placeholder，不得 commit。
+部署用的 Worker 名稱、D1 名稱與 ID、Identity service 名稱、Application／Workspace ID、入口網址與 fetcher 網址**不經 GitHub variables**（公開 repo 的 Actions log 會在 `::add-mask::` 之前明文印出 job `env`）：workflow 只帶公開主機名稱 `price.chihyuancm.com`，由 `.github/scripts/resolve-deploy-runtime.mjs` 以 Cloudflare API（唯讀 GET）查出目前服務該主機名稱的 Worker 與其 bindings（`DB` d1、`IDENTITY` service、`CYID_APPLICATION_ID`／`CYID_WORKSPACE_ID`／`CYWEB_PORTAL_URL`／`CYPD_FETCHER_URL` plain_text）、`/d1/database/{id}` 與帳號 workers.dev 子網域；`CYWEB` binding 指向的 CY Web Worker 以 `CYWEB_PORTAL_URL` 的主機名稱查 custom domain 得到（第一次加上這個 binding 時也能解析），先全部 `::add-mask::` 再寫入 `GITHUB_ENV`，之後才渲染設定。要改任何 binding，須先在 Cloudflare 改，部署才會沿用；source 只放 placeholder，不得 commit。
 
 ### GitHub Environment `cypricedesk-production`
 
@@ -173,5 +181,6 @@ Variables：無（部署識別碼全部在部署時從 Cloudflare 解析並先�
 - CYID Application、D1、Environment、自訂網域與 Vercel fetcher 已於 2026-11-16～17 設定完成；部署識別碼改為部署時從 Cloudflare 解析（見上）。
 - 2026-11-18 改版後第一次部署的 log 已確認不含識別碼，「每次部署後刪除該次 run 的 log」的做法已停止。
 - 部署後實機確認：登入、查價（各來源）、追蹤商品、立即查價、手動比價、待確認與操作紀錄。
+- V1.10.0 起要**先部署 CY Web（含具名入口 `PriceDeskReader`）再部署價格觀測室**，否則 `CYWEB` binding 讀不到，畫面會顯示「暫時讀不到 CY Web」。
 
 Copyright © 2026 C.C. Liu, Chihyuan Co. All Rights Reserved. 授權以 repository 根 `LICENSE` 為準。
