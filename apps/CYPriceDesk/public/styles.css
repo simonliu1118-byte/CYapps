@@ -403,6 +403,18 @@ dialog::backdrop { background: var(--backdrop); }
   .trash-table .row-actions { justify-content: flex-start; }
 }
 
+/* 手機操作紀錄（V1.10.4，使用者 2026-12-13）：和垃圾桶一樣改成一筆一張卡片，不左右捲動。
+   第一行時間與操作者，第二行動作，第三行內容（長內容自動換行） */
+@media (max-width: 680px) {
+  .data-table.wide.audit-table { min-width: 0; }
+  .audit-table, .audit-table tbody { display: block; }
+  .audit-table thead { display: none; }
+  .audit-table tbody tr { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; padding: 8px; border-bottom: 1px solid var(--border); }
+  .audit-table tbody td { width: auto; min-width: 0; border: 0; padding: 2px 4px; overflow-wrap: anywhere; }
+  .audit-table tbody .audit-time, .audit-table tbody .audit-actor { color: var(--text-muted); font-size: 13px; }
+  .audit-table tbody .audit-action, .audit-table tbody .audit-detail { grid-column: 1 / -1; }
+}
+
 /* 系統頁籤（V1.10.1，使用者 2026-12-13）：照 CY Web 的 .cy-op-tabs（一種頁籤樣式給所有模組）；資料庫頁籤只給管理員 */
 .op-tabs { display: flex; gap: 4px; flex-wrap: nowrap; overflow-x: auto; margin-bottom: 16px; border-bottom: 1px solid var(--border); scrollbar-width: none; }
 .op-tabs button { appearance: none; flex: 0 0 auto; min-height: 40px; padding: 6px 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-muted); font-size: var(--fs-md); font-weight: 500; white-space: nowrap; cursor: pointer; }

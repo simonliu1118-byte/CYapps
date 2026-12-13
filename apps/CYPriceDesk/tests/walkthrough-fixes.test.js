@@ -59,3 +59,17 @@ test('右上角使用者：和 CY Web 一樣，名字下面有權限', async () 
   const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
   assert.match(app, /SUPER_ADMIN: '超級管理員', ADMIN: '管理員', USER: '一般使用者'/);
 });
+
+test('手機操作紀錄：和垃圾桶一樣改成卡片，不左右捲動（V1.10.4）', async () => {
+  const {readFile} = await import('node:fs/promises');
+  const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.match(app, /<table class="data-table wide audit-table">/);
+  for (const c of ['audit-time', 'audit-actor', 'audit-action', 'audit-detail']) assert.match(app, new RegExp(`<td class="${c}">`));
+  const css = await readFile(new URL('../public/styles.css', import.meta.url), 'utf8');
+  const block = css.slice(css.indexOf('/* 手機操作紀錄'), css.indexOf('/* 系統頁籤'));
+  assert.match(block, /@media \(max-width: 680px\)/);
+  assert.match(block, /\.data-table\.wide\.audit-table \{ min-width: 0; \}/);
+  assert.match(block, /\.audit-table thead \{ display: none; \}/);
+  assert.match(block, /\.audit-table tbody tr \{ display: grid;/);
+  assert.match(block, /overflow-wrap: anywhere/);
+});

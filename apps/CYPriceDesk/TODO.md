@@ -11,7 +11,7 @@
 
 ### V1.11.0 CY Web 連動第二階段：通知（2026-12-14）
 
-- [ ] 審查兩個 PR：chihyuan-web V0.33.28（`PriceDeskNotifier`、鈴鐺、migration `0103`）、本 repo V1.11.0（`CYWEB_NOTIFY`），以及 governance PR（`PROJECT_RULES.md` 加 `CYWEB_NOTIFY`）。
+- [ ] 審查兩個 PR：chihyuan-web V0.33.29（`PriceDeskNotifier`、鈴鐺、migration `0103`）、本 repo V1.11.0（`CYWEB_NOTIFY`），以及 governance PR（`PROJECT_RULES.md` 加 `CYWEB_NOTIFY`）。
 - [ ] 使用者同意後依序：合併並部署 CY Web（套用 migration `0103`）→ 合併 governance → 合併並部署價格觀測室。
 - [ ] 部署後驗收：A00194 這類比市場貴 5% 以上的連動商品，10 分鐘內出現在有商品權限的管理員鈴鐺；點了開價格觀測室那一件、鈴鐺消失；一般使用者看不到；手機寬度。
 
