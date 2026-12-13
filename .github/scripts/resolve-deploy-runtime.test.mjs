@@ -11,6 +11,7 @@ import { resolveDeployRuntime, publishResolved, SPECS } from "./resolve-deploy-r
 const dbId = "31111111-1111-4111-8111-111111111111";
 const plain = (name, text) => ({ type: "plain_text", name, text });
 const HOST = "app.example.test";
+const PORTAL = "portal.example.test";
 
 const baseState = {
   cypricedesk: () => ({
@@ -27,6 +28,7 @@ const baseState = {
 
 function fixture(app, change) {
   const state = { domains: [{ hostname: HOST, service: "synthetic-worker", environment: "production", enabled: true }],
+    portalDomains: [{ hostname: PORTAL, service: "synthetic-portal", environment: "production", enabled: true }],
     database: { uuid: dbId, name: "synthetic-db" }, subdomain: "synthetic-sub", ...baseState[app]() };
   change?.(state);
   const calls = [];
@@ -37,7 +39,11 @@ function fixture(app, change) {
     const u = new URL(url);
     assert.equal(u.origin, "https://api.cloudflare.com");
     const ok = result => Response.json({ success: true, result });
-    if (u.pathname.endsWith("/workers/domains")) { assert.equal(u.searchParams.get("hostname"), HOST); return ok(state.domains); }
+    if (u.pathname.endsWith("/workers/domains")) {
+      const host = u.searchParams.get("hostname");
+      assert.ok([HOST, PORTAL].includes(host));
+      return ok(host === HOST ? state.domains : state.portalDomains);
+    }
     if (u.pathname.endsWith("/workers/scripts/synthetic-worker/settings")) return ok({ bindings: state.bindings });
     if (u.pathname.endsWith(`/d1/database/${dbId}`)) return ok(state.database);
     if (u.pathname.endsWith("/workers/subdomain")) return ok({ subdomain: state.subdomain });
@@ -53,9 +59,10 @@ test("CYPriceDesk 解析所有識別碼並遮蔽每一個值", async () => {
     CF_WORKER_NAME: "synthetic-worker", CF_D1_DATABASE_ID: dbId, CF_D1_DATABASE_NAME: "synthetic-db",
     CF_IDENTITY_SERVICE: "synthetic-identity-prod", CF_CYID_APPLICATION_ID: "SYNTHAPP", CF_CYID_WORKSPACE_ID: "synthetic-workspace",
     CF_CYWEB_PORTAL_URL: "https://portal.example.test/", CF_CYPD_FETCHER_URL: "https://fetcher.example.test",
+    CF_CYWEB_SERVICE: "synthetic-portal",
   });
   for (const value of [...Object.values(values), "synthetic-sub", "fetcher.example.test", "portal.example.test"]) assert.ok(masks.includes(value), value);
-  assert.equal(f.calls.length, 4);
+  assert.equal(f.calls.length, 5);
 });
 
 test("CYPriceDesk 的 fetcher 網址可為空，且空值不進入遮蔽清單", async () => {
@@ -86,6 +93,11 @@ test("拒絕未驗證的主機名稱、非本應用程式的 Worker 與缺少或
     ["cypricedesk", s => { s.bindings.find(b => b.name === "IDENTITY").service = "synthetic-worker"; }, /DEPLOY_RESOLVE_SERVICE_UNBOUND IDENTITY/],
     ["cypricedesk", s => { s.bindings.find(b => b.name === "CYID_WORKSPACE_ID").text = "x"; }, /DEPLOY_RESOLVE_TEXT_INVALID CYID_WORKSPACE_ID/],
     ["cypricedesk", s => { s.subdomain = ""; }, /DEPLOY_RESOLVE_SUBDOMAIN_UNAVAILABLE/],
+    // CY Web 連動：CY Web 的 Worker 由入口網址的 custom domain 查出，不能是自己、不能有多個
+    ["cypricedesk", s => { s.portalDomains = []; }, /DEPLOY_RESOLVE_PORTAL_UNVERIFIED CYWEB_PORTAL_URL/],
+    ["cypricedesk", s => { s.portalDomains.push({ ...s.portalDomains[0], service: "other" }); }, /DEPLOY_RESOLVE_PORTAL_UNVERIFIED CYWEB_PORTAL_URL/],
+    ["cypricedesk", s => { s.portalDomains[0].service = "synthetic-worker"; }, /DEPLOY_RESOLVE_PORTAL_UNVERIFIED CYWEB_PORTAL_URL/],
+    ["cypricedesk", s => { s.portalDomains[0].enabled = false; }, /DEPLOY_RESOLVE_PORTAL_UNVERIFIED CYWEB_PORTAL_URL/],
     ["cyaccountingweb", s => { s.bindings = s.bindings.filter(b => b.name !== "BACKUP_TOPOLOGY"); }, /DEPLOY_RESOLVE_WORKER_NOT_EXPECTED_APP/],
     ["cyaccountingweb", s => { s.bindings.find(b => b.name === "BACKUP_TOPOLOGY").text = "other"; }, /DEPLOY_RESOLVE_WORKER_NOT_EXPECTED_APP/],
     ["cyaccountingweb", s => { s.bindings = s.bindings.filter(b => b.name !== "BACKUP_R2"); }, /DEPLOY_RESOLVE_BUCKET_UNBOUND BACKUP_R2/],
