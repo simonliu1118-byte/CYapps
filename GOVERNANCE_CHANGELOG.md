@@ -1,5 +1,9 @@
 # CYApps Governance Changelog
 
+## 2.3.71 — 2026/12/13
+
+- CYPriceDesk `PROJECT_RULES.md` §4 新增兩項例外（使用者 2026-12-13，CYPriceDesk V1.9.0）：資料保留期限（商品還在或不屬於商品的 audit 永久保留；商品永久刪除時標記其 audit，5 年後由排程以系統身分刪除；超過 365 天的歷史價格每天只留一筆摘要；期限只限管理員修改並寫 audit），以及測試商品標記、一次永久刪除測試商品與資料庫管理頁只限管理員。不變更 App 版本。CYID Consumer Impact: NONE。
+
 ## 2.3.70 — 2026/12/13
 
 - CYPriceDesk `PROJECT_RULES.md` §4 新增垃圾桶例外（使用者 2026-12-13）：刪除的追蹤商品先進垃圾桶 30 天，查看、救回與立即永久刪除只限 CYID Workspace Role 為 ADMIN／SUPER_ADMIN；到期由排程永久刪除，audit 操作者記為固定系統身分；audit、共用規格設定與查價快取不刪。其他寫入仍不依 Workspace Role 區分。不變更 App 版本。CYID Consumer Impact: NONE。
