@@ -6,10 +6,12 @@ import {auditStmt} from './audit.js';
 import {normalizeKeyword} from './search.js';
 import {sanitizeAttributes, normalize} from '../public/catalog-core.js';
 import {validateLink} from '../public/core.js';
-import {PLATFORMS, buildChart, compareAll, attentionOf, dayOf, manualCounts} from '../public/compare.js';
+import {PLATFORMS, buildChart, compareAll, countedPrices, attentionOf, dayOf, listingId, manualCounts} from '../public/compare.js';
 import {classifyListing, normalizeUnit} from './grouping.js';
 import {randomRunTime, runTracked, toTracked} from './tracking-run.js';
 import {handleManual, toManual} from './manual.js';
+import {confirmedPrices, handleVariantPrices} from './variant.js';
+import {isAdmin} from './trash.js';
 
 const VERDICTS = ['same', 'other_package', 'not_same'];
 const PRICE_COLUMN = {shopee: 'my_price_shopee', momo: 'my_price_momo', coupang: 'my_price_coupang'};
@@ -46,13 +48,13 @@ function validated(body) {
     name, model, attributes: sanitizeAttributes(body.attributes), packageQuantity: quantity, packageUnit: unit,
     cywebItemNo: String(body.cywebItemNo ?? '').trim().slice(0, 40),
     keyword: normalizeKeyword(body.keyword), momoKeyword: optionalKeyword(body.momoKeyword), feebeeKeyword: optionalKeyword(body.feebeeKeyword),
-    myPrices, myUrls, active: body.active !== false
+    myPrices, myUrls, active: body.active !== false, isTest: body.isTest === true
   };
 }
 
 const toChange = row => ({platform: row.platform, at: row.at, actorName: row.actor_name, oldPrice: row.old_price, newPrice: row.new_price, note: row.note});
 export const toCandidate = row => ({runId:row.run_id, grok:row.grok_id ? {taskId:row.grok_id,status:row.grok_status,result:JSON.parse(row.grok_result)} : null, source: row.source, listingKey: row.listing_key, title: row.title, price: row.price, seller: row.seller, url: row.url, group: row.grp, parsed: JSON.parse(row.parsed_json)});
-const auditFields = p => ({name: p.name, model: p.model, attributes: p.attributes, packageQuantity: p.packageQuantity, packageUnit: p.packageUnit, cywebItemNo: p.cywebItemNo, keyword: p.keyword, momoKeyword: p.momoKeyword, feebeeKeyword: p.feebeeKeyword, myPrices: p.myPrices, myUrls: p.myUrls, active: p.active});
+const auditFields = p => ({name: p.name, model: p.model, attributes: p.attributes, packageQuantity: p.packageQuantity, packageUnit: p.packageUnit, cywebItemNo: p.cywebItemNo, keyword: p.keyword, momoKeyword: p.momoKeyword, feebeeKeyword: p.feebeeKeyword, myPrices: p.myPrices, myUrls: p.myUrls, active: p.active, isTest: p.isTest});
 
 async function getProduct(DB, id) {
   const row = await DB.prepare('SELECT * FROM tracked_products WHERE id=? AND deleted_at IS NULL').bind(id).first();
@@ -60,19 +62,13 @@ async function getProduct(DB, id) {
   return row;
 }
 
-// {platform: [price]} of the same-spec candidates of the latest check.
-const samePrices = rows => {
-  const by = {};
-  for (const r of rows) (by[r.source] ||= []).push(r.price);
-  return by;
-};
-
 async function list(DB) {
   const products = (await DB.prepare('SELECT * FROM tracked_products WHERE deleted_at IS NULL ORDER BY name, id').all()).results.map(toTracked);
   const same = new Map();
-  for (const r of (await DB.prepare("SELECT product_id, source, price FROM latest_candidates WHERE grp='same' AND price IS NOT NULL").all()).results) {
-    same.set(r.product_id, [...(same.get(r.product_id) || []), r]);
+  for (const r of (await DB.prepare("SELECT product_id, source, listing_key, price FROM latest_candidates WHERE grp='same' AND price IS NOT NULL").all()).results) {
+    same.set(r.product_id, [...(same.get(r.product_id) || []), {source: r.source, key: r.listing_key, price: r.price}]);
   }
+  const confirmed = await confirmedPrices(DB);
   const manual = new Map();
   for (const r of (await DB.prepare('SELECT * FROM manual_comparisons').all()).results) manual.set(r.product_id, [...(manual.get(r.product_id) || []), toManual(r)]);
   const pending = new Map((await DB.prepare("SELECT product_id, COUNT(*) n FROM latest_candidates WHERE grp='pending' GROUP BY product_id").all()).results.map(r => [r.product_id, r.n]));
@@ -84,7 +80,8 @@ async function list(DB) {
     SELECT * FROM history WHERE n=1`).all()).results.map(row=>[row.product_id,row]));
   const today = dayOf(new Date().toISOString());
   return products.map(p => {
-    const platforms = compareAll({myPrices: p.myPrices, pricesBy: samePrices(same.get(p.id) || []), manual: manual.get(p.id) || [], today});
+    const {pricesBy} = countedPrices(same.get(p.id) || [], confirmed.get(p.id));
+    const platforms = compareAll({myPrices: p.myPrices, pricesBy, manual: manual.get(p.id) || [], today});
     return {...p, freshness:latest.get(p.id) ?? null, platforms, attention: attentionOf(platforms), pendingCount: pending.get(p.id) || 0};
   });
 }
@@ -96,16 +93,19 @@ async function detail(DB, id) {
   const candidates = (await DB.prepare(`SELECT c.*, ${candidateCols} FROM latest_candidates c ${candidateJoin} WHERE c.product_id=? ORDER BY c.grp,c.source,c.price,c.listing_key`).bind(id).all()).results.map(toCandidate);
   const manual = (await DB.prepare('SELECT * FROM manual_comparisons WHERE product_id=? ORDER BY checked_at DESC, created_at DESC').bind(id).all()).results.map(toManual);
   const priceChanges = (await DB.prepare('SELECT * FROM my_price_changes WHERE product_id=? ORDER BY at DESC, id DESC').bind(id).all()).results.map(toChange);
-  const observations = (await DB.prepare('SELECT run_id, source, price, observed_at FROM price_observations WHERE product_id=? ORDER BY observed_at').bind(id).all()).results
-    .map(r => ({runId: r.run_id, source: r.source, at: r.observed_at, price: r.price}));
-  const sameRows = candidates.filter(c => c.group === 'same' && c.price !== null).map(c => ({source: c.source, price: c.price}));
+  const observations = (await DB.prepare('SELECT run_id, source, listing_key, price, median_price, observed_at FROM price_observations WHERE product_id=? ORDER BY observed_at').bind(id).all()).results
+    .map(r => ({runId: r.run_id, source: r.source, key: r.listing_key, at: r.observed_at, price: r.price, median: r.median_price}));
+  const confirmed = (await confirmedPrices(DB, id)).get(id) || new Map();
+  const {pricesBy, variants} = countedPrices(candidates.filter(c => c.group === 'same' && c.price !== null).map(c => ({source: c.source, key: c.listingKey, price: c.price})), confirmed);
   return {
     product,
-    platforms: compareAll({myPrices: product.myPrices, pricesBy: samePrices(sameRows), manual, today}),
-    chart: buildChart({observations, changes: priceChanges.map(c => ({platform: c.platform, at: c.at, newPrice: c.newPrice})), manual}),
+    platforms: compareAll({myPrices: product.myPrices, pricesBy, manual, today}),
+    chart: buildChart({observations, changes: priceChanges.map(c => ({platform: c.platform, at: c.at, newPrice: c.newPrice})), manual, confirmed}),
     today,
     priceChanges,
-    candidates,
+    // 第 19 項：variantPrice = 可能是規格價（不計入）；priceConfirmed = 有人確認過這個價格是真的。
+    candidates: candidates.map(c => c.group !== 'same' ? c : {...c, variantPrice: variants.has(listingId(c.source, c.listingKey)),
+      priceConfirmed: c.price !== null && confirmed.get(listingId(c.source, c.listingKey)) === c.price}),
     manual: manual.map(m => ({...m, counted: manualCounts(m, today)})),
     lastRun: run ? {startedAt: run.started_at, momoStatus: run.momo_status, feebeeStatus: run.feebee_status, trigger: run.trigger} : null
   };
@@ -122,18 +122,19 @@ export async function handleTrackingApi(request, env, url, actor) {
     if (path === '/api/tracked' && method === 'POST') {
       const body = await readBody(request);
       const input = validated(body);
+      if (input.isTest && !isAdmin(actor)) throw new ApiError(403, '只有管理員可以標記測試商品');
       const id = body.requestId ?? crypto.randomUUID();
       if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)) throw new ApiError(400,'新增識別碼無效');
       const now = new Date().toISOString();
       const nextRunAt = randomRunTime(Date.now(), 0, 7);
       const statements = [
-        DB.prepare('INSERT INTO tracked_products (id,name,model,attributes_json,package_quantity,package_unit,keyword,momo_keyword,feebee_keyword,my_price_shopee,my_price_momo,my_price_coupang,my_url_shopee,my_url_momo,my_url_coupang,cyweb_item_no,active,next_run_at,revision,created_at,created_by,updated_at,updated_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)')
+        DB.prepare('INSERT INTO tracked_products (id,name,model,attributes_json,package_quantity,package_unit,keyword,momo_keyword,feebee_keyword,my_price_shopee,my_price_momo,my_price_coupang,my_url_shopee,my_url_momo,my_url_coupang,cyweb_item_no,active,is_test,next_run_at,revision,created_at,created_by,updated_at,updated_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)')
           .bind(id, input.name, input.model, JSON.stringify(input.attributes), input.packageQuantity, input.packageUnit, input.keyword, input.momoKeyword, input.feebeeKeyword,
             input.myPrices.shopee, input.myPrices.momo, input.myPrices.coupang, input.myUrls.shopee, input.myUrls.momo, input.myUrls.coupang, input.cywebItemNo,
-            input.active ? 1 : 0, nextRunAt, now, actor.employeeId, now, actor.employeeId)
+            input.active ? 1 : 0, input.isTest ? 1 : 0, nextRunAt, now, actor.employeeId, now, actor.employeeId)
       ];
       if (body.grokDraftId) {
-        statements.unshift(DB.prepare("UPDATE grok_tasks SET status='applied' WHERE id=? AND kind='draft' AND status='done'").bind(body.grokDraftId));
+        statements.unshift(DB.prepare("UPDATE grok_tasks SET status='applied' WHERE id=? AND kind='draft' AND status='done' AND json_extract(conditions_json,'$.productId') IS NULL").bind(body.grokDraftId));
         // Abort this batch if another user has already used the same completion.
         statements.splice(1,0,DB.prepare("SELECT CASE WHEN changes()=0 THEN json('draft_conflict') ELSE 1 END"));
       }
@@ -190,6 +191,8 @@ export async function handleTrackingApi(request, env, url, actor) {
       if (!removed.meta.changes) throw new ApiError(409,'清單已更新，請重新整理');
       return json({ok:true});
     }
+    const variant = path.match(/^\/api\/tracked\/([^/]+)\/variant-prices$/);
+    if (variant) return await handleVariantPrices(request, url, DB, actor, await getProduct(DB, decodeURIComponent(variant[1])));
     const match = path.match(/^\/api\/tracked\/([^/]+)(?:\/(price|run|judgments|manual)(?:\/([^/]+))?)?$/);
     if (!match) return null;
     const id = decodeURIComponent(match[1]);
@@ -218,13 +221,23 @@ export async function handleTrackingApi(request, env, url, actor) {
       if (Number(body.revision) !== before.revision) throw conflict();
       // The selling price changes only through /price so every change is recorded.
       const input = {...validated(body), myPrices: before.myPrices};
+      // 測試商品（清單第 26 項）只有管理員能標記或取消；別人編輯時沿用原本的標記。
+      if (body.isTest === undefined) input.isTest = before.isTest;
+      else if (input.isTest !== before.isTest && !isAdmin(actor)) throw new ApiError(403, '只有管理員可以標記測試商品');
       const now = new Date().toISOString();
+      // 編輯時也能用 Grok 補完（清單第 17 項）：補完只能用一次，而且要是這件商品的補完。
+      const draft = body.grokDraftId ? [
+        DB.prepare("UPDATE grok_tasks SET status='applied' WHERE id=? AND kind='draft' AND status='done' AND json_extract(conditions_json,'$.productId')=? AND EXISTS(SELECT 1 FROM tracked_products WHERE id=? AND revision=?)")
+          .bind(body.grokDraftId, id, id, before.revision + 1),
+        DB.prepare("SELECT CASE WHEN changes()=0 THEN json('draft_conflict') ELSE 1 END")
+      ] : [];
       const [result] = await DB.batch([
-        DB.prepare('UPDATE tracked_products SET name=?,model=?,attributes_json=?,package_quantity=?,package_unit=?,keyword=?,momo_keyword=?,feebee_keyword=?,my_url_shopee=?,my_url_momo=?,my_url_coupang=?,cyweb_item_no=?,active=?,revision=revision+1,updated_at=?,updated_by=? WHERE id=? AND revision=?')
+        DB.prepare('UPDATE tracked_products SET name=?,model=?,attributes_json=?,package_quantity=?,package_unit=?,keyword=?,momo_keyword=?,feebee_keyword=?,my_url_shopee=?,my_url_momo=?,my_url_coupang=?,cyweb_item_no=?,active=?,is_test=?,revision=revision+1,updated_at=?,updated_by=? WHERE id=? AND revision=?')
           .bind(input.name, input.model, JSON.stringify(input.attributes), input.packageQuantity, input.packageUnit, input.keyword, input.momoKeyword, input.feebeeKeyword,
-            input.myUrls.shopee, input.myUrls.momo, input.myUrls.coupang, input.cywebItemNo, input.active ? 1 : 0, now, actor.employeeId, id, before.revision),
+            input.myUrls.shopee, input.myUrls.momo, input.myUrls.coupang, input.cywebItemNo, input.active ? 1 : 0, input.isTest ? 1 : 0, now, actor.employeeId, id, before.revision),
         auditStmt(DB, actor, now, 'tracked.update', id, auditFields(before), auditFields(input), true),
-        ...await regroupStatements(DB, id, input, before.revision + 1)
+        ...await regroupStatements(DB, id, input, before.revision + 1),
+        ...draft
       ]);
       if (!result.meta.changes) throw conflict();
       return json({product: toTracked(await getProduct(DB, id))});

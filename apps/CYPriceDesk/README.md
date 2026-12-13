@@ -14,7 +14,7 @@
 Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
    ├─ IDENTITY（private Service Binding）→ CYCloud Identity：SSO 兌換／resolve／logout
    ├─ DB（D1）：audit_log、manual_comparisons、search_cache、upstream_state、listing_classifications、tracked_*（見「追蹤商品」）
-   ├─ Cron（*/10 * * * *）→ scheduled()：定期查價、清除垃圾桶到期商品
+   ├─ Cron（*/10 * * * *）→ scheduled()：定期查價、清除垃圾桶到期商品、每日整理（保留期限）
    └─ CYPD_FETCHER_URL（HTTPS，HMAC 簽章）→ fetcher/（Vercel，Python）→ momo、飛比
 ```
 
@@ -27,7 +27,9 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 | `src/manual.js`、`src/pending.js` | 手動比價 CRUD（revision＋audit）；`GET /api/pending` 待確認清單 |
 | `src/search.js`、`src/fetcher-client.js` | `GET /api/search`：D1 快取、間隔、冷卻，再以簽章呼叫 fetcher |
 | `src/tracking.js`、`src/tracking-run.js`、`src/grouping.js` | 追蹤商品 API、單次查價與排程、自動分組（純函式） |
-| `src/trash.js` | 垃圾桶：管理員列出、救回、立即永久刪除；排程清除到期（30 天）商品 |
+| `src/trash.js` | 垃圾桶：管理員列出、救回、立即永久刪除、一次永久刪除全部測試商品；排程清除到期（30 天）商品；永久刪除時標記該商品的操作紀錄 |
+| `src/retention.js` | 保留期限與每日整理（操作紀錄、歷史價格摘要）、資料庫管理頁 API（只限管理員） |
+| `src/variant.js` | 可能是規格價的人工確認（`price_confirmations`） |
 | `src/classifications.js` | 人工規格分類 API（D1、全站共用、依來源隔離、寫 audit） |
 | `fetcher/` | Python 抓價服務（Vercel）：`app.py`（Vercel Flask 預設入口）、`momo.py`、`feebee.py`、`tests/` |
 | `public/tracked.js`、`public/shell.js` | 追蹤商品頁；頁面切換、使用者選單 |
@@ -35,8 +37,9 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 | `public/compare.js` | 三平台比價、差距與注意度排序、手動比價計入規則、走勢圖資料整理的唯一實作；瀏覽器與 Worker 共用 |
 | `public/core.js` | 金額與臺北時間格式、連結驗證（Worker 與瀏覽器共用） |
 | `public/app.js`、`ui.js`、`chart.js`、`candidates.js`、`pending.js` | 使用者與操作紀錄頁、共用小工具、走勢圖（原生 SVG）、候選商品與判斷、待確認頁 |
+| `public/trash.js`、`public/database.js` | 垃圾桶、資料庫管理頁（只限管理員） |
 | `public/index.html`／`styles.css` | 主畫面（PC／手機共用）、RWD |
-| `migrations/` | D1 schema（`0001` 價格紀錄、`0002` 自動查價、`0003` 追蹤商品、`0004` 改版：三平台售價、手動比價） |
+| `migrations/` | D1 schema（`0001` 價格紀錄、`0002` 自動查價、`0003` 追蹤商品、`0004` 改版：三平台售價、手動比價、…、`0007` 保留期限與測試商品） |
 | `wrangler.template.jsonc`、`scripts/render-wrangler.mjs` | 只含 `__PLACEHOLDER__` 的設定模板，與部署時由環境變數產生設定的 script |
 | `scripts/build.mjs` | 產生可供 public-package scan 的 `dist/` |
 | `tests/` | `compare.test.js`（比價與走勢圖資料規則）、`worker.test.js`（Worker＋假 IDENTITY＋node:sqlite D1 替身）、`search.test.js`、`tracking.test.js`、`ui.test.cjs`（Playwright，另備） |
@@ -65,12 +68,15 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 | `GET／PUT /api/tracked/:id` | 詳情（三平台比較、走勢圖資料、候選、手動比價、售價紀錄）／編輯（帶 `revision`，衝突 409；不能改售價） |
 | `PUT /api/tracked/:id/price` | 調整某平台售價 `{platform, price, note, revision}`，寫售價紀錄與 audit |
 | `POST /api/tracked/:id/run` | 立即查價 |
-| `GET /api/trash` | 垃圾桶（只限管理員，其他人 403）：`{days: 30, products: [{id, name, model, deletedAt, deletedBy, purgeAt, daysLeft}]}` |
+| `GET /api/trash` | 垃圾桶（只限管理員，其他人 403）：`{days: 30, products: [{id, name, model, deletedAt, deletedBy, purgeAt, daysLeft, isTest}]}` |
+| `DELETE /api/trash?test=1` | 一次永久刪除垃圾桶裡所有測試商品（只限管理員），回 `{purged}` |
 | `POST /api/trash/:id/restore` | 救回（只限管理員），恢復為只手動查價；已有相同商品時回 409 `code: DUPLICATE`，帶 `{confirmDuplicate: true}` 再送才救回 |
 | `DELETE /api/trash/:id` | 立即永久刪除（只限管理員）：商品自己的資料一起刪，操作紀錄、`listing_classifications`、`search_cache` 保留 |
 | `PUT／DELETE /api/tracked/:id/judgments` | 人工判斷 `{source, listingKey, verdict: same｜other_package｜not_same, packageQuantity, packageUnit}`／恢復 |
 | `POST /api/tracked/:id/manual`、`PUT／DELETE /api/tracked/:id/manual/:mid` | 手動比價 `{platform: shopee｜momo｜coupang｜other, seller, url, price, checkedAt(YYYY-MM-DD), note}`；修改與刪除帶 `revision` |
-| `GET /api/pending` | 所有追蹤商品的待確認候選（依商品分組）與總數（導覽徽章） |
+| `GET /api/pending` | 所有追蹤商品的待確認候選（依商品分組）與總數（導覽徽章）；不含測試商品 |
+| `PUT／DELETE /api/tracked/:id/variant-prices` | 確認「可能是規格價」的價格是真的 `{source, listingKey, runId}`（記下目前價格，價格變了要再確認）／取消確認 |
+| `GET /api/admin/database`、`PUT /api/admin/settings`、`POST /api/admin/rekey` | 資料庫管理（只限管理員）：大小、各表筆數、保留期限；整理飛比轉址連結要帶頁面上看到的 `expectedLinks`，筆數變了回 409 |
 
 新增、修改、調整售價、手動比價、判斷、設定規格、立即查價都寫 audit；排程自動查價的紀錄在 `tracked_runs`（`trigger='schedule'`），不寫 audit。
 
@@ -97,13 +103,19 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 
 ## 追蹤商品與排程
 
-**自動分組**（沿用 `catalog-core.js` 的 `parseTitle`，判斷在 `src/grouping.js`）：同規格（型號、包裝數量、單位、已設定的規格屬性都一致）進入比價；其他包裝只供參考；待確認等人工判斷；標題不含型號者為無關。人工判斷以「追蹤商品＋來源＋商品識別（momo 品號、飛比來源連結）」保存，下次查價自動套用，標題變了就回到待確認。
+**自動分組**（沿用 `catalog-core.js` 的 `parseTitle`，判斷在 `src/grouping.js`）：同規格（型號、包裝數量、單位、已設定的規格屬性都一致）進入比價；其他包裝只供參考；待確認等人工判斷；標題不含型號者為無關。人工判斷以「追蹤商品＋來源＋商品識別（momo 品號；蝦皮、酷澎從飛比連結解析出的商品編號，解析不出才用連結）」保存，下次查價自動套用，標題變了就回到待確認。
 
 **排程**：Worker Cron `*/10 * * * *`，只在臺北時間 08:00–22:00 執行，每次最多處理 1 個到期的啟用商品；每次查 momo 第 1 頁與飛比一次（有效關鍵字＝個別覆寫，否則共用關鍵字；走與 `/api/search` 同一個 `querySource`）。查完 `next_run_at` 為隨機 7–14 天後；任一來源被限制或節流則 1 小時後重試。
 
 **垃圾桶**：同一個 Cron 每次最多永久刪除 5 個進垃圾桶超過 30 天的商品（不限時段），每個商品一個 `DB.batch()`，以系統身分 `system` 記 `tracked.purge`。
 
-**儲存（不自動刪除，至少保留 5 年）**：`price_observations`（同規格每一筆，走勢圖資料來源）、`group_summaries`、`tracked_runs` 只增不刪；`latest_candidates` 每個商品只留最近一次候選清單。我的售價每次調整寫入 `my_price_changes`（含平台）。
+**儲存**：`price_observations`（同規格每一筆，走勢圖資料來源）、`group_summaries`、`tracked_runs` 只增不刪；`latest_candidates` 每個商品只留最近一次候選清單。我的售價每次調整寫入 `my_price_changes`（含平台）。
+
+**保留期限（V1.9.0，使用者 2026-12-13）**：商品還在（含垃圾桶）的操作紀錄、和商品無關的操作紀錄永久保留；商品永久刪除時標記它的紀錄（`audit_log.product_purged_at`），從那天起保留 5 年後刪除。歷史價格超過 365 天的，每件商品每個平台每天只留一筆摘要（最低價、`median_price`、`sample_count`），規格價不算進去。兩個期限在「資料庫」頁可改（`app_settings`）。同一個 Cron 在臺北時間 03:00–05:00 每次整理一批（操作紀錄最多 500 筆、最多 10 件商品），每批和一筆 `retention.run` 紀錄在同一個 `DB.batch()`。
+
+**可能是規格價**（`compare.js` 的 `variantPrices`）：同規格價格至少兩筆、某筆比中位數低 30% 以上，就不計入最低價與走勢圖；有人確認（`price_confirmations`）而且價格沒變才計入。
+
+**測試商品**（`tracked_products.is_test`，只有管理員能改）：照常查價，但只在「測試商品」篩選裡出現，不進待確認。
 
 ## 本機開發與驗證
 

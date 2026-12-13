@@ -243,3 +243,23 @@ test('沒選候選時只送這一輪還沒判讀過的（清單第 18 項）', a
   assert.equal(again.length, sent - 1);
   assert(!again.includes('M0'));
 });
+
+test('編輯時用 Grok 補完（清單第 17 項）：補完綁定這件商品，只能套用一次，也不能拿去新增', async t => {
+  const f = await setup(t);
+  const created = await f.human('POST','/api/grok-tasks',{kind:'draft',productId:f.id,condition:'補完規格',fields:{model:product.model}});
+  assert.equal(created.status,201);
+  const {id} = await created.json();
+  assert.equal(JSON.parse(f.sql.prepare('SELECT conditions_json FROM grok_tasks WHERE id=?').get(id).conditions_json).productId,f.id);
+  const listed = (await (await f.human('GET','/api/grok-tasks?kind=draft')).json());
+  assert.equal(JSON.stringify(listed).includes(f.id),true);
+  assert.equal((await f.human('POST','/api/grok-tasks',{kind:'draft',productId:'missing',condition:'x',fields:{}})).status,404);
+  await f.bot('GET',id);
+  assert.equal((await f.bot('PUT',id+'/draft',{fields:{...product,name:'3M 紙膠 補完'},evidence:{},searches:[]})).status,200);
+  assert.equal((await f.human('POST','/api/tracked',{...product,name:'不能用編輯的補完新增',grokDraftId:id})).status,409);
+  const {product:current} = await (await f.human('GET','/api/tracked/'+f.id)).json();
+  assert.equal((await f.human('PUT','/api/tracked/'+f.id,{...product,name:'3M 紙膠 補完',revision:current.revision,grokDraftId:id})).status,200);
+  assert.equal(f.sql.prepare('SELECT status FROM grok_tasks WHERE id=?').get(id).status,'applied');
+  const {product:again} = await (await f.human('GET','/api/tracked/'+f.id)).json();
+  assert.equal((await f.human('PUT','/api/tracked/'+f.id,{...product,name:'再套一次',revision:again.revision,grokDraftId:id})).status,409);
+  assert.equal(f.sql.prepare('SELECT name FROM tracked_products WHERE id=?').get(f.id).name,'3M 紙膠 補完');
+});

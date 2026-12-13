@@ -10,6 +10,11 @@ export const sendable = c => ['momo','coupang'].includes(c.source) && ['pending'
 const judgmentPath = id => `/api/tracked/${encodeURIComponent(id)}/judgments`;
 const candidatePath = (product, source, key) => `/api/tracked/${encodeURIComponent(product)}/candidates/${source}/${encodeURIComponent(key)}`;
 const priceText = price => price == null ? '—' : money(price);
+const variantPath = product => `/api/tracked/${encodeURIComponent(product)}/variant-prices`;
+// 清單第 19 項：比同規格中位數低三成以上的價格不算進最低價，人可以確認它是真的。
+const priceCell = c => priceText(c.price) + (c.variantPrice
+  ? `<small><span class="chip warning" title="比同規格中位數低三成以上，多半是多規格商品的最低選項價，不算進最低價">可能是規格價</span></small><button type="button" class="btn small" data-candidate-action="confirm-price">確認價格是真的</button>`
+  : c.priceConfirmed ? '<small><span class="chip">已確認價格</span></small>' : '');
 
 const button = (action, label) => `<button type="button" class="btn small" data-candidate-action="${action}">${label}</button>`;
 function candidateActions(c) {
@@ -22,7 +27,7 @@ function candidateActions(c) {
     const manual = Object.entries(verdicts)
       .filter(([v]) => v!=='insufficient' && !(v==='same' && c.group==='same') && !(v==='other_package' && c.group==='other'))
       .map(([value,label]) => button(value,label)).join('');
-    options = (review ? button('correct','修正並採用')+button('recheck','請 Grok 再查') : '')+manual;
+    options = (review ? button('correct','修正並採用')+button('recheck','請 Grok 再查') : '')+manual+(c.priceConfirmed ? button('unconfirm-price','取消價格確認') : '');
   }
   const primary = approve ? '<button type="button" class="btn primary small" data-candidate-action="approve">同意</button>' : '';
   // 不相關的候選也能改判（清單第 13 項）：選單直接寫「改判」，讓人知道可以拉回來。
@@ -55,7 +60,7 @@ export const candidateTable = (rows, productId) => `<div class="table-wrap"><tab
     <td class="candidate-title"><div class="candidate-merchant">${tag(c.source)}${c.seller ? `<small>${esc(c.seller)}</small>` : ''}</div>
       <a href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">${esc(c.title)}</a>
       ${c.parsed.reason ? `<small class="candidate-reason">${esc(c.parsed.reason)}</small>` : ''}</td>
-    <td class="num candidate-price">${priceText(c.price)}</td>
+    <td class="num candidate-price">${priceCell(c)}</td>
     <td class="candidate-result">${resultHtml(c.grok)}</td>
     <td class="candidate-operation">${candidateActions(c)}</td></tr>`).join('')}</tbody></table></div>`;
 
@@ -340,11 +345,13 @@ export function bindJudging(root, onDone) {
       if (menu) menu.open = false;
       if (action === 'delete' || action === 'recheck') return openCandidateAction(context, action);
       if (action === 'correct' || action === 'other_package') return openJudgment(context, action === 'correct');
-      if (action === 'approve') await api('POST', itemPath(c) + '/approve');
+      if (action === 'confirm-price') await api('PUT', variantPath(product), {source:c.source, listingKey:c.listingKey, runId:c.runId});
+      else if (action === 'unconfirm-price') await api('DELETE', variantPath(product) + `?source=${c.source}&listingKey=${encodeURIComponent(c.listingKey)}`);
+      else if (action === 'approve') await api('POST', itemPath(c) + '/approve');
       else if (action === 'restore') await api('DELETE', judgmentPath(product) + `?source=${c.source}&listingKey=${encodeURIComponent(c.listingKey)}&runId=${encodeURIComponent(c.runId)}`);
       else await api('PUT', judgmentPath(product), {source:c.source, listingKey:c.listingKey, runId:c.runId, verdict:action});
       await onDone();
-      toast(action === 'restore' ? '已恢復' : '已記錄判斷');
+      toast(action === 'restore' ? '已恢復' : action === 'confirm-price' ? '已確認價格，這筆會算進最低價' : action === 'unconfirm-price' ? '已取消價格確認' : '已記錄判斷');
     } catch (error) {
       toast(error.message);
       if (error.status===409 && box) await check();

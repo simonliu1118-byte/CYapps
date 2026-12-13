@@ -7,6 +7,7 @@ import {handleClassificationsApi} from './classifications.js';
 import {handleTrackingApi} from './tracking.js';
 import {runScheduled} from './tracking-run.js';
 import {handleTrashApi, isAdmin, purgeExpired} from './trash.js';
+import {handleAdminApi, runRetention} from './retention.js';
 
 import {handleGrokApi} from './grok-api.js';
 import {handleGrokTasks} from './grok-tasks.js';
@@ -54,13 +55,15 @@ export default {
       || await handleClassificationsApi(request, env, url, principal)
       || await handleTrackingApi(request, env, url, principal)
       || await handleTrashApi(request, env, url, principal)
+      || await handleAdminApi(request, env, url, principal)
       || await handlePendingApi(request, env, url);
     return response || json({error: '找不到此功能'}, 404);
   },
 
-  // Cron */10: runs at most one due tracked product (see tracking-run.js) and empties expired trash (see trash.js).
+  // Cron */10: runs at most one due tracked product (see tracking-run.js), empties expired trash (see trash.js) and,
+  // 03:00-05:00 Taipei, removes expired audit rows and folds old price history into daily summaries (see retention.js).
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(Promise.all([runScheduled(env), purgeExpired(env)]));
+    ctx.waitUntil(Promise.all([runScheduled(env), purgeExpired(env), runRetention(env)]));
   }
 };
 

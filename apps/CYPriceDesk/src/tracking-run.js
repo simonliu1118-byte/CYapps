@@ -2,7 +2,7 @@ import {ApiError} from './http.js';
 // One price check of a tracked product, and the scheduled entry point (WO-1.3.0 §2.6, §2.7; keywords per WO-1.4.0 §2.3).
 import {querySource} from './search.js';
 import {classifyListing} from './grouping.js';
-import {calcStats, uniqueListings} from '../public/catalog-core.js';
+import {calcStats, listingKeyOf, uniqueListings} from '../public/catalog-core.js';
 import {auditStmt} from './audit.js';
 import {fetcherConfigured} from './fetcher-client.js';
 
@@ -17,7 +17,7 @@ export const toTracked = row => ({
   keyword: row.keyword, momoKeyword: row.momo_keyword, feebeeKeyword: row.feebee_keyword,
   myPrices: {shopee: row.my_price_shopee, momo: row.my_price_momo, coupang: row.my_price_coupang},
   myUrls: {shopee: row.my_url_shopee, momo: row.my_url_momo, coupang: row.my_url_coupang},
-  active: Boolean(row.active), nextRunAt: row.next_run_at, lastRunAt: row.last_run_at, revision: row.revision
+  active: Boolean(row.active), nextRunAt: row.next_run_at, lastRunAt: row.last_run_at, revision: row.revision, isTest: Boolean(row.is_test)
 });
 
 // An override wins; otherwise the shared keyword is used. shopee and coupang share the Feebee query.
@@ -38,7 +38,7 @@ export const inRunWindow = now => {
 
 const listingsOf = (source, result) => result.results.map(r => source === 'momo'
   ? {source, key: r.code, title: r.title, price: r.price, url: r.url, seller: ''}
-  : {source, key: r.url, title: r.title, price: r.price, url: r.url, seller: r.seller || r.merchant || ''});
+  : {source, key: listingKeyOf(source, r.url), title: r.title, price: r.price, url: r.url, seller: r.seller || r.merchant || ''});
 
 const summaryOf = (key, label, prices) => {
   const stats = calcStats(prices);

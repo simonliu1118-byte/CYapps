@@ -12,6 +12,12 @@ async function createTask(env,actor,data) {
     if (!data.condition?.trim?.()) throw new ApiError(400,'請輸入商品條件');
     const fields=Object.fromEntries(draftFields.map(k=>[k,data.fields?.[k]??'']));
     snapshot={condition:data.condition,fields};
+    // 編輯視窗的補完（清單第 17 項）記下是哪件商品，存檔時只能套用到這件商品。
+    if (data.productId) {
+      const product=await db.prepare('SELECT id FROM tracked_products WHERE id=? AND deleted_at IS NULL').bind(data.productId).first();
+      if(!product) throw new ApiError(404,'找不到商品');
+      snapshot.productId=product.id;
+    }
   } else if(data.kind==='judge') {
     const product=await db.prepare('SELECT * FROM tracked_products WHERE id=? AND deleted_at IS NULL').bind(data.productId).first();
     if(!product) throw new ApiError(404,'找不到商品');
@@ -51,6 +57,7 @@ export async function handleGrokTasks(req,env,url,actor) {
       const params = productId ? [productId] : [];
       const tasks=(await db.prepare(`SELECT t.id,t.kind,t.status,t.product_id AS productId,t.updated_at AS updatedAt,t.created_at AS createdAt,t.error,
         t.platform_status_json AS platforms, COALESCE(json_extract(t.draft_json,'$.fields.name'),json_extract(t.conditions_json,'$.condition')) AS label,
+        json_extract(t.conditions_json,'$.productId') AS editProductId,
         EXISTS(SELECT 1 FROM grok_questions q WHERE q.task_id=t.id AND q.answer IS NULL) AS hasQuestions,
         (SELECT count(*) FROM grok_task_items i WHERE i.task_id=t.id AND i.status<>'waiting') AS answeredCount,
         (SELECT count(*) FROM grok_task_items i WHERE i.task_id=t.id) AS itemCount
