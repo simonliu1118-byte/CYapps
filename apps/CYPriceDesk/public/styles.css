@@ -181,8 +181,6 @@ dialog::backdrop { background: var(--backdrop); }
 .is-excluded td { color: var(--text-subtle); }
 .data-table tr.others-row td { background: var(--surface-muted); }
 .trash-tests { margin-bottom: 12px; }
-.db-size { margin-bottom: 12px; }
-.db-size strong { font-size: var(--fs-lg); margin-right: 8px; }
 .data-table.wide { min-width: 760px; }
 .data-table td a { overflow-wrap: anywhere; }
 
@@ -347,12 +345,9 @@ dialog::backdrop { background: var(--backdrop); }
   .tracked-table tbody td.num { text-align: left; }
 }
 
-.pager,.pending-link {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.pager {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .pager {margin:12px 0}
-.pager button, .pending-link {padding:8px 12px}
-.pending-link {text-decoration:none;color:var(--text)}
-.pending-link span {color:var(--accent)}
-.pending-link small {color:var(--text-muted)}
+.pager button {padding:8px 12px}
 .mobile-detail {display:none}
 #review-pane .candidate-table {min-width:0}
 #review-pane .candidate-table thead {display:none}
@@ -437,4 +432,47 @@ dialog::backdrop { background: var(--backdrop); }
 @media (max-width: 820px) {
   .account-trigger { padding: 3px; border-color: transparent; }
   .account-trigger .account-name, .account-trigger .account-caret { display: none; }
+}
+
+/* 資料庫頁（V1.10.5，使用者 2026-12-13 核准的設計稿）：用量一張卡（大小、總筆數、追蹤商品、1 GB 提醒線），
+   資料表分四組兩欄（手機一欄），每列有保留多久，0 筆的列變灰 */
+.db-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.db-stats > div { display: grid; gap: 2px; min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-muted); }
+.db-stats span, .db-stats small { color: var(--text-muted); font-size: var(--fs-xs); }
+.db-stats strong { font-size: var(--fs-xl); font-variant-numeric: tabular-nums; }
+.db-meter { height: 8px; border-radius: 999px; background: var(--surface-sunken); overflow: hidden; }
+.db-meter-bar { height: 100%; border-radius: 999px; background: var(--accent); }
+.db-meter-bar.near { background: var(--warning); }
+.db-meter-bar.over { background: var(--danger); }
+.db-meter-scale { display: flex; justify-content: space-between; margin: 4px 0 10px; color: var(--text-muted); font-size: var(--fs-xs); }
+.db-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.db-table td:last-child { white-space: nowrap; }
+@media (max-width: 820px) {
+  .db-groups { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 680px) {
+  .db-stats { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .db-stats > div { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; }
+  .db-stats small { grid-column: 1 / -1; }
+  .db-table td:last-child { white-space: normal; }
+}
+
+/* 待確認頁（V1.10.5，使用者 2026-12-13 核准的設計稿）：一張表，分蝦皮／momo／酷澎筆數，整列可點；手機一件一張卡片 */
+.pending-name small { margin-top: 2px; }
+.pending-src-label { display: none; }
+.pending-table .pending-go { width: 1%; text-align: right; }
+.pending-table .pending-time { white-space: nowrap; color: var(--text-muted); font-size: var(--fs-sm); }
+@media (max-width: 680px) {
+  .pending-table, .pending-table tbody { display: block; }
+  .pending-table thead { display: none; }
+  .pending-table tbody tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 8px; padding: 12px; border-bottom: 1px solid var(--border); }
+  .pending-table tbody td { width: auto; min-width: 0; border: 0; padding: 0; text-align: left; }
+  .pending-table .pending-name { grid-column: 1 / 3; }
+  .pending-table .pending-total { grid-area: 1 / 3; text-align: right; }
+  .pending-table .pending-src { display: flex; align-items: center; gap: 6px; }
+  .pending-src-label { display: inline-flex; }
+  .pending-table .pending-time { grid-column: 1 / -1; }
+  .pending-table .pending-time::before { content: attr(data-mobile-label) " "; }
+  .pending-table .pending-go { grid-column: 1 / -1; width: auto; }
+  .pending-table .pending-go .btn { width: 100%; }
 }

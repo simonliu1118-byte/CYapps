@@ -12,6 +12,7 @@ export async function handlePendingApi(request, env, url) {
   }
   if (url.searchParams.get('view')==='groups') {
     const products=(await env.DB.prepare(`SELECT p.id,p.name,p.model,COUNT(*) AS count,
+      SUM(c.source='shopee') AS shopee,SUM(c.source='momo') AS momo,SUM(c.source='coupang') AS coupang,
       MIN((SELECT started_at FROM tracked_runs WHERE id=c.run_id)) AS oldest
       ${fromPending} GROUP BY p.id ORDER BY oldest,p.name,p.id`).all()).results;
     return json({products,count:products.reduce((sum,p)=>sum+p.count,0)});
