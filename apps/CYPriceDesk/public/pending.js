@@ -1,7 +1,28 @@
-import {$, api, esc, setBadge} from './ui.js';
+import {$, api, esc, setBadge, tag} from './ui.js';
+import {PLATFORMS} from './compare.js';
 import {displayTime} from './core.js';
 import {candidateTable, bindJudging, candidateTasks, refreshCandidateTasks, sendable} from './candidates.js';
 
+// 待確認頁（使用者 2026-12-13 核准的設計稿）：一張表，一列一件商品，分蝦皮／momo／酷澎筆數；手機是一件一張卡片。
+// 排序照舊：這輪查價最久的在最前面。
+const platformCount=n=>n?String(n):'<span class="muted">0</span>';
+function pendingView(data) {
+  if (!data.products.length) return '<div class="panel"><p class="muted">沒有待確認的商品</p></div>';
+  const rows=data.products.map(p=>{
+    const href=`#tracked/review/${esc(p.id)}`;
+    return `<tr class="clickable" data-href="${href}">
+      <td class="pending-name"><strong>${esc(p.name)}</strong><small>${p.model?`型號 ${esc(p.model)}`:'沒有型號'}</small></td>
+      ${PLATFORMS.map(s=>`<td class="num pending-src"><span class="pending-src-label">${tag(s)}</span>${platformCount(p[s])}</td>`).join('')}
+      <td class="num pending-total"><span class="chip warning">${p.count} 筆</span></td>
+      <td class="pending-time" data-mobile-label="這輪查價">${p.oldest?esc(displayTime(p.oldest)):'—'}</td>
+      <td class="pending-go"><a class="btn small primary" href="${href}">開始確認 ›</a></td></tr>`;
+  }).join('');
+  return `<section class="panel"><div class="panel-head"><h2>${data.products.length} 件商品，共 ${data.count} 筆要確認</h2></div>
+    <div class="table-wrap"><table class="data-table pending-table"><thead><tr><th>商品</th>
+      ${PLATFORMS.map(s=>`<th class="num">${tag(s)}</th>`).join('')}<th class="num">合計</th><th>這輪查價</th><th aria-label="確認"></th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+    <p class="footnote">查價最久的排在最前面。</p></section>`;
+}
 const list=$('pending-list'), pane=$('review-pane');
 let currentProduct='', position=0, request=0;
 export async function loadPending() {
@@ -9,14 +30,16 @@ export async function loadPending() {
   try {
     const data=await api('GET','/api/pending?view='+(show?'groups':'count'));
     setBadge(data.count);
-    if (show && location.hash==='#pending') list.innerHTML=data.products.map(p=>
-      `<a class="panel pending-link" href="#tracked/review/${esc(p.id)}"><strong>${esc(p.name)}</strong> ${esc(p.model)}
-      <span>待確認 ${p.count} 筆 ›</span><small>本輪查價 ${p.oldest?esc(displayTime(p.oldest)):'—'}</small></a>`).join('') || '<p>沒有待確認的商品</p>';
+    if (show && location.hash==='#pending') list.innerHTML=pendingView(data);
   } catch(error) {
     if(show) list.innerHTML=`<p role="alert">${esc(error.message)} <button data-retry>重試</button></p>`;
   }
 }
-list.onclick=e=>{if(e.target.closest('[data-retry]'))loadPending();};
+list.onclick=e=>{
+  if(e.target.closest('[data-retry]'))return loadPending();
+  const row=e.target.closest('tr[data-href]');
+  if(row&&!e.target.closest('a,button'))location.hash=row.dataset.href;
+};
 async function loadReview() {
   const hash=location.hash, token=++request;
   if (!hash.startsWith('#tracked/review/')) return;
