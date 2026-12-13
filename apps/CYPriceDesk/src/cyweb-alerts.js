@@ -11,7 +11,8 @@ import {list} from './tracking.js';
 const notifier = env => env.CYWEB_NOTIFY && typeof env.CYWEB_NOTIFY.replaceAlerts === 'function' ? env.CYWEB_NOTIFY : null;
 
 async function signatureOf(platforms) {
-  const text = PLATFORMS.filter(p => platforms[p].warn).map(p => `${p}:${platforms[p].median}`).join('|');
+  // 「含換算」的中位數另外標（使用者 2026-12-13），改成或改回同規格比價時算新的一次提醒。
+  const text = PLATFORMS.filter(p => platforms[p].warn).map(p => `${p}:${platforms[p].median}${platforms[p].convertedCount ? `:c${platforms[p].convertedCount}` : ''}`).join('|');
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
   return [...digest.slice(0, 12)].map(b => b.toString(16).padStart(2, '0')).join('');
 }

@@ -1,7 +1,8 @@
 import {ApiError} from './http.js';
 // One price check of a tracked product, and the scheduled entry point (WO-1.3.0 §2.6, §2.7; keywords per WO-1.4.0 §2.3).
 import {querySource} from './search.js';
-import {classifyListing} from './grouping.js';
+import {classifyListing, judgmentOf, parsedOf} from './grouping.js';
+import {isOwnStore, ownStores} from './own-stores.js';
 import {calcStats, listingKeyOf, uniqueListings} from '../public/catalog-core.js';
 import {auditStmt} from './audit.js';
 import {fetcherConfigured} from './fetcher-client.js';
@@ -60,7 +61,8 @@ export async function runTracked(env, productRow, trigger, {actor = null, now = 
   const product = toTracked(productRow);
   const started = new Date().toISOString();
   const judgments = new Map((await DB.prepare('SELECT * FROM listing_judgments WHERE product_id=?').bind(product.id).all()).results
-    .map(j => [`${j.source}\u001f${j.listing_key}`, {verdict: j.verdict, packageQuantity: j.package_quantity, packageUnit: j.package_unit, titleSnapshot: j.title_snapshot}]));
+    .map(j => [`${j.source}\u001f${j.listing_key}`, judgmentOf(j)]));
+  const stores = await ownStores(DB);
 
   // Our own CY Web price at this check: refresh the cache and keep a snapshot copy with the run (CY Web stays the source).
   // Read first, because a platform whose 網路價 is blank or 0 is not compared, so it is not checked either (使用者 2026-12-13).
@@ -92,7 +94,10 @@ export async function runTracked(env, productRow, trigger, {actor = null, now = 
   for (const source of sources) {
     // The same listing can come back twice under different links (清單第 2 項); keep the first.
     for (const listing of uniqueListings(listingsOf(source, usable[source]))) {
+      // 自家賣場不列入候選、也不比價（使用者 2026-12-13）：名單上的賣場，或人標成自家賣場的那一筆。
+      if (isOwnStore(stores, source, listing.seller)) continue;
       const c = classifyListing(product, listing.title, judgments.get(`${source}\u001f${listing.key}`));
+      if (c.group === 'own') continue;
       candidates.push({...listing, ...c});
     }
   }
@@ -118,7 +123,7 @@ export async function runTracked(env, productRow, trigger, {actor = null, now = 
     // Replaced by this check's candidates; a platform that is not compared any more leaves 待確認 too.
     ...[...sources, ...PLATFORM_SOURCES.filter(p => !compared[p])].map(source => DB.prepare('DELETE FROM latest_candidates WHERE product_id=? AND source=?').bind(product.id, source)),
     ...candidates.map(c => DB.prepare('INSERT OR REPLACE INTO latest_candidates (product_id,source,listing_key,title,price,seller,url,grp,parsed_json,run_id) VALUES (?,?,?,?,?,?,?,?,?,?)')
-      .bind(product.id, c.source, c.key, c.title, c.price, c.seller, c.url, c.group, JSON.stringify({...c.parsed, quantity: c.quantity, unit: c.unit, reason: c.reason}),runId)),
+      .bind(product.id, c.source, c.key, c.title, c.price, c.seller, c.url, c.group, JSON.stringify(parsedOf(c)),runId)),
     ...priced('same').map(c => DB.prepare('INSERT INTO price_observations (run_id,product_id,source,listing_key,seller,title,price,url,observed_at) VALUES (?,?,?,?,?,?,?,?,?)')
       .bind(runId, product.id, c.source, c.key, c.seller, c.title, c.price, c.url, observedAt)),
     ...summaries.map(s => DB.prepare('INSERT INTO group_summaries (run_id,product_id,group_key,label,count,min_price,median_price,max_price) VALUES (?,?,?,?,?,?,?,?)')

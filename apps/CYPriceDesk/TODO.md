@@ -9,6 +9,11 @@
 
 ## 待辦
 
+### V1.12.0 自家賣場與換算（2026-12-14）
+
+- [ ] 合併、部署（migration `0009`）；部署後在正式站用 A00194 走一遍：酷澎 $130 那筆標成自家賣場、蝦皮多規格候選逐筆判斷，看平台卡的「含換算」與中位數；手機寬度。
+- [ ] CY Web 鈴鐺要不要也標「含換算」：需改 CY Web（目前只收品號與雜湊）。
+
 ### V1.11.0 CY Web 連動第二階段：通知（2026-12-14）
 
 - [ ] 審查兩個 PR：chihyuan-web V0.33.29（`PriceDeskNotifier`、鈴鐺、migration `0103`）、本 repo V1.11.0（`CYWEB_NOTIFY`），以及 governance PR（`PROJECT_RULES.md` 加 `CYWEB_NOTIFY`）。

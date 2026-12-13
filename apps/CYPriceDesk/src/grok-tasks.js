@@ -124,7 +124,7 @@ export async function handleGrokTasks(req,env,url,actor) {
       if(op==='approve') {
         const result=JSON.parse(item.result_json);
         return await writeJudgment(db,actor,t.product_id,'PUT',{source:a,listingKey:b,verdict:result.verdict,
-          packageQuantity:result.spec.packageQuantity,packageUnit:result.spec.packageUnit,price:result.price,grokTaskId:id},item.result_json);
+          packageQuantity:result.spec.packageQuantity,packageUnit:result.spec.packageUnit,boxCount:result.spec.boxCount,contentQuantity:result.spec.contentQuantity,price:result.price,grokTaskId:id},item.result_json);
       }
       if(op==='recheck') {
         if (!configured(env)) throw new ApiError(503,'Grok 尚未設定');

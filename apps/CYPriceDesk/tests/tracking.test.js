@@ -332,7 +332,8 @@ test('立即查價：分組、儲存方式 B；判斷下次查價自動套用；
   assert.equal((await a.call('PUT', `/api/tracked/${id}/judgments`, {source: 'momo', listingKey: 'nope', verdict: 'same'})).status, 404);
   assert.equal((await groups()).A5, 'excluded');
   const listed = (await (await a.call('GET', '/api/tracked')).json()).products[0];
-  assert.deepEqual([listed.platforms.momo.count, listed.platforms.momo.min, listed.pendingCount], [2, 250, 0]);
+  // 同規格只剩 2 筆（不到 3 筆），其他包裝 6 入 $140 換算成 12 入 $280 一起算（V1.12.0）。
+  assert.deepEqual([listed.platforms.momo.count, listed.platforms.momo.convertedCount, listed.platforms.momo.min, listed.pendingCount], [3, 1, 250, 0]);
 
   // Next run: the judgments apply without asking again; A3's title changes, so it is pending again.
   a.open();

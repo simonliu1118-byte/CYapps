@@ -1,7 +1,7 @@
 // Pure comparison rules shared by the Worker and the browser (WO-1.4.0 §2.4, §2.7): per-platform comparison of own price
 // against the market, attention ordering, manual comparison window, and the data behind the trend chart.
-import {calcStats} from './catalog-core.js';
-import {localTime} from './core.js';
+import {calcStats, parseTitle} from './catalog-core.js';
+import {localTime, money} from './core.js';
 
 export const PLATFORMS = ['shopee', 'momo', 'coupang'];
 export const PLATFORM_LABEL = {shopee: '蝦皮', momo: 'momo', coupang: '酷澎', other: '其他'};
@@ -46,19 +46,75 @@ export function countedPrices(rows, confirmed) {
   return {pricesBy, variants};
 }
 
-// prices: same-spec prices from the latest check of this platform; manual: this platform's manual comparisons.
-// manualDay is the date of the manual comparison that gives the lowest price, when no checked price is as low (清單第 23 項).
-export function comparePlatform({mine, prices, manual, today}) {
-  const counted = manual.filter(r => manualCounts(r, today));
-  const stats = calcStats([...prices, ...counted.map(r => r.price)]);
-  const gap = gapOf(mine, stats?.median);
-  const fromManual = stats && !prices.some(p => p <= stats.min) ? counted.filter(r => r.price === stats.min).map(r => r.checkedAt).sort().at(-1) : null;
-  return {mine: mine ?? null, min: stats?.min ?? null, median: stats?.median ?? null, count: stats?.count ?? 0, gap, warn: isWarn(gap), manualDay: fromManual ?? null};
+// 換算價（使用者 2026-12-13）：一個平台同規格不到 3 筆（含 30 天內的手動比價）時，把其他包裝換算成我們的規格一起算
+// 中位數，例如 2 盒 $180 算每盒 $90、100 片 $59 算 200 片 $118。大包裝不另外打折，直接平均。換算筆數另外標示。
+export const MIN_SAME = 3;
+const CONTENT_KEYS = ['入數', '片數', '內容量'];
+const unitOf = unit => parseTitle(`1${unit ?? ''}`).unit || String(unit ?? '').trim();
+// 每個包裝裡有多少（例如 1 盒 200 片的「200 片」），取自規格屬性「入數」；label 保留原本寫的單位（片）。
+export function contentOf(product) {
+  for (const key of CONTENT_KEYS) {
+    const raw = String(product.attributes?.[key] ?? '').trim();
+    const m = raw.match(/^(\d+(?:\.\d+)?)\s*(\S+)$/);
+    if (!m) continue;
+    const quantity = Number(m[1]), unit = unitOf(m[2]);
+    if (quantity > 0 && unit) return {quantity, unit, label: m[2]};
+  }
+  return null;
+}
+// c: an other-package listing {price, quantity, unit, boxCount, contentQuantity} (quantity/unit = its package as judged).
+// boxCount = 幾盒（我們的包裝單位）, contentQuantity = 每盒幾片. Without them, a package in our unit counts as that many of
+// ours, and a package in our content unit (片) as one box of that much. Returns null when it cannot be converted.
+export function conversionOf(product, c) {
+  if (c.price === null || c.price === undefined || !(c.price > 0)) return null;
+  const ours = contentOf(product), packUnit = unitOf(product.packageUnit), unit = unitOf(c.unit);
+  let boxes = c.boxCount > 0 ? c.boxCount : null, content = c.contentQuantity > 0 ? c.contentQuantity : null;
+  if (!boxes) {
+    if (unit && unit === packUnit && c.quantity > 0) boxes = c.quantity;
+    else if (ours && unit === ours.unit && c.quantity > 0) { boxes = 1; content ??= c.quantity; }
+    else return null;
+  }
+  const factor = ours && content ? product.packageQuantity * ours.quantity / (boxes * content) : product.packageQuantity / boxes;
+  if (!Number.isFinite(factor) || !(factor > 0)) return null;
+  return {boxes, content: content ?? ours?.quantity ?? null, packUnit, contentLabel: ours?.label ?? '', price: Math.round(c.price * factor)};
+}
+// 「2 盒×200 片 $180 → 每盒 $90」
+export function conversionLabel(product, conv, original) {
+  const unit = conv.contentLabel;
+  const spec = conv.boxes !== 1 || conv.content === null || !unit
+    ? `${conv.boxes} ${conv.packUnit}${conv.content !== null && unit ? `×${conv.content} ${unit}` : ''}` : `${conv.content} ${unit}`;
+  const target = product.packageQuantity === 1 ? `每${conv.packUnit}` : `${product.packageQuantity} ${conv.packUnit}`;
+  return `${spec} ${dollars(original)} → ${target} ${dollars(conv.price)}`;
+}
+// 換算標示用短寫：整數不帶小數（$180），其他照常。
+const dollars = v => Number.isInteger(v) ? `$${v.toLocaleString('en-US')}` : money(v);
+// rows: other-package candidates [{source, price, quantity, unit, boxCount, contentQuantity}] → {platform: [converted price]}.
+export function convertedPrices(product, rows) {
+  const by = {};
+  for (const r of rows) {
+    const conv = conversionOf(product, r);
+    if (conv && PLATFORMS.includes(r.source)) (by[r.source] ||= []).push(conv.price);
+  }
+  return by;
 }
 
-// myPrices: {shopee, momo, coupang}; pricesBy: {platform: [price]}; manual: all manual comparisons of the product.
-export const compareAll = ({myPrices, pricesBy, manual, today}) => Object.fromEntries(PLATFORMS.map(p => [p,
-  comparePlatform({mine: myPrices[p], prices: pricesBy[p] || [], manual: manual.filter(r => r.platform === p), today})]));
+// prices: same-spec prices from the latest check of this platform; manual: this platform's manual comparisons;
+// converted: converted other-package prices, used only when there are fewer than MIN_SAME same-spec prices.
+// manualDay is the date of the manual comparison that gives the lowest price, when no checked price is as low (清單第 23 項).
+export function comparePlatform({mine, prices, converted = [], manual, today}) {
+  const counted = manual.filter(r => manualCounts(r, today));
+  const sameCount = prices.length + counted.length;
+  const used = sameCount < MIN_SAME ? converted : [];
+  const stats = calcStats([...prices, ...used, ...counted.map(r => r.price)]);
+  const gap = gapOf(mine, stats?.median);
+  const fromManual = stats && ![...prices, ...used].some(p => p <= stats.min) ? counted.filter(r => r.price === stats.min).map(r => r.checkedAt).sort().at(-1) : null;
+  return {mine: mine ?? null, min: stats?.min ?? null, median: stats?.median ?? null, count: stats?.count ?? 0, convertedCount: used.length,
+    gap, warn: isWarn(gap), manualDay: fromManual ?? null};
+}
+
+// myPrices: {shopee, momo, coupang}; pricesBy / convertedBy: {platform: [price]}; manual: all manual comparisons of the product.
+export const compareAll = ({myPrices, pricesBy, convertedBy = {}, manual, today}) => Object.fromEntries(PLATFORMS.map(p => [p,
+  comparePlatform({mine: myPrices[p], prices: pricesBy[p] || [], converted: convertedBy[p] || [], manual: manual.filter(r => r.platform === p), today})]));
 
 // Largest positive gap over the three platforms (0 when none is above the market).
 export const attentionOf = platforms => Math.max(0, ...PLATFORMS.map(p => platforms[p].gap ?? 0));

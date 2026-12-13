@@ -35,7 +35,7 @@ test('單一平台比較：同規格價格與有效手動比價合併取最低�
   assert.equal(comparePlatform({mine: 130, prices: [80, 99, 120], manual: [], today: TODAY}).warn, true);
   const noPrice = comparePlatform({mine: null, prices: [259], manual: [], today: TODAY});
   assert.deepEqual([noPrice.mine, noPrice.min, noPrice.gap, noPrice.warn], [null, 259, null, false]);
-  assert.deepEqual(comparePlatform({mine: 300, prices: [], manual: [], today: TODAY}), {mine: 300, min: null, median: null, count: 0, gap: null, warn: false, manualDay: null});
+  assert.deepEqual(comparePlatform({mine: 300, prices: [], manual: [], today: TODAY}), {mine: 300, min: null, median: null, count: 0, convertedCount: 0, gap: null, warn: false, manualDay: null});
 });
 
 test('三平台各自比較，手動比價只計入自己的平台', () => {

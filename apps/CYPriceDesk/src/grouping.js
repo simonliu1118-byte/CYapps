@@ -5,21 +5,32 @@ import {parseTitle, normalize} from '../public/catalog-core.js';
 // Unit aliases (卷→捲, PCS→入 ...) come from parseTitle, so a typed unit is normalised the same way.
 export const normalizeUnit = unit => parseTitle(`1${unit}`).unit || normalize(unit);
 
+// A listing_judgments row as classifyListing takes it.
+export const judgmentOf = j => ({verdict: j.verdict, packageQuantity: j.package_quantity, packageUnit: j.package_unit,
+  boxCount: j.box_count ?? null, contentQuantity: j.content_quantity ?? null, titleSnapshot: j.title_snapshot});
+// What latest_candidates.parsed_json keeps of a classifyListing result (box / content feed the conversion in compare.js).
+export const parsedOf = r => ({...r.parsed, quantity: r.quantity, unit: r.unit, reason: r.reason,
+  ...(r.boxCount ? {boxCount: r.boxCount} : {}), ...(r.contentQuantity ? {contentQuantity: r.contentQuantity} : {})});
+
 const squash = value => normalize(value).replace(/\s+/g, '').toUpperCase();
 const escapeRegExp = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // tracked: {model, attributes, packageQuantity, packageUnit}
-// judgment (optional): {verdict, packageQuantity, packageUnit, titleSnapshot}
-// Returns {group: same|other|pending|unrelated|excluded, quantity, unit, reason, parsed}.
+// judgment (optional): {verdict, packageQuantity, packageUnit, boxCount, contentQuantity, titleSnapshot}
+// Returns {group: same|other|pending|unrelated|excluded|own, quantity, unit, reason, parsed, boxCount, contentQuantity}.
+// own = 自家賣場 (使用者 2026-12-13): never listed as a candidate and never compared; the caller leaves it out.
 export function classifyListing(tracked, title, judgment) {
   const parsed = parseTitle(title);
   const result = (group, reason = '', quantity = parsed.quantity, unit = parsed.unit) => ({group, quantity, unit, reason, parsed});
 
+  // 自家賣場 holds whatever the title becomes: it is our own listing.
+  if (judgment?.verdict === 'own') return result('own');
   if (judgment) {
     if (judgment.titleSnapshot !== title) return result('pending', '標題已變更，請重新確認');
     if (judgment.verdict === 'not_same') return result('excluded');
     if (judgment.verdict === 'same') return result('same', '人工確認', tracked.packageQuantity, normalizeUnit(tracked.packageUnit));
-    return result('other', '人工確認', judgment.packageQuantity, judgment.packageUnit);
+    return {...result('other', '人工確認', judgment.packageQuantity, judgment.packageUnit),
+      boxCount: judgment.boxCount ?? null, contentQuantity: judgment.contentQuantity ?? null};
   }
 
   // Without a model, or when the title names no model at all (many shops leave it out), the listing may still be the same

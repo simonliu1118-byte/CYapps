@@ -476,3 +476,11 @@ dialog::backdrop { background: var(--backdrop); }
   .pending-table .pending-go { grid-column: 1 / -1; width: auto; }
   .pending-table .pending-go .btn { width: 100%; }
 }
+
+/* V1.12.0 換算與自家賣場（使用者 2026-12-13） */
+.candidate-price .conversion{display:block;color:var(--text-muted);font-size:var(--fs-xs);line-height:1.4;white-space:normal;text-align:right}
+.own-listings{margin-top:12px;font-size:13px}
+.own-listings summary{cursor:pointer;color:var(--text-muted)}
+.own-listings ul,.own-store-list{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}
+.own-listings li,.own-store-list li{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+#own-stores-list{margin-bottom:12px}
