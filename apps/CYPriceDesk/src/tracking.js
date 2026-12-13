@@ -35,7 +35,7 @@ function validated(body) {
   const name = String(body.name ?? '').trim();
   const model = normalize(body.model).slice(0, 80);
   if (!name || name.length > 200) throw new ApiError(400, '請填入商品名稱（200 字內）');
-  if (!model) throw new ApiError(400, '請填入型號');
+  // 型號可以留空（清單第 12 項）：沒有型號時每筆結果都先待確認，由人或 Grok 判斷。
   const {quantity, unit} = quantityAndUnit(body);
   const myPrices = {}, myUrls = {};
   for (const p of PLATFORMS) {
@@ -179,11 +179,13 @@ export async function handleTrackingApi(request, env, url, actor) {
     const deletion = path.match(/^\/api\/tracked\/([^/]+)\/candidates\/([^/]+)\/([^/]+)$/);
     if (deletion && method === 'DELETE') {
       const [id,source,key] = deletion.slice(1).map(decodeURIComponent);
-      await getProduct(DB,id);
+      const product = await getProduct(DB,id);
       const {runId} = await readBody(request);
+      // The audit names the product and the listing title, not only the long link (清單第 24 項).
+      const listing = await DB.prepare('SELECT title FROM latest_candidates WHERE product_id=? AND source=? AND listing_key=?').bind(id,source,key).first();
       const [removed] = await DB.batch([
         DB.prepare('DELETE FROM latest_candidates WHERE product_id=? AND source=? AND listing_key=? AND run_id=?').bind(id,source,key,runId??null),
-        auditStmt(DB,actor,new Date().toISOString(),'candidate.delete',id,null,{source,listingKey:key},true)
+        auditStmt(DB,actor,new Date().toISOString(),'candidate.delete',id,null,{name:product.name,source,title:listing?.title ?? '',listingKey:key},true)
       ]);
       if (!removed.meta.changes) throw new ApiError(409,'清單已更新，請重新整理');
       return json({ok:true});
@@ -221,7 +223,8 @@ export async function handleTrackingApi(request, env, url, actor) {
         DB.prepare('UPDATE tracked_products SET name=?,model=?,attributes_json=?,package_quantity=?,package_unit=?,keyword=?,momo_keyword=?,feebee_keyword=?,my_url_shopee=?,my_url_momo=?,my_url_coupang=?,cyweb_item_no=?,active=?,revision=revision+1,updated_at=?,updated_by=? WHERE id=? AND revision=?')
           .bind(input.name, input.model, JSON.stringify(input.attributes), input.packageQuantity, input.packageUnit, input.keyword, input.momoKeyword, input.feebeeKeyword,
             input.myUrls.shopee, input.myUrls.momo, input.myUrls.coupang, input.cywebItemNo, input.active ? 1 : 0, now, actor.employeeId, id, before.revision),
-        auditStmt(DB, actor, now, 'tracked.update', id, auditFields(before), auditFields(input), true)
+        auditStmt(DB, actor, now, 'tracked.update', id, auditFields(before), auditFields(input), true),
+        ...await regroupStatements(DB, id, input, before.revision + 1)
       ]);
       if (!result.meta.changes) throw conflict();
       return json({product: toTracked(await getProduct(DB, id))});
@@ -263,6 +266,24 @@ export async function handleTrackingApi(request, env, url, actor) {
     throw error;
   }
   return null;
+}
+
+// After the model, spec or package changes, the listings of the latest run are grouped again at once instead of waiting
+// for the next run (清單第 14 項). Each write only lands if the product update in the same batch did (revision check).
+async function regroupStatements(DB, id, product, revision) {
+  const judgments = new Map((await DB.prepare('SELECT * FROM listing_judgments WHERE product_id=?').bind(id).all()).results
+    .map(j => [`${j.source}\u001f${j.listing_key}`, {verdict: j.verdict, packageQuantity: j.package_quantity, packageUnit: j.package_unit, titleSnapshot: j.title_snapshot}]));
+  const rows = (await DB.prepare('SELECT source, listing_key, title, grp, parsed_json FROM latest_candidates WHERE product_id=?').bind(id).all()).results;
+  const writes = [];
+  for (const row of rows) {
+    const result = classifyListing(product, row.title, judgments.get(`${row.source}\u001f${row.listing_key}`));
+    const parsed = JSON.stringify({...result.parsed, quantity: result.quantity, unit: result.unit, reason: result.reason});
+    if (result.group === row.grp && parsed === row.parsed_json) continue;
+    writes.push(DB.prepare(`UPDATE latest_candidates SET grp=?, parsed_json=? WHERE product_id=? AND source=? AND listing_key=?
+      AND EXISTS(SELECT 1 FROM tracked_products WHERE id=? AND revision=? AND deleted_at IS NULL)`)
+      .bind(result.group, parsed, id, row.source, row.listing_key, id, revision));
+  }
+  return writes;
 }
 
 export async function writeJudgment(DB, actor, id, method, body, expectedResult) {

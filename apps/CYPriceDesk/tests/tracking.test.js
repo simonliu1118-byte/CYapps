@@ -22,11 +22,19 @@ test('分組：同規格、其他包裝、待確認、無關', () => {
     ['3M 1530-0 / 1530-1 膠帶 半吋 12入', 'pending'],     // 多個型號
     ['3M 15300 通氣膠帶 半吋 12入', 'unrelated'],         // 型號不同
     ['3M 1530-1 通氣膠帶 半吋 12入', 'unrelated'],
-    ['醫療膠帶 半吋 12入', 'unrelated']                   // 不含型號
+    ['醫療膠帶 半吋 12入', 'pending'],                    // 標題沒寫型號：交給人或 Grok 判斷
+    ['3M 1533 通氣膠帶 半吋 12入', 'unrelated']           // 標題寫了別的型號
   ];
   for (const [title, group] of cases) assert.equal(classifyListing(tracked, title).group, group, title);
   assert.equal(classifyListing({...tracked, model: '1530'}, '3M 15301 膠帶 半吋 12入').group, 'unrelated');
   assert.equal(classifyListing({...tracked, model: '1530'}, '3M 1530-0 膠帶 半吋 12入').group, 'same');
+  // 清單第 12 項：包裝數量不是型號；沒寫型號的標題待確認，而不是判成無關
+  const swab = {model: '3032', attributes: {}, packageQuantity: 200, packageUnit: '片'};
+  const noModel = classifyListing(swab, '【CSD 中衛】酒精棉片(200pcs/盒)');
+  assert.deepEqual([noModel.group, noModel.reason], ['pending', '標題沒有寫型號，請確認是否同一商品']);
+  assert.equal(classifyListing(swab, '中衛 3032 酒精棉片 200片').group, 'same');   // 舊資料的「片」與「入」視為同單位
+  assert.equal(classifyListing(swab, '中衛 3036 酒精棉片 200片').group, 'unrelated');
+  assert.equal(classifyListing({...swab, model: ''}, '中衛 3032 酒精棉片 200片').reason, '商品未設定型號，請確認是否同一商品');
 });
 
 test('人工判斷：覆蓋自動分組，標題變了回到待確認', () => {
@@ -259,4 +267,24 @@ test('百件清單：重送新增、待確認摘要、舊輪次人工判斷',asy
   const groups=await (await a.call('GET','/api/pending?view=groups')).json();
   assert.equal(groups.products[0].count,1);
   assert.equal(groups.products[0].candidates,undefined);
+});
+
+test('改型號後立刻用本輪候選重新歸類；型號可以留空，留空時全部待確認（清單第 12、14 項）', async t => {
+  const a = await setup();
+  t.after(a.fetcher.restore);
+  const wrong = {...product, model: 'TEST-CSD-100'};
+  const created = (await (await a.call('POST', '/api/tracked', wrong)).json()).product;
+  a.fetcher.respond = ({path}) => path === '/v1/momo' ? momoResults(TITLES) : feebeeResults(['醫療紙膠帶 半吋 12入', 262, '示範藥局']);
+  await a.call('POST', `/api/tracked/${created.id}/run`);
+  const groups = async () => Object.fromEntries((await (await a.call('GET', `/api/tracked/${created.id}`)).json()).candidates.map(c => [c.listingKey.slice(-2), c.group]));
+  // 標題寫了別的型號 → 不相關；標題沒寫型號 → 待確認
+  assert.deepEqual(await groups(), {A1: 'unrelated', A2: 'unrelated', A3: 'unrelated', A4: 'unrelated', A5: 'unrelated', '/0': 'pending'});
+  const current = (await (await a.call('GET', `/api/tracked/${created.id}`)).json()).product;
+  assert.equal((await a.call('PUT', `/api/tracked/${created.id}`, {...product, revision: current.revision})).status, 200);
+  assert.deepEqual(await groups(), {A1: 'same', A2: 'other', A3: 'pending', A4: 'unrelated', A5: 'same', '/0': 'pending'});
+  const next = (await (await a.call('GET', `/api/tracked/${created.id}`)).json()).product;
+  assert.equal((await a.call('PUT', `/api/tracked/${created.id}`, {...product, model: '', revision: next.revision})).status, 200);
+  assert.deepEqual(new Set(Object.values(await groups())), new Set(['pending']));
+  const noModel = await a.call('POST', '/api/tracked', {...product, name: '沒有型號的商品', model: ''});
+  assert.equal(noModel.status, 201);
 });

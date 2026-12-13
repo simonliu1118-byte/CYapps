@@ -9,13 +9,18 @@ export const auditStmt = (DB, actor, now, action, entityId, before, after, after
 ).bind(now, actor.employeeId, actor.displayName, action, entityId, before && JSON.stringify(before), after && JSON.stringify(after));
 
 const VERDICT = {same: '同規格', other_package: '其他包裝', not_same: '不是同一商品'};
+const shorten = text => !text ? '' : text.length > 60 ? text.slice(0, 60) + '…' : text;
 
 function detailOf(action, before, after) {
   const record = after || before;
+  if (action==='grok.review' && after?.name) return `${after.name} · ${PLATFORM_LABEL[after.source] || after.source} · 採用 ${VERDICT[after.verdict] || after.verdict} · ${after.title}`;
   if (action.startsWith('grok.')) return ({create:'建立任務',stop:'停止判讀',discard_judge:after.taskId ? '刪除判讀批次' : '清除全部判讀批次',dispatch:after.status === 'sent' ? '派工已送出' : '派工失敗',claim:'領取任務',progress:'平台進度',draft:'回填建檔',results:'回填判讀',questions:'提出問題',answer:'回答問題',review:'採用判讀',expired:'條件已過期',recheck:'要求再查',discard:'捨棄補完',resend:'重送任務'}[action.slice(5)] || action) + ' · Grok';
   if (action==='candidate.clear_pending') return `${after.name} · 清除 ${after.count} 筆待確認候選`;
-  if (action==='candidate.delete') return '刪除當輪候選 · '+(PLATFORM_LABEL[record.source]||record.source)+' '+record.listingKey;
-  if (action.startsWith('tracked.') && action !== 'tracked.price') return `${record.name}（${record.model}）`;
+  // Older rows only kept the listing link, which can be 800 characters; show its start instead (清單第 24 項).
+  if (action==='candidate.delete') return [record.name, PLATFORM_LABEL[record.source]||record.source, record.title || shorten(record.listingKey)].filter(Boolean).join(' · ');
+  if (action==='tracked.restore') return `${record.name}（${record.model || '未設定型號'}）· 從垃圾桶救回，維持停用`;
+  if (action==='tracked.purge') return `${before.name}（${before.model || '未設定型號'}）· ${after?.reason === 'expired' ? '垃圾桶 30 天到期自動清除' : '管理員從垃圾桶永久刪除'}`;
+  if (action.startsWith('tracked.') && action !== 'tracked.price') return `${record.name}（${record.model || '未設定型號'}）`;
   if (action === 'tracked.price') return `${record.name} · ${PLATFORM_LABEL[record.platform]}：${before?.myPrice ?? '未設定'} → ${after.myPrice ?? '停止比價'}`;
   if (action.startsWith('manual.')) return `${record.name} · ${PLATFORM_LABEL[record.platform]} · ${record.price}${record.seller ? ` · ${record.seller}` : ''}`;
   if (action === 'judgment.update') return `${record.name} · ${PLATFORM_LABEL[record.source]} · ${VERDICT[record.verdict]} · ${record.title}`;

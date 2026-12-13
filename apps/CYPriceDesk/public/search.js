@@ -1,7 +1,7 @@
 // 查價 page: one keyword, one source selector (all / momo / shopee / coupang), one merged result table.
 // Spec parsing and manual 設定規格 (/api/classifications, shared and audited), exclusion, and 加入追蹤.
 import {displayTime, money} from './core.js';
-import {classification, groups, sanitizeAttributes} from './catalog-core.js';
+import {classification, groups, sanitizeAttributes, trackKeyword, uniqueListings} from './catalog-core.js';
 import {PLATFORM_LABEL} from './compare.js';
 import {$, api, esc, showError, tag, toast} from './ui.js';
 import {openTrackedForm} from './tracked.js';
@@ -40,7 +40,7 @@ async function fetchSource(source, page = 1) {
     if (source === 'momo') { momoPage = page; momoNext = Boolean(res.hasNext); }
     if (USABLE.includes(res.status)) {
       const have = new Set(products.filter(p => p.source === source).map(p => p.key));
-      products.push(...toProducts(source, res.results).filter(p => !have.has(p.key)));
+      products = uniqueListings([...products, ...toProducts(source, res.results).filter(p => !have.has(p.key))]);
     }
   } catch (error) { statuses[source] = {status: 'error', message: error.message}; }
 }
@@ -160,7 +160,7 @@ $('s-body').addEventListener('click', async e => {
   const p = effective[Number(button.closest('tr').dataset.i)];
   try {
     if (button.dataset.act === 'spec') openEditor(p);
-    else if (button.dataset.act === 'track') openTrackedForm({name: p.title, keyword, attributes:p.attributes, model: p.model, quantity: p.quantity, unit: p.unit});
+    else if (button.dataset.act === 'track') openTrackedForm({name: p.title, keyword: trackKeyword(keyword, p.model), attributes:p.attributes, model: p.model, quantity: p.quantity, unit: p.unit});
     else await saveRule(p, {model: p.model, quantity: p.quantity, unit: p.unit, attributes: p.attributes, decision: p.excluded ? 'include' : 'exclude'});
   } catch (error) { toast(error.message); }
 });

@@ -18,25 +18,30 @@ export function classifyListing(tracked, title, judgment) {
   if (judgment) {
     if (judgment.titleSnapshot !== title) return result('pending', '標題已變更，請重新確認');
     if (judgment.verdict === 'not_same') return result('excluded');
-    if (judgment.verdict === 'same') return result('same', '人工確認', tracked.packageQuantity, tracked.packageUnit);
+    if (judgment.verdict === 'same') return result('same', '人工確認', tracked.packageQuantity, normalizeUnit(tracked.packageUnit));
     return result('other', '人工確認', judgment.packageQuantity, judgment.packageUnit);
   }
 
+  // Without a model, or when the title names no model at all (many shops leave it out), the listing may still be the same
+  // product: it waits for a person or Grok instead of being dropped as unrelated (使用者清單第 12 項).
   const model = squash(tracked.model);
-  const found = squash(parsed.model);
-  if (found) {
+  if (!model) return result('pending', '商品未設定型號，請確認是否同一商品');
+  const named = (parsed.models || []).map(squash);
+  const ours = found => found === model || found.startsWith(model + '-');
+  if (named.length) {
     // A listing whose model merely extends ours with a suffix (1530 / 1530-0) stays in the family; anything else is a different product.
-    if (found !== model && !found.startsWith(model + '-')) return result('unrelated');
+    if (!named.some(ours)) return result('unrelated');
   } else if (!new RegExp(`(?<![A-Z0-9])${escapeRegExp(model)}(?![A-Z0-9])`).test(normalize(title).toUpperCase())) {
-    return result('unrelated');
+    return result('pending', '標題沒有寫型號，請確認是否同一商品');
   }
   if (parsed.issues.length) return result('pending', parsed.issues.join('、'));
-  if (!found) return result('pending', '無法辨識型號');
+  if (!squash(parsed.model)) return result('pending', '無法辨識型號');
   if (!parsed.quantity || !parsed.unit) return result('pending', '無法辨識包裝數量');
   for (const [key, expected] of Object.entries(tracked.attributes || {})) {
     const actual = parsed.attributes[key];
     if (actual === undefined) return result('pending', `規格屬性「${key}」不明`);
     if (squash(actual) !== squash(expected)) return result('pending', `規格屬性「${key}」不同（標題為 ${actual}）`);
   }
-  return parsed.quantity === tracked.packageQuantity && parsed.unit === tracked.packageUnit ? result('same') : result('other');
+  // Units stored before 片 and 入 were unified are compared in their current form.
+  return parsed.quantity === tracked.packageQuantity && parsed.unit === normalizeUnit(tracked.packageUnit) ? result('same') : result('other');
 }

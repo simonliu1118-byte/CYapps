@@ -229,3 +229,17 @@ test('清除 Grok 批次和清除全部待確認各自獨立，保留其餘分�
   assert.equal(f.sql.prepare('SELECT price FROM price_observations').get().price,189);
   assert.equal(f.sql.prepare("SELECT count(*) n FROM audit_log WHERE action='candidate.clear_pending'").get().n,1);
 });
+
+test('沒選候選時只送這一輪還沒判讀過的（清單第 18 項）', async t => {
+  const f = await setup(t);
+  await f.run();
+  const first = await f.judge();
+  await f.bot('GET',first.id);
+  assert.equal((await f.bot('PUT',first.id+'/results/momo/M0',suggestion)).status,200);
+  const sent = f.sql.prepare('SELECT count(*) n FROM grok_task_items WHERE task_id=?').get(first.id).n;
+  f.sql.prepare("UPDATE grok_tasks SET status='completed' WHERE id=?").run(first.id);
+  const second = await f.judge();
+  const again = f.sql.prepare('SELECT listing_key FROM grok_task_items WHERE task_id=?').all(second.id).map(r => r.listing_key);
+  assert.equal(again.length, sent - 1);
+  assert(!again.includes('M0'));
+});
