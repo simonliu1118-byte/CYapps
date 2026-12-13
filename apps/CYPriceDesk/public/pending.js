@@ -1,6 +1,6 @@
 import {$, api, esc, setBadge} from './ui.js';
 import {displayTime} from './core.js';
-import {candidateTable, bindJudging, candidateTasks, refreshCandidateTasks} from './candidates.js';
+import {candidateTable, bindJudging, candidateTasks, refreshCandidateTasks, sendable} from './candidates.js';
 
 const list=$('pending-list'), pane=$('review-pane');
 let currentProduct='', position=0, request=0;
@@ -11,7 +11,7 @@ export async function loadPending() {
     setBadge(data.count);
     if (show && location.hash==='#pending') list.innerHTML=data.products.map(p=>
       `<a class="panel pending-link" href="#tracked/review/${esc(p.id)}"><strong>${esc(p.name)}</strong> ${esc(p.model)}
-      <span>待確認 ${p.count} 筆 ›</span><small>最早查價 ${p.oldest?esc(displayTime(p.oldest)):'—'}</small></a>`).join('') || '<p>沒有待確認的商品</p>';
+      <span>待確認 ${p.count} 筆 ›</span><small>本輪查價 ${p.oldest?esc(displayTime(p.oldest)):'—'}</small></a>`).join('') || '<p>沒有待確認的商品</p>';
   } catch(error) {
     if(show) list.innerHTML=`<p role="alert">${esc(error.message)} <button data-retry>重試</button></p>`;
   }
@@ -26,7 +26,7 @@ async function loadReview() {
     const data=await api('GET','/api/tracked/'+encodeURIComponent(id));
     if(token!==request || location.hash!==hash)return;
     const rows=data.candidates.filter(c=>c.group==='pending'||c.grok?.status==='answered');
-    const available=data.candidates.filter(c=>['momo','coupang'].includes(c.source)&&['pending','other'].includes(c.group));
+    const available=data.candidates.filter(sendable);
     position=Math.min(position,Math.max(0,rows.length-1));
     pane.innerHTML=`<a href="#tracked">‹ 追蹤商品</a><h2>${esc(data.product.name)}</h2><p>${esc(data.product.model)} · ${data.product.packageQuantity} ${esc(data.product.packageUnit)}</p>
       ${candidateTasks(id,data.product.name,available.length,false)}

@@ -4,8 +4,9 @@
 const normalize = v => String(v ?? "").normalize("NFKC").replace(/\s+/g," ").trim();
 const short = v => normalize(v).toUpperCase();
 const round = n => Math.round((n + Number.EPSILON)*100)/100;
-const UNIT = {卷:"捲",只:"個",件:"入",枚:"片",PCS:"入",PC:"入",套:"組"};
-const CATEGORIES = ["入","捲","卷","個","盒","包","組","瓶","罐","片","支","條","顆","袋","套","只"];
+// Count units that mean "pieces in the pack" are one unit, so 100片 and 100入 are the same package (使用者清單第 20 項).
+const UNIT = {卷:"捲",只:"個",件:"入",枚:"入",片:"入",PCS:"入",PC:"入",套:"組"};
+const CATEGORIES = ["PCS","PC","入","捲","卷","個","盒","包","組","瓶","罐","片","支","條","顆","袋","套","只"];
 const PACK_RE = new RegExp("(\\d+(?:\\.\\d+)?)\\s*("+CATEGORIES.join("|")+")","gi");
 const MODEL_RE = /(?<![A-Z0-9])(?:[A-Z]{1,8}[-]?)?\d{2,7}(?:[-][A-Z0-9]{1,8})?(?:[A-Z]{1,5})?(?![A-Z0-9])/g;
 function dimensions(title) {
@@ -44,6 +45,8 @@ function models(title) {
   for (const m of n.matchAll(MODEL_RE)) {
     const candidate=m[0], numeric=(candidate.match(/\d/g)||[]).length;
     const next=n.slice((m.index||0)+candidate.length).trimStart();
+    // "200PCS", "500ML" are a quantity with its unit, not a model.
+    if (/^\d+(?:\.\d+)?(?:PCS?|ML|MG|KG|G|CM|MM|L)$/.test(candidate)) continue;
     if (numeric<3 || /^(?:入|捲|卷|個|盒|包|組|瓶|罐|片|支|條|顆|袋|G|KG|ML|L|CM|MM|吋|公分|公尺)/.test(next)) continue;
     if (!matches.includes(candidate)) matches.push(candidate);
   }
@@ -66,6 +69,7 @@ function parseTitle(title) {
   const hasExplicit=!!pack && variants.length===1 && !issues.length;
   return {
     model:variants.length===1?variants[0]:"",
+    models:variants,
     attributes:dimensionsParsed.attributes,
     quantity:pack?.quantity??null,
     unit:pack?.unit??"",
@@ -73,6 +77,25 @@ function parseTitle(title) {
     confidence:hasExplicit?"parsed":"needs_review",
   };
 }
+// Search results repeat the same listing under different redirect links (酷澎 via 飛比): one row per source, key, and per
+// source, title, price and seller. Keeps the first.
+function uniqueListings(list) {
+  const seen=new Set();
+  return list.filter(p=>{
+    const keys=[[p.source,p.key],[p.source,short(p.title),p.price,short(p.seller)]].map(k=>JSON.stringify(k));
+    if (keys.some(k=>seen.has(k))) return false;
+    keys.forEach(k=>seen.add(k));
+    return true;
+  });
+}
+// 加入追蹤 keeps the words of the search keyword but swaps a model in it for this row's own model (清單第 7 項):
+// searching「3M 1530」and tracking a 1533 row tracks「3M 1533」, not every 1530 listing.
+function trackKeyword(searched, model) {
+  const words = searched.split(/\s+/).filter(Boolean).filter(word => !parseTitle(word).models.length);
+  if (model && !words.some(word => word.toUpperCase() === model.toUpperCase())) words.push(model);
+  return words.join(' ') || searched;
+}
+
 function sanitizeAttributes(raw) {
   const out={};
   if (!raw || typeof raw!=="object" || Array.isArray(raw))return out;
@@ -144,4 +167,4 @@ function groups(products) {
     .sort((a,b)=>b.items.length-a.items.length || a.model.localeCompare(b.model,"zh-TW"));
 }
 
-export {normalize,parseTitle,classification,facets,filtered,calcStats,groups,sanitizeAttributes};
+export {normalize,uniqueListings,trackKeyword,parseTitle,classification,facets,filtered,calcStats,groups,sanitizeAttributes};

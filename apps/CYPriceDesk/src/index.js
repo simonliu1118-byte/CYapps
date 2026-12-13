@@ -6,6 +6,7 @@ import {handleSearchApi} from './search.js';
 import {handleClassificationsApi} from './classifications.js';
 import {handleTrackingApi} from './tracking.js';
 import {runScheduled} from './tracking-run.js';
+import {handleTrashApi, isAdmin, purgeExpired} from './trash.js';
 
 import {handleGrokApi} from './grok-api.js';
 import {handleGrokTasks} from './grok-tasks.js';
@@ -45,20 +46,21 @@ export default {
     const principal = resolved.principal;
 
     if (pathname === '/api/me' && method === 'GET') {
-      return json({employeeNo: principal.employeeNo, displayName: principal.displayName, workspaceRole: principal.workspaceRole});
+      return json({employeeNo: principal.employeeNo, displayName: principal.displayName, workspaceRole: principal.workspaceRole, isAdmin: isAdmin(principal)});
     }
     const response = await handleGrokTasks(request,env,url,principal)
       || await handleAuditApi(request, env, url)
       || await handleSearchApi(request, env, url)
       || await handleClassificationsApi(request, env, url, principal)
       || await handleTrackingApi(request, env, url, principal)
+      || await handleTrashApi(request, env, url, principal)
       || await handlePendingApi(request, env, url);
     return response || json({error: '找不到此功能'}, 404);
   },
 
-  // Cron */10: runs at most one due tracked product (see tracking-run.js).
+  // Cron */10: runs at most one due tracked product (see tracking-run.js) and empties expired trash (see trash.js).
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(runScheduled(env));
+    ctx.waitUntil(Promise.all([runScheduled(env), purgeExpired(env)]));
   }
 };
 

@@ -2,7 +2,7 @@ import {ApiError} from './http.js';
 // One price check of a tracked product, and the scheduled entry point (WO-1.3.0 §2.6, §2.7; keywords per WO-1.4.0 §2.3).
 import {querySource} from './search.js';
 import {classifyListing} from './grouping.js';
-import {calcStats} from '../public/catalog-core.js';
+import {calcStats, uniqueListings} from '../public/catalog-core.js';
 import {auditStmt} from './audit.js';
 import {fetcherConfigured} from './fetcher-client.js';
 
@@ -73,10 +73,8 @@ export async function runTracked(env, productRow, trigger, {actor = null, now = 
   const sources = Object.keys(usable);
   const candidates = [];
   for (const source of sources) {
-    const seen = new Set();
-    for (const listing of listingsOf(source, usable[source])) {
-      if (seen.has(listing.key)) continue;
-      seen.add(listing.key);
+    // The same listing can come back twice under different links (清單第 2 項); keep the first.
+    for (const listing of uniqueListings(listingsOf(source, usable[source]))) {
       const c = classifyListing(product, listing.title, judgments.get(`${source}\u001f${listing.key}`));
       candidates.push({...listing, ...c});
     }

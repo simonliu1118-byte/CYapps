@@ -11,9 +11,9 @@ export function createFakeIdentity() {
   const calls = [];
   const redeemHeaders = [];
   const state = {rateLimited: false, unavailable: false};
-  const principal = employeeNo => ({
+  const principal = (employeeNo, workspaceRole = 'USER') => ({
     workspaceId: WORKSPACE_ID, employeeId: `emp-${employeeNo}`, employeeNo, displayName: '測試員工',
-    workspaceRole: 'USER', isIdentityAdmin: false, emailVerified: true, isWorkspaceSuperAdmin: false,
+    workspaceRole, isIdentityAdmin: false, emailVerified: true, isWorkspaceSuperAdmin: false,
     credentialVersion: 1, employeeRevision: 1
   });
   const reply = (status, data) => new Response(JSON.stringify(data), {status, headers: {'content-type': 'application/json'}});
@@ -23,9 +23,10 @@ export function createFakeIdentity() {
     redeemHeaders,
     state,
     // A ready-made Session for tests that are not about sign-in; returns the cookie header value.
-    cookieFor(employeeNo = '0001') {
+    // workspaceRole lets a test sign in as ADMIN / SUPER_ADMIN (垃圾桶只給管理員).
+    cookieFor(employeeNo = '0001', workspaceRole = 'USER') {
       const token = `cyid_${randomBytes(32).toString('hex')}`;
-      sessions.set(token, principal(employeeNo));
+      sessions.set(token, principal(employeeNo, workspaceRole));
       return `cypd_session=${token}`;
     },
     issueCode(employeeNo = '0001') {

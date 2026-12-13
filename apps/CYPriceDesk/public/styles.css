@@ -140,6 +140,10 @@ textarea { resize: none; min-height: 64px; padding-block: 6px; }
 .detail-head h2 { font-size: var(--fs-xl); }
 #toast { position: fixed; left: 50%; bottom: 24px; z-index: 100; transform: translate(-50%, 20px); max-width: calc(100vw - 32px); padding: 10px 16px; border-radius: var(--radius-md); background: var(--text); color: var(--bg); font-size: var(--fs-sm); opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; }
 #toast.visible { opacity: 1; transform: translate(-50%, 0); }
+#toast.visible.has-link { pointer-events: auto; }
+#toast a { color: inherit; font-weight: 600; text-decoration: underline; margin-left: 4px; }
+/* 停用的上一頁、下一頁改成淡色（清單第 9 項） */
+.pager button:disabled { opacity: .4; cursor: default; }
 
 /* ---------- Dialogs ---------- */
 dialog { width: 100%; max-width: none; max-height: none; margin: auto; padding: 0; border: 0; outline: none; background: transparent; color: var(--text); }
@@ -301,7 +305,7 @@ dialog::backdrop { background: var(--backdrop); }
 .data-table .tracked-number, .data-table .tracked-delete { width: 4rem; white-space: nowrap; text-align: center; }
 .tracked-name { width: 16%; min-width: 150px; overflow-wrap: anywhere; }
 .tracked-spec { width: 26%; min-width: 230px; color: var(--text-muted); overflow-wrap: anywhere; }
-.tracked-trash { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; }
+.tracked-trash { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 32px; padding: 0 8px; }
 .tracked-trash:hover { color: var(--danger); }
 
 .grok-origin { color: var(--text-muted); overflow-wrap: anywhere; }
@@ -362,7 +366,8 @@ dialog::backdrop { background: var(--backdrop); }
  #s-table td:nth-child(2),#s-table td:last-child {grid-column:1/-1}
  #s-table td:nth-child(3){grid-row:1;grid-column:2}
  #s-table .row-actions {flex-wrap:wrap}
- .tracked-table tbody tr .platform-cell:not(.worst),.tracked-table tbody td:nth-child(8),.tracked-table tbody td:nth-child(9){display:none}
+ /* 手機卡片三個平台各一行（清單第 22 項）；只收起上次、下次查價 */
+ .tracked-table tbody td:nth-child(8),.tracked-table tbody td:nth-child(9){display:none}
  .tracked-table .pcell {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
  .mobile-detail {display:block;font-size:13px;margin-top:8px}
  .tracked-table .tracked-delete {text-align:right}
@@ -371,3 +376,5 @@ dialog::backdrop { background: var(--backdrop); }
 .detail-jumps {display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .detail-jumps button,.pager button,.batch-tools summary {cursor:pointer;background:var(--surface);color:var(--accent);border:1px solid var(--border);border-radius:6px;padding:6px 10px}
 #pcards,#chart-box,#history-panel {scroll-margin-top:70px}
+.trash-table td small { display: block; }
+.trash-table .row-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }

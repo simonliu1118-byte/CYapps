@@ -75,7 +75,7 @@ test('回跳成功：設定 cypd_session、清除 state cookie、303 回 /，網
 
   const home = await call(env, 'GET', '/', {cookie: pairOf(session)});
   assert.equal(home.status, 200);assert((await home.text()).includes('價格觀測室'));
-  assert.deepEqual(await (await call(env, 'GET', '/api/me', {cookie: pairOf(session)})).json(), {employeeNo: '0001', displayName: '測試員工', workspaceRole: 'USER'});
+  assert.deepEqual(await (await call(env, 'GET', '/api/me', {cookie: pairOf(session)})).json(), {employeeNo: '0001', displayName: '測試員工', workspaceRole: 'USER', isAdmin: false});
 });
 
 test('回跳失敗：state 缺少、不符、cookie 缺少都不兌換，並清除 state cookie', async () => {

@@ -1,7 +1,7 @@
 // App shell: hash-based page switching (a hash like #tracked/<id> belongs to the #tracked page), page title,
 // phone navigation drawer and the account menu.
 const $ = id => document.getElementById(id);
-const PAGES = ['search', 'tracked', 'pending', 'audit'];
+const PAGES = ['search', 'tracked', 'pending', 'audit', 'trash'];
 
 function showPage() {
   const current = PAGES.find(id => location.hash.split('/')[0] === `#${id}`) || 'search';

@@ -5,7 +5,7 @@ import {sanitizeAttributes} from './catalog-core.js';
 import {PLATFORMS, PLATFORM_COLOR, PLATFORM_LABEL, byAttention, needsAttention} from './compare.js';
 import {$, api, esc, showError, tag, toast} from './ui.js';
 import {createChart} from './chart.js';
-import {candidateTable, bindJudging, candidateTasks, refreshCandidateTasks} from './candidates.js';
+import {candidateTable, bindJudging, candidateTasks, refreshCandidateTasks, sendable} from './candidates.js';
 import {loadPending} from './pending.js';
 import {bindDraft, prepareDraft, refreshDrafts} from './grok-draft.js';
 
@@ -38,8 +38,9 @@ function worstPlatform(p) {
 }
 function platformCell(p, platform) {
   const c = p.platforms[platform];
-  if (!stale(p,platform) && c.min === null && c.mine === null) return '<span class="muted">—</span>';
-  return `<div class="pcell">${c.mine === null ? '' : `<span>我的 <b>${money(c.mine)}</b></span>`}<span class="${c.mine === null ? '' : 'muted'}">市場最低 ${money0(c.min)}</span>${c.mine === null ? '' : gapHtml(c)}<small>${stale(p,platform)?'查價異常 · ':''}最後成功 ${when(p.freshness?.[platform==='momo'?'momoAt':'feebeeAt'])}</small></div>`;
+  // Say why a platform has no price instead of a bare dash (清單第 6 項).
+  if (!stale(p,platform) && c.min === null && c.mine === null) return `<span class="muted">${p.lastRunAt ? '尚未採用' : '尚未查價'}</span>`;
+  return `<div class="pcell">${c.mine === null ? '' : `<span>我的 <b>${money(c.mine)}</b></span>`}<span class="${c.mine === null ? '' : 'muted'}">市場最低 ${c.min === null ? (stale(p,platform) ? '查價失敗' : '尚未採用') : money(c.min)}</span>${c.mine === null ? '' : gapHtml(c)}<small>${stale(p,platform)?'查價異常 · ':''}最後成功 ${when(p.freshness?.[platform==='momo'?'momoAt':'feebeeAt'])}</small></div>`;
 }
 function renderList() {
   const q = $('tr-search').value.trim().toLocaleLowerCase(), sort = $('tr-sort').value;
@@ -54,12 +55,12 @@ function renderList() {
   page=Math.min(page,pages);
   const start=(page-1)*20;
   $('tr-list').innerHTML = `<div class="table-wrap"><table class="data-table wide tracked-table"><thead><tr><th class="tracked-number">項次</th><th>商品</th><th class="tracked-spec">規格</th>${PLATFORMS.map(p => `<th>${tag(p)}</th>`).join('')}<th class="num">待確認</th><th>上次查價</th><th>下次查價</th><th class="tracked-delete" aria-label="操作"></th></tr></thead><tbody>${rows.slice(start,start+20).map((p, index) => `<tr class="clickable" data-id="${esc(p.id)}" tabindex="0">
-    <td class="tracked-number">${start + index + 1}</td><td class="tracked-name"><strong>${esc(p.name)}</strong><small>${esc(p.cywebItemNo)}</small> ${p.active ? '' : '<span class="chip">停用</span>'}</td>
+    <td class="tracked-number">${start + index + 1}</td><td class="tracked-name"><strong>${esc(p.name)}</strong><small>${esc(p.cywebItemNo)}</small> ${p.active ? '' : '<span class="chip">只手動查價</span>'}</td>
     <td class="tracked-spec">型號 ${esc(p.model)} · ${packText(p)}${Object.keys(p.attributes).length ? ` · ${attrText(p.attributes)}` : ''}</td>
     ${PLATFORMS.map(pl => `<td class="platform-cell ${pl===worstPlatform(p)?'worst':''}" data-mobile-label="${esc(PLATFORM_LABEL[pl])}">${platformCell(p, pl)}</td>`).join('')}
     <td class="num" data-mobile-label="待確認">${p.pendingCount ? `<a class="chip warning" href="#tracked/review/${esc(p.id)}">待確認 ${p.pendingCount} 筆 ›</a>` : '0'}</td>
-    <td data-mobile-label="上次查價">${when(p.lastRunAt)}</td><td data-mobile-label="下次查價">${p.active ? when(p.nextRunAt) : '—'}</td>
-    <td class="tracked-delete"><details><summary aria-label="更多操作">更多</summary><button type="button" class="btn small tracked-trash" data-delete-tracked aria-label="刪除追蹤商品 ${esc(p.name)}" title="刪除追蹤商品">${trashIcon}</button></details><a class="mobile-detail" href="#tracked/${esc(p.id)}">三平台 ›</a></td></tr>`).join('')}</tbody></table></div><div class="pager"><button data-page="-1" ${page===1?'disabled':''}>上一頁</button> ${page}／${pages} 頁 · 共 ${rows.length} 件 <button data-page="1" ${page===pages?'disabled':''}>下一頁</button></div>`;
+    <td data-mobile-label="上次查價">${when(p.lastRunAt)}</td><td data-mobile-label="下次查價">${p.active ? when(p.nextRunAt) : '只手動查價'}</td>
+    <td class="tracked-delete"><details><summary aria-label="更多操作">更多</summary><button type="button" class="btn small tracked-trash" data-delete-tracked aria-label="刪除追蹤商品 ${esc(p.name)}" title="刪除追蹤商品">${trashIcon}<span>刪除</span></button></details><a class="mobile-detail" href="#tracked/${esc(p.id)}">詳情 ›</a></td></tr>`).join('')}</tbody></table></div><div class="pager"><button data-page="-1" ${page===1?'disabled':''}>上一頁</button> ${page}／${pages} 頁 · 共 ${rows.length} 件 <button data-page="1" ${page===pages?'disabled':''}>下一頁</button></div>`;
 }
 $('tr-search').addEventListener('input', ()=>{page=1;renderList();});
 $('tr-sort').addEventListener('change', renderList);
@@ -94,7 +95,7 @@ $('tracked-delete-form').addEventListener('submit',async e => {
     await api('DELETE',`/api/tracked/${encodeURIComponent(deletingProduct.id)}?revision=${deletingProduct.revision}`);
     $('tracked-delete-dialog').close();
     await Promise.all([loadList(),loadPending()]);
-    toast('已刪除追蹤商品');
+    toast('已移到垃圾桶，30 天內管理員可以救回');
   } catch (error) {
     showError('tracked-delete-error',error);
     if (error.status===409) await loadList();
@@ -158,12 +159,12 @@ function renderDetail() {
     <div><span>型號</span>${esc(p.model)}</div><div><span>規格屬性</span>${attrText(p.attributes)}</div><div><span>包裝</span>${packText(p)}</div><div><span>CY Web 品號</span>${esc(p.cywebItemNo) || '—'}</div>
     <div class="wide2"><span>查詢關鍵字</span>${keywords}</div>
     <div><span>上次查價</span>${when(p.lastRunAt)}${lastRun ? `<small class="muted run-status">momo：${esc(STATUS[lastRun.momoStatus] || lastRun.momoStatus)}；飛比：${esc(STATUS[lastRun.feebeeStatus] || lastRun.feebeeStatus)}</small>` : ''}</div>
-    <div><span>下次查價</span>${p.active ? when(p.nextRunAt) : '已停用'}</div></div></section>
+    <div><span>下次查價</span>${p.active ? when(p.nextRunAt) : '只手動查價'}</div></div></section>
   <nav class="detail-jumps" aria-label="商品明細區段"><button data-jump="pcards">比價</button><a href="#tracked/review/${esc(p.id)}">待確認 ${groupOf('pending').length} 筆 ›</a><button data-jump="chart-box">走勢</button><button data-jump="history-panel">紀錄</button></nav>
   <section class="pcards" id="pcards">${PLATFORMS.map(platformCard).join('')}</section>
   <section class="panel"><div class="panel-head"><h2>價格走勢 <small>市場為同規格商品；虛線為中位數，粗線為我的售價</small></h2></div><div id="chart-box"></div></section>
   <section class="panel"><div class="panel-head"><h2>候選商品</h2><div class="segmented" role="group" aria-label="候選分類">${TABS.map(([k, label]) => `<button type="button" data-tab="${k}" class="${candTab === k ? 'selected' : ''}">${label} ${groupOf(k).length}</button>`).join('')}</div></div>
-    ${candidateTasks(p.id,p.name,candidates.filter(c => ['momo','coupang'].includes(c.source) && ['pending','other'].includes(c.group)).length,candTab==='pending' && shown.length>0)}
+    ${candidateTasks(p.id,p.name,candidates.filter(sendable).length,candTab==='pending' && shown.length>0)}
     ${shown.length ? candidateTable(shown, p.id) : '<p class="muted">這個分類目前沒有商品。</p>'}</section>
   <section class="panel"><div class="panel-head"><h2>手動比價 <small>平台為蝦皮、momo、酷澎者，30 天內計入該平台比較</small></h2><button class="btn" id="manual-add" type="button">新增手動比價</button></div>
     ${manual.length ? `<div class="table-wrap"><table class="data-table wide"><thead><tr><th>平台</th><th>賣家</th><th class="num">價格</th><th>查價日期</th><th>狀態</th><th>備註</th><th>操作</th></tr></thead><tbody>${manual.map(m => `<tr class="${m.counted || !['shopee', 'momo', 'coupang'].includes(m.platform) ? '' : 'muted-row'}">
@@ -252,10 +253,13 @@ $('tracked-form').addEventListener('submit', async e => {
     const body = {requestId, name: f.name.value, model: f.model.value, cywebItemNo: f.cywebItemNo.value, attributes: parseAttributes(f.attributes.value), packageQuantity: Number(f.packageQuantity.value), packageUnit: f.packageUnit.value,
       keyword: f.keyword.value, momoKeyword: f.momoKeyword.value, feebeeKeyword: f.feebeeKeyword.value, active: f.active.checked,
       myPrices: Object.fromEntries(PLATFORMS.map(p => [p, f[`price_${p}`].value])), myUrls: Object.fromEntries(PLATFORMS.map(p => [p, f[`url_${p}`].value]))};
+    let created = null;
     if (editing) { await api('PUT', `/api/tracked/${editing.id}`, {...body, revision: editing.revision}); await refreshDetail(); }
-    else { await api('POST', '/api/tracked', {...body, grokDraftId:appliedDraft()}); await loadList(); await refreshDrafts(); }
+    else { created = (await api('POST', '/api/tracked', {...body, grokDraftId:appliedDraft()})).product; await loadList(); await refreshDrafts(); }
     $('tracked-dialog').close();
-    toast(editing ? '已更新' : '已新增追蹤商品，系統會自動安排查價時間');
+    // 清單第 15、16 項：沒開定期查價就說清楚不會自動查；新增後可以直接前往商品。
+    const message = editing ? '已更新' : body.active ? '已新增追蹤商品，系統會自動安排查價時間' : '已新增追蹤商品，不會自動查價，需要時按立即查價';
+    toast(message, created && location.hash !== `#tracked/${created.id}` ? {href: `#tracked/${encodeURIComponent(created.id)}`, label: '前往商品'} : null);
   } catch (error) {
     showError('tracked-error', error);
     if (error.status === 409 && detail) await refreshDetail().catch(() => {});

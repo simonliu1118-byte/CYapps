@@ -5,6 +5,8 @@ import {judgePhase, phaseLabel, questionForms, running, taskAction, taskList, ta
 
 const verdicts = {same:'同規格', other_package:'其他包裝', not_same:'不是同一商品', insufficient:'依據不足'};
 const eligible = c => ['momo','coupang'].includes(c.source);
+// Candidates sent when nothing is selected: momo / 酷澎 pending or other-package ones Grok has not answered this run.
+export const sendable = c => ['momo','coupang'].includes(c.source) && ['pending','other'].includes(c.group) && !['answered','reviewed'].includes(c.grok?.status);
 const judgmentPath = id => `/api/tracked/${encodeURIComponent(id)}/judgments`;
 const candidatePath = (product, source, key) => `/api/tracked/${encodeURIComponent(product)}/candidates/${source}/${encodeURIComponent(key)}`;
 const priceText = price => price == null ? '—' : money(price);
@@ -23,7 +25,8 @@ function candidateActions(c) {
     options = (review ? button('correct','修正並採用')+button('recheck','請 Grok 再查') : '')+manual;
   }
   const primary = approve ? '<button type="button" class="btn primary small" data-candidate-action="approve">同意</button>' : '';
-  const menuLabel = review ? '其他操作' : '操作';
+  // 不相關的候選也能改判（清單第 13 項）：選單直接寫「改判」，讓人知道可以拉回來。
+  const menuLabel = review ? '其他操作' : c.group==='unrelated' ? '改判' : '操作';
   return `<div class="candidate-actions">${primary}<details class="candidate-menu">
     <summary class="btn small">${menuLabel}</summary><div class="candidate-menu-items">${options+button('delete','刪除')}</div></details></div>`;
 }
@@ -62,13 +65,14 @@ export const candidateTasks = (id, name, canSend, canClear) => `<div class="cand
       <button class="btn primary" type="button" data-grok-judge disabled>交給 Grok 判讀</button>
       <button class="btn" type="button" data-grok-select hidden aria-pressed="false">選擇候選</button>
       <small data-grok-config hidden>Grok 尚未設定</small>
+      <small class="muted" data-grok-reason hidden></small>
     </div>
     <details class="batch-tools"><summary>更多操作</summary>
       <button class="btn quiet" type="button" data-grok-batches hidden>管理批次</button>
       ${canClear ? '<button class="btn quiet clear-pending" type="button" data-clear-pending>清除全部待確認</button>' : ''}
     </details>
   </div>
-  <small data-grok-selection-hint hidden>勾選要送的 momo、酷澎候選。全不勾時，送該商品待確認與其他包裝的候選。</small>
+  <small data-grok-selection-hint hidden>勾選要送的 momo、酷澎候選。全不勾時，送該商品還沒判讀過的待確認與其他包裝候選。</small>
   <div data-grok-tasks></div></div>`;
 
 const open = t => running(t.status) || t.status==='send_failed';
@@ -157,8 +161,9 @@ function openCandidateAction(context, action) {
   const clear = action==='clear-pending';
   $('candidate-action-title').textContent = clear ? '清除全部待確認？' : action==='delete' ? '刪除這筆候選？' : '請 Grok 再查';
   $('candidate-action-summary').textContent = clear
-    ? `${context.name} · 移除目前 ${context.items.length} 筆待確認候選，既有價格紀錄將保留。`
-    : [PLATFORM_LABEL[c.source],c.title,priceText(c.price)].join(' · ');
+    ? `${context.name} · 移除目前 ${context.items.length} 筆待確認候選，既有價格紀錄將保留。只清這一輪，下次查價如果再找到會再出現。`
+    : [PLATFORM_LABEL[c.source],c.title,priceText(c.price)].join(' · ')
+      + (action==='delete' ? '。只刪除這一輪的結果，下次查價如果再找到會再出現。' : '');   // 清單第 21 項
   const submit = $('candidate-action-submit');
   submit.textContent = clear ? '確認清除' : action==='delete' ? '刪除' : '送出';
   submit.className = 'btn '+(clear || action==='delete' ? 'danger' : 'primary');
@@ -198,6 +203,11 @@ function renderSelection(box) {
   const count = selecting ? panel.querySelectorAll('.grok-selection input:checked').length : 0;
   const send = box.querySelector('[data-grok-judge]');
   send.disabled = !allowed || (box.dataset.canSend!=='true' && !count);
+  // Say why the button cannot be pressed instead of leaving it grey (清單第 18 項).
+  const reason = !send.disabled ? '' : box.dataset.configured!=='true' ? '' : box.dataset.locked==='true' ? '這個商品已有 Grok 判讀進行中'
+    : box.dataset.dispatching==='true' ? '送出中…' : selecting ? '請先勾選候選' : '沒有需要 Grok 判讀的候選（已判讀過的不會重送）';
+  const why = box.querySelector('[data-grok-reason]');
+  why.textContent = reason; why.hidden = !reason; send.title = reason;
   send.textContent = count ? `交給 Grok 判讀（${count} 筆）` : `交給 Grok 判讀（${box.dataset.count} 筆）`;
 }
 
@@ -255,10 +265,13 @@ batchSubmit.onclick = async () => {
 const pollers = new WeakMap();
 export function refreshCandidateTasks(root) { pollers.get(root)?.(); }
 export function bindJudging(root, onDone) {
-  let previousResults, timer, polling = false, active = false;
+  let previousResults, timer, polling = false, again = false, active = false;
   const check = async () => {
-    if (polling) return;
+    // A refresh asked for while one is running (the review pane redraws a new, still-disabled Grok button) runs once more
+    // afterwards instead of being dropped (清單第 4 項).
+    if (polling) { again = true; return; }
     polling = true;
+    again = false;
     clearTimeout(timer);
     try {
       const state = await renderTasks(root);
@@ -274,7 +287,8 @@ export function bindJudging(root, onDone) {
     } catch { /* Keep the candidate table usable when task status is unavailable. */ }
     finally {
       polling = false;
-      if (active) timer = setTimeout(check, 5000);
+      if (again) check();
+      else if (active) timer = setTimeout(check, 5000);
     }
   };
   window.addEventListener('focus',check);

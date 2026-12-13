@@ -59,3 +59,20 @@ test("no SKU proof and no count blocks unit price, not zero",()=>{
   assert.equal(core.classification(product("3","3M 1530-0 盒裝",100)).unitPrice,null);
   assert.equal(core.classification(product("4","品牌 M331",699)).unitPrice,null);
 });
+test("包裝數量不是型號；片、PCS 與入是同一單位（清單第 12、20 項）",()=>{
+  let p=core.parseTitle("【CSD 中衛】酒精棉片(200pcs/盒)");
+  assert.equal(p.model,"");assert.deepEqual(p.models,[]);assert.equal(p.quantity,200);assert.equal(p.unit,"入");
+  p=core.parseTitle("3M 1530 12PC");assert.equal(p.model,"1530");assert.equal(p.quantity,12);assert.equal(p.unit,"入");
+  assert.equal(core.parseTitle("酒精棉片 100片").unit,core.parseTitle("酒精棉片 100入").unit);
+});
+test("重複的列只留一筆：同連結，或同標題、同價格、同賣家（清單第 2 項）",()=>{
+  const list=[{source:"coupang",key:"u1",title:"3M 1530-1 12捲2盒",price:231,seller:""},{source:"coupang",key:"u2",title:"3M 1530-1  12捲2盒",price:231,seller:""},
+    {source:"coupang",key:"u1",title:"x",price:1,seller:""},{source:"coupang",key:"u3",title:"3M 1530-1 12捲2盒",price:560,seller:""},{source:"momo",key:"u2",title:"3M 1530-1 12捲2盒",price:231,seller:""}];
+  assert.deepEqual(core.uniqueListings(list).map(p=>p.source+p.key),["coupangu1","coupangu3","momou2"]);
+});
+test("加入追蹤的關鍵字：換成這一列的型號（清單第 7 項）",()=>{
+  assert.equal(core.trackKeyword("3M 1530-1","90022TPP"),"3M 90022TPP");
+  assert.equal(core.trackKeyword("3M 1530-1","1530-1"),"3M 1530-1");
+  assert.equal(core.trackKeyword("中衛 酒精棉片",""),"中衛 酒精棉片");
+  assert.equal(core.trackKeyword("1530-1",""),"1530-1");
+});

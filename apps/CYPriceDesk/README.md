@@ -14,7 +14,7 @@
 Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
    ├─ IDENTITY（private Service Binding）→ CYCloud Identity：SSO 兌換／resolve／logout
    ├─ DB（D1）：audit_log、manual_comparisons、search_cache、upstream_state、listing_classifications、tracked_*（見「追蹤商品」）
-   ├─ Cron（*/10 * * * *）→ scheduled()：定期查價
+   ├─ Cron（*/10 * * * *）→ scheduled()：定期查價、清除垃圾桶到期商品
    └─ CYPD_FETCHER_URL（HTTPS，HMAC 簽章）→ fetcher/（Vercel，Python）→ momo、飛比
 ```
 
@@ -27,6 +27,7 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 | `src/manual.js`、`src/pending.js` | 手動比價 CRUD（revision＋audit）；`GET /api/pending` 待確認清單 |
 | `src/search.js`、`src/fetcher-client.js` | `GET /api/search`：D1 快取、間隔、冷卻，再以簽章呼叫 fetcher |
 | `src/tracking.js`、`src/tracking-run.js`、`src/grouping.js` | 追蹤商品 API、單次查價與排程、自動分組（純函式） |
+| `src/trash.js` | 垃圾桶：管理員列出、救回、立即永久刪除；排程清除到期（30 天）商品 |
 | `src/classifications.js` | 人工規格分類 API（D1、全站共用、依來源隔離、寫 audit） |
 | `fetcher/` | Python 抓價服務（Vercel）：`app.py`（Vercel Flask 預設入口）、`momo.py`、`feebee.py`、`tests/` |
 | `public/tracked.js`、`public/shell.js` | 追蹤商品頁；頁面切換、使用者選單 |
@@ -55,7 +56,7 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 
 | API | 說明 |
 | --- | --- |
-| `GET /api/me` | 登入者 `{employeeNo, displayName, workspaceRole}` |
+| `GET /api/me` | 登入者 `{employeeNo, displayName, workspaceRole, isAdmin}`（`isAdmin`＝Workspace Role 為 ADMIN 或 SUPER_ADMIN） |
 | `GET /api/audit?limit=` | 最近操作紀錄 |
 | `GET /api/search?source=momo｜shopee｜coupang&keyword=&page=` | 查價：D1 快取 10 分鐘、同上游間隔 15 秒、blocked 冷卻 30 分鐘；飛比一次抓取同時供蝦皮與酷澎（查價頁「全部」由前端依序呼叫三個來源並合併成一張表） |
 | `GET /api/search/recent` | 最近 10 個不同關鍵字（取自共用 `search_cache`，快取保留 1 天，所以只涵蓋最近一天） |
@@ -64,6 +65,9 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 | `GET／PUT /api/tracked/:id` | 詳情（三平台比較、走勢圖資料、候選、手動比價、售價紀錄）／編輯（帶 `revision`，衝突 409；不能改售價） |
 | `PUT /api/tracked/:id/price` | 調整某平台售價 `{platform, price, note, revision}`，寫售價紀錄與 audit |
 | `POST /api/tracked/:id/run` | 立即查價 |
+| `GET /api/trash` | 垃圾桶（只限管理員，其他人 403）：`{days: 30, products: [{id, name, model, deletedAt, deletedBy, purgeAt, daysLeft}]}` |
+| `POST /api/trash/:id/restore` | 救回（只限管理員），恢復為只手動查價；已有相同商品時回 409 `code: DUPLICATE`，帶 `{confirmDuplicate: true}` 再送才救回 |
+| `DELETE /api/trash/:id` | 立即永久刪除（只限管理員）：商品自己的資料一起刪，操作紀錄、`listing_classifications`、`search_cache` 保留 |
 | `PUT／DELETE /api/tracked/:id/judgments` | 人工判斷 `{source, listingKey, verdict: same｜other_package｜not_same, packageQuantity, packageUnit}`／恢復 |
 | `POST /api/tracked/:id/manual`、`PUT／DELETE /api/tracked/:id/manual/:mid` | 手動比價 `{platform: shopee｜momo｜coupang｜other, seller, url, price, checkedAt(YYYY-MM-DD), note}`；修改與刪除帶 `revision` |
 | `GET /api/pending` | 所有追蹤商品的待確認候選（依商品分組）與總數（導覽徽章） |
@@ -97,6 +101,8 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 
 **排程**：Worker Cron `*/10 * * * *`，只在臺北時間 08:00–22:00 執行，每次最多處理 1 個到期的啟用商品；每次查 momo 第 1 頁與飛比一次（有效關鍵字＝個別覆寫，否則共用關鍵字；走與 `/api/search` 同一個 `querySource`）。查完 `next_run_at` 為隨機 7–14 天後；任一來源被限制或節流則 1 小時後重試。
 
+**垃圾桶**：同一個 Cron 每次最多永久刪除 5 個進垃圾桶超過 30 天的商品（不限時段），每個商品一個 `DB.batch()`，以系統身分 `system` 記 `tracked.purge`。
+
 **儲存（不自動刪除，至少保留 5 年）**：`price_observations`（同規格每一筆，走勢圖資料來源）、`group_summaries`、`tracked_runs` 只增不刪；`latest_candidates` 每個商品只留最近一次候選清單。我的售價每次調整寫入 `my_price_changes`（含平台）。
 
 ## 本機開發與驗證
@@ -123,7 +129,7 @@ python3 ../../.github/scripts/scan-public-package.py dist
 | `/api/grok/tasks/:taskId` 及子路徑 | Grok 用 `GROK_API_TOKEN` 領取、回報進度、提問與回填 |
 | `/api/grok-tasks` 及子路徑 | 使用者經 CYID 派工、回答、重送、同意與再查 |
 | `PUT /api/tracked/:id/judgments` | 使用者經 CYID 修正並採用候選判讀 |
-| `DELETE /api/tracked/:id?revision=…` | 刪除追蹤項目，保留歷史並停止排程與目前判讀 |
+| `DELETE /api/tracked/:id?revision=…` | 刪除追蹤項目：移到垃圾桶 30 天，停止排程與目前判讀，到期由排程永久刪除 |
 | `DELETE /api/tracked/:id/candidates?group=pending` | 依確認時的候選快照清除單一商品全部待確認 |
 | `DELETE /api/grok-tasks?productId=…` | 清除指定商品的 Grok 批次及待複審回填 |
 | `DELETE /api/tracked/:id/candidates/:source/:listingKey` | 使用者經 CYID 以 `runId` 刪除當輪候選 |

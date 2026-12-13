@@ -1,7 +1,7 @@
 import {ApiError,json,readBody} from './http.js';
 import {configured,eventFor,dispatch} from './grok-client.js';
 import {auditStmt} from './audit.js';
-import {audit,conditions,currentItem,deliveryExpired,draftFields,eventUpdate,judgeBusy,noOtherJudge,openJudgeStates,stopJudges,taskById,taskDetail} from './grok-store.js';
+import {audit,candidateJoin,conditions,currentItem,deliveryExpired,draftFields,eventUpdate,judgeBusy,noOtherJudge,openJudgeStates,stopJudges,taskById,taskDetail} from './grok-store.js';
 import {writeJudgment} from './tracking.js';
 
 async function createTask(env,actor,data) {
@@ -16,8 +16,9 @@ async function createTask(env,actor,data) {
     const product=await db.prepare('SELECT * FROM tracked_products WHERE id=? AND deleted_at IS NULL').bind(data.productId).first();
     if(!product) throw new ApiError(404,'找不到商品');
     productId=product.id;snapshot=conditions(product);
-    rows=(await db.prepare("SELECT * FROM latest_candidates WHERE product_id=? AND source IN ('momo','coupang')").bind(productId).all()).results;
-    rows=rows.filter(c=>data.items?.length ? data.items.some(i=>i.source===c.source && i.listingKey===c.listing_key && i.runId===c.run_id) : ['pending','other'].includes(c.grp));
+    rows=(await db.prepare(`SELECT c.*, gi.status AS grok_status FROM latest_candidates c ${candidateJoin} WHERE c.product_id=? AND c.source IN ('momo','coupang')`).bind(productId).all()).results;
+    // Without a selection only candidates Grok has not answered this run are sent again (清單第 18 項).
+    rows=rows.filter(c=>data.items?.length ? data.items.some(i=>i.source===c.source && i.listingKey===c.listing_key && i.runId===c.run_id) : ['pending','other'].includes(c.grp) && !['answered','reviewed'].includes(c.grok_status));
     if (!rows.length || (data.items?.length && rows.length!==data.items.length)) throw new ApiError(409,'沒有可送出的候選，請更新清單');
   } else throw new ApiError(400,'任務類型不正確');
   const platforms=Object.fromEntries(rows.map(c=>[c.source,{status:'working'}]));
