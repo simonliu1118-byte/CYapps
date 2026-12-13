@@ -16,7 +16,7 @@ async function loadAudit() {
   try {
     const {entries} = await api('GET', '/api/audit?limit=100');
     $('audit-list').innerHTML = entries.length
-      ? `<div class="table-wrap"><table class="data-table wide"><thead><tr><th>時間</th><th>操作者</th><th>動作</th><th>內容</th></tr></thead><tbody>${entries.map(x => `<tr><td>${esc(displayTime(x.at))}</td><td>${esc(x.actor)}</td><td><span class="chip">${esc(ACTION_LABELS[x.action] || x.action)}</span></td><td>${esc(x.detail)}</td></tr>`).join('')}</tbody></table></div>`
+      ? `<div class="table-wrap"><table class="data-table wide audit-table"><thead><tr><th>時間</th><th>操作者</th><th>動作</th><th>內容</th></tr></thead><tbody>${entries.map(x => `<tr><td class="audit-time">${esc(displayTime(x.at))}</td><td class="audit-actor">${esc(x.actor)}</td><td class="audit-action"><span class="chip">${esc(ACTION_LABELS[x.action] || x.action)}</span></td><td class="audit-detail">${esc(x.detail)}</td></tr>`).join('')}</tbody></table></div>`
       : '<div class="empty"><strong>尚無操作紀錄</strong></div>';
   } catch (error) { $('audit-list').innerHTML = `<div class="notice error">${esc(error.message)}</div>`; }
 }
