@@ -88,7 +88,7 @@ test('救回：資料都在、恢復成停用；已有相同商品時先提醒�
 
 test('救回：CY Web 品號已由另一件追蹤時不能救回（一個品號只對應一件）；垃圾桶裡的不佔用品號', async t => {
   const a = await setup(t);
-  a.cyweb.set('C-1', {prices: {1: 300}});
+  a.cyweb.set('C-1', {prices: {1: 300, 2: 300}});   // momo 有售價才會查 momo（下面判讀 momo 的候選）
   const id = await a.filled({...product, cywebItemNo: 'C-1'});
   const other = await a.call('user', 'POST', '/api/tracked', {...product, name: '新的一件', cywebItemNo: 'C-1'});
   assert.equal(other.status, 201);   // 在垃圾桶裡的商品不佔用品號

@@ -10,7 +10,7 @@ import {candidateTable, bindJudging, candidateTasks, refreshCandidateTasks, send
 import {loadPending} from './pending.js';
 import {bindDraft, prepareDraft, refreshDrafts} from './grok-draft.js';
 
-const STATUS = {ok: '完成', no_match: '無符合結果', no_price: '無價格', rate_limited: '查詢間隔未到，1 小時後重試', blocked_cooldown: '冷卻中，1 小時後重試', blocked: '被限制，1 小時後重試', provider_refused: '被拒絕，1 小時後重試', network_error: '連線失敗，1 小時後重試'};
+const STATUS = {ok: '完成', skipped: '不比價，未查', no_match: '無符合結果', no_price: '無價格', rate_limited: '查詢間隔未到，1 小時後重試', blocked_cooldown: '冷卻中，1 小時後重試', blocked: '被限制，1 小時後重試', provider_refused: '被拒絕，1 小時後重試', network_error: '連線失敗，1 小時後重試'};
 const TABS = [['pending', '待確認'], ['same', '同規格'], ['other', '其他包裝'], ['unrelated', '不相關'], ['excluded', '不是同一商品']];
 
 let page = 1, listScroll = 0, requestId;
