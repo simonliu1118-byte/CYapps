@@ -11,6 +11,10 @@ const HOUR_MS = 3600 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const TAIPEI_MS = 8 * HOUR_MS;
 const USABLE = ['ok', 'no_match', 'no_price'];
+const PLATFORM_SOURCES = ['shopee', 'momo', 'coupang'];
+// Which platforms a check looks at: with a CY Web 品號, only those with a 網路價 (blank and 0 both mean 不比價, and arrive
+// here as null); without a 品號 there is no own price to compare, and the check keeps showing the market on all three.
+export const comparedPlatforms = ownPrices => Object.fromEntries(PLATFORM_SOURCES.map(p => [p, !ownPrices || ownPrices[p] !== null && ownPrices[p] !== undefined]));
 
 export const toTracked = row => ({
   id: row.id, name: row.name, model: row.model, attributes: JSON.parse(row.attributes_json),
@@ -58,18 +62,28 @@ export async function runTracked(env, productRow, trigger, {actor = null, now = 
   const judgments = new Map((await DB.prepare('SELECT * FROM listing_judgments WHERE product_id=?').bind(product.id).all()).results
     .map(j => [`${j.source}\u001f${j.listing_key}`, {verdict: j.verdict, packageQuantity: j.package_quantity, packageUnit: j.package_unit, titleSnapshot: j.title_snapshot}]));
 
+  // Our own CY Web price at this check: refresh the cache and keep a snapshot copy with the run (CY Web stays the source).
+  // Read first, because a platform whose 網路價 is blank or 0 is not compared, so it is not checked either (使用者 2026-12-13).
+  const linked = product.cywebItemNo ? cacheFrom(product.cywebItemNo, await readCywebItem(env, product.cywebItemNo), new Date().toISOString()) : null;
+  const ownPrices = product.cywebItemNo ? (linked?.prices ?? product.myPrices) : null;
+  const compared = comparedPlatforms(ownPrices);
   const keywords = effectiveKeywords(product);
   const statuses = {};
   const usable = {};
-  const momo = await querySource(env, 'momo', keywords.momo, 1);
-  statuses.momo = momo.status;
-  if (USABLE.includes(momo.status)) usable.momo = momo;
-  const shopee = await querySource(env, 'shopee', keywords.feebee, 1);
-  statuses.feebee = shopee.status;
-  if (USABLE.includes(shopee.status)) {
-    usable.shopee = shopee;
-    usable.coupang = await querySource(env, 'coupang', keywords.feebee, 1);
-  }
+  if (compared.momo) {
+    const momo = await querySource(env, 'momo', keywords.momo, 1);
+    statuses.momo = momo.status;
+    if (USABLE.includes(momo.status)) usable.momo = momo;
+  } else statuses.momo = 'skipped';
+  if (compared.shopee || compared.coupang) {
+    // One Feebee fetch serves both; the shopee query makes it, the coupang one reads the same cached result.
+    const shopee = await querySource(env, 'shopee', keywords.feebee, 1);
+    statuses.feebee = shopee.status;
+    if (USABLE.includes(shopee.status)) {
+      if (compared.shopee) usable.shopee = shopee;
+      if (compared.coupang) usable.coupang = await querySource(env, 'coupang', keywords.feebee, 1);
+    }
+  } else statuses.feebee = 'skipped';
 
   const runId = crypto.randomUUID();
   const observedAt = new Date().toISOString();
@@ -92,17 +106,17 @@ export async function runTracked(env, productRow, trigger, {actor = null, now = 
   for (const [key, list] of others) summaries.push(summaryOf(`other:${key}`, `${list[0].quantity} ${list[0].unit}`, list.map(c => c.price)));
 
   const finished = new Date().toISOString();
-  // Our own CY Web price at this check: refresh the cache and keep a snapshot copy with the run (CY Web stays the source).
-  const linked = product.cywebItemNo ? cacheFrom(product.cywebItemNo, await readCywebItem(env, product.cywebItemNo), finished) : null;
-  const snapshot = product.cywebItemNo ? JSON.stringify(linked?.prices ?? product.myPrices) : null;
-  const nextRunAt = Object.values(statuses).every(s => USABLE.includes(s))
+  if (linked?.syncedAt) linked.syncedAt = finished;
+  const snapshot = product.cywebItemNo ? JSON.stringify(ownPrices) : null;
+  const nextRunAt = Object.values(statuses).every(s => s === 'skipped' || USABLE.includes(s))
     ? randomRunTime(now, 7, 14, rand) : now + HOUR_MS;
   const statements = [
     DB.prepare(`INSERT INTO tracked_runs (id,product_id,started_at,finished_at,momo_status,feebee_status,trigger,my_prices_json)
       SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM tracked_products WHERE id=? AND deleted_at IS NULL)`)
       .bind(runId,product.id,started,finished,statuses.momo,statuses.feebee,trigger,snapshot,product.id),
     DB.prepare("SELECT CASE WHEN changes()=0 THEN json('tracking_removed') ELSE 1 END"),
-    ...sources.map(source => DB.prepare('DELETE FROM latest_candidates WHERE product_id=? AND source=?').bind(product.id, source)),
+    // Replaced by this check's candidates; a platform that is not compared any more leaves 待確認 too.
+    ...[...sources, ...PLATFORM_SOURCES.filter(p => !compared[p])].map(source => DB.prepare('DELETE FROM latest_candidates WHERE product_id=? AND source=?').bind(product.id, source)),
     ...candidates.map(c => DB.prepare('INSERT OR REPLACE INTO latest_candidates (product_id,source,listing_key,title,price,seller,url,grp,parsed_json,run_id) VALUES (?,?,?,?,?,?,?,?,?,?)')
       .bind(product.id, c.source, c.key, c.title, c.price, c.seller, c.url, c.group, JSON.stringify({...c.parsed, quantity: c.quantity, unit: c.unit, reason: c.reason}),runId)),
     ...priced('same').map(c => DB.prepare('INSERT INTO price_observations (run_id,product_id,source,listing_key,seller,title,price,url,observed_at) VALUES (?,?,?,?,?,?,?,?,?)')
