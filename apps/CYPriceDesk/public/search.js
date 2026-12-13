@@ -1,7 +1,7 @@
 // 查價 page: one keyword, one source selector (all / momo / shopee / coupang), one merged result table.
 // Spec parsing and manual 設定規格 (/api/classifications, shared and audited), exclusion, and 加入追蹤.
 import {displayTime, money} from './core.js';
-import {classification, groups, sanitizeAttributes, trackKeyword, uniqueListings} from './catalog-core.js';
+import {classification, groups, listingKeyOf, matchesSearched, sanitizeAttributes, searchedModels, trackKeyword, uniqueListings} from './catalog-core.js';
 import {PLATFORM_LABEL} from './compare.js';
 import {$, api, esc, showError, tag, toast} from './ui.js';
 import {openTrackedForm} from './tracked.js';
@@ -11,7 +11,7 @@ const USABLE = ['ok', 'no_match', 'no_price'];
 const ruleKey = (source, key) => `${source}\u001f${key}`;
 
 let keyword = '', products = [], effective = [], statuses = {}, rules = new Map(), momoPage = 0, momoNext = false;
-let sortKey = 'price', sortDir = 1, filter = 'all', editing = null, busy = false, sourceUrl = '';
+let sortKey = 'price', sortDir = 1, filter = 'all', editing = null, busy = false, sourceUrl = '', showOthers = false;
 
 // ---- recent searches ----
 async function loadRecent() {
@@ -30,7 +30,7 @@ $('s-recent').addEventListener('click', e => {
 // ---- fetching ----
 const toProducts = (source, list) => list.map(r => source === 'momo'
   ? {source, key: r.code, title: r.title, price: r.price, url: r.url, seller: ''}
-  : {source, key: r.url, title: r.title, price: r.price, url: r.url, seller: r.seller || r.merchant || ''});
+  : {source, key: listingKeyOf(source, r.url), title: r.title, price: r.price, url: r.url, seller: r.seller || r.merchant || ''});
 
 async function fetchSource(source, page = 1) {
   try {
@@ -51,7 +51,7 @@ async function run() {
   if (!keyword) return;
   busy = true;
   $('s-submit').disabled = true;
-  products = []; effective = []; statuses = {}; momoNext = false; sourceUrl = ''; filter = 'all';
+  products = []; effective = []; statuses = {}; momoNext = false; sourceUrl = ''; filter = 'all'; showOthers = false;
   $('s-recent').innerHTML = '';
   $('s-result').hidden = false;
   $('s-status').textContent = '查詢中…';
@@ -85,7 +85,10 @@ async function loadRules(sources) {
     for (const c of (await api('GET', `/api/classifications?source=${source}`)).classifications) rules.set(ruleKey(source, c.listingKey), c);
   }
 }
-function classify() { effective = products.map((p, i) => ({...classification(p, rules.get(ruleKey(p.source, p.key))), i})); }
+function classify() {
+  const wanted = searchedModels(keyword);
+  effective = products.map((p, i) => ({...classification(p, rules.get(ruleKey(p.source, p.key))), i, matched: matchesSearched(wanted, p.title)}));
+}
 
 // ---- rendering ----
 function statusText(source, res) {
@@ -125,12 +128,18 @@ function render() {
   $('s-filter').innerHTML = [['all', '全部'], ...SOURCES.map(s => [s, PLATFORM_LABEL[s]])]
     .map(([k, label]) => `<button type="button" data-filter="${k}" class="${filter === k ? 'selected' : ''}">${label} ${k === 'all' ? effective.length : effective.filter(p => p.source === k).length}</button>`).join('');
   const rows = visibleRows();
-  $('s-body').innerHTML = rows.length ? rows.map(p => `<tr class="${p.excluded ? 'is-excluded' : ''}" data-i="${p.i}">
+  // 型號相符的列在前；對不上的收進「其他結果」，按一下才展開（清單第 5 項）。
+  const matched = rows.filter(p => p.matched), others = rows.filter(p => !p.matched);
+  const shown = matched.length && !showOthers ? matched : [...matched, ...others];
+  const fold = matched.length && others.length
+    ? `<tr class="others-row"><td colspan="5"><button type="button" class="btn small" id="s-others" aria-expanded="${showOthers}">${showOthers ? '收起' : '展開'}其他結果 ${others.length} 筆</button> <span class="muted">標題裡沒有搜尋的型號</span></td></tr>` : '';
+  const rowHtml = p => `<tr class="${p.excluded ? 'is-excluded' : ''}${p.matched ? '' : ' is-other'}" data-i="${p.i}">
     <td>${tag(p.source)}</td>
     <td><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.title)}</a>${p.seller ? `<small>${esc(p.seller)}</small>` : ''}</td>
     <td class="num">${p.price === null ? '<span class="muted">未取得</span>' : money(p.price)}</td>
     <td>${specCell(p)}</td>
-    <td><div class="row-actions"><button type="button" class="btn small" data-act="spec">設定規格</button><button type="button" class="btn small" data-act="exclude">${p.excluded ? '取消排除' : '不使用'}</button><button type="button" class="btn small" data-act="track">加入追蹤</button></div></td></tr>`).join('')
+    <td><div class="row-actions"><button type="button" class="btn small" data-act="spec">設定規格</button><button type="button" class="btn small" data-act="exclude">${p.excluded ? '取消排除' : '不使用'}</button><button type="button" class="btn small" data-act="track">加入追蹤</button></div></td></tr>`;
+  $('s-body').innerHTML = rows.length ? shown.filter(p => p.matched).map(rowHtml).join('') + fold + shown.filter(p => !p.matched).map(rowHtml).join('')
     : `<tr><td colspan="5" class="muted">${effective.length ? '沒有符合篩選的商品。' : '沒有查到商品。'}</td></tr>`;
   for (const b of document.querySelectorAll('#s-table .sort')) b.parentElement.setAttribute('aria-sort', b.dataset.sort === sortKey ? (sortDir > 0 ? 'ascending' : 'descending') : 'none');
   renderSummary(rows);
@@ -155,6 +164,7 @@ $('s-table').querySelector('thead').addEventListener('click', e => {
   render();
 });
 $('s-body').addEventListener('click', async e => {
+  if (e.target.closest('#s-others')) { showOthers = !showOthers; render(); return; }
   const button = e.target.closest('button[data-act]');
   if (!button) return;
   const p = effective[Number(button.closest('tr').dataset.i)];

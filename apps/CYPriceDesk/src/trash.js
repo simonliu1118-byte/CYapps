@@ -1,7 +1,9 @@
 // 垃圾桶 (使用者 2026-12-13): a deleted tracked product stays in the trash for 30 days with all of its data, hidden from every
 // page and from scheduling. Workspace admins can list the trash, restore a product (it comes back inactive) or delete it
-// permanently at once; the scheduled job deletes expired ones. audit_log is never deleted, and listing_classifications and
-// search_cache are shared by every product, so they are left alone.
+// permanently at once; the scheduled job deletes expired ones. listing_classifications and search_cache are shared by every
+// product, so they are left alone. The product's audit_log rows stay, stamped with the purge time: they are kept for the
+// period set on the 資料庫 page (5 years by default, 清單第 11 項) and then removed by src/retention.js.
+// 測試商品（清單第 26 項）can all be deleted permanently at once: DELETE /api/trash?test=1.
 import {ApiError, json, readBody} from './http.js';
 import {auditStmt} from './audit.js';
 import {normalize} from '../public/catalog-core.js';
@@ -26,6 +28,7 @@ const OWN_DATA = [
   'DELETE FROM listing_judgments WHERE product_id=?',
   'DELETE FROM manual_comparisons WHERE product_id=?',
   'DELETE FROM my_price_changes WHERE product_id=?',
+  'DELETE FROM price_confirmations WHERE product_id=?',
   'DELETE FROM tracked_runs WHERE product_id=?'
 ];
 
@@ -35,9 +38,14 @@ function purgeStatements(DB, actor, row, now, reason, expiredBefore = null) {
   return [
     DB.prepare(`SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM tracked_products WHERE id=? AND deleted_at=?
       AND (? IS NULL OR deleted_at<?)) THEN json('not_in_trash') ELSE 1 END`).bind(row.id, row.deleted_at, expiredBefore, expiredBefore),
+    // Audit rows kept under a manual comparison's or a Grok task's own id are found before those rows are deleted.
+    DB.prepare(`UPDATE audit_log SET product_purged_at=? WHERE product_purged_at IS NULL AND (
+      entity_id IN (SELECT id FROM manual_comparisons WHERE product_id=?) OR entity_id IN (SELECT id FROM grok_tasks WHERE product_id=?))`).bind(now, row.id, row.id),
     ...OWN_DATA.map(sql => DB.prepare(sql).bind(row.id)),
     DB.prepare('DELETE FROM tracked_products WHERE id=? AND deleted_at=?').bind(row.id, row.deleted_at),
-    auditStmt(DB, actor, now, 'tracked.purge', row.id, {name: row.name, model: row.model, deletedAt: row.deleted_at}, {reason}, true)
+    auditStmt(DB, actor, now, 'tracked.purge', row.id, {name: row.name, model: row.model, deletedAt: row.deleted_at}, {reason}, true),
+    // The product's own rows: tracked.*, candidate.* (its id) and judgment.* / price.* (its id, then ':source:key').
+    DB.prepare(`UPDATE audit_log SET product_purged_at=? WHERE product_purged_at IS NULL AND (entity_id=? OR substr(entity_id,1,length(?)+1)=?||':')`).bind(now, row.id, row.id, row.id)
   ];
 }
 
@@ -50,12 +58,12 @@ async function trashed(DB, id) {
 }
 
 async function list(DB, now) {
-  const rows = (await DB.prepare(`SELECT p.id,p.name,p.model,p.package_quantity,p.package_unit,p.deleted_at,
+  const rows = (await DB.prepare(`SELECT p.id,p.name,p.model,p.package_quantity,p.package_unit,p.deleted_at,p.is_test,
       (SELECT actor_name FROM audit_log WHERE action='tracked.delete' AND entity_id=p.id ORDER BY id DESC LIMIT 1) AS deleted_by
     FROM tracked_products p WHERE p.deleted_at IS NOT NULL ORDER BY p.deleted_at DESC, p.id`).all()).results;
   return rows.map(r => ({
     id: r.id, name: r.name, model: r.model, packageQuantity: r.package_quantity, packageUnit: r.package_unit,
-    deletedAt: r.deleted_at, deletedBy: r.deleted_by || '', purgeAt: expiryOf(r.deleted_at),
+    deletedAt: r.deleted_at, deletedBy: r.deleted_by || '', purgeAt: expiryOf(r.deleted_at), isTest: Boolean(r.is_test),
     daysLeft: Math.max(0, Math.ceil((Date.parse(expiryOf(r.deleted_at)) - now) / DAY_MS))
   }));
 }
@@ -75,6 +83,16 @@ export async function handleTrashApi(request, env, url, actor) {
   try {
     if (!isAdmin(actor)) throw new ApiError(403, '只有管理員可以使用垃圾桶');
     if (path === '/api/trash' && request.method === 'GET') return json({days: TRASH_DAYS, products: await list(DB, Date.now())});
+    if (path === '/api/trash' && request.method === 'DELETE' && url.searchParams.get('test') === '1') {
+      const rows = (await DB.prepare('SELECT id,name,model,deleted_at FROM tracked_products WHERE deleted_at IS NOT NULL AND is_test=1 ORDER BY deleted_at').all()).results;
+      const now = new Date().toISOString();
+      let purged = 0;
+      for (const row of rows) {
+        try { await DB.batch(purgeStatements(DB, actor, row, now, 'test')); purged++; }
+        catch (error) { if (!String(error.message).includes('malformed JSON')) throw error; }
+      }
+      return json({purged});
+    }
     const match = path.match(/^\/api\/trash\/([^/]+)(?:\/(restore))?$/);
     if (!match) return null;
     const id = decodeURIComponent(match[1]);

@@ -96,6 +96,43 @@ function trackKeyword(searched, model) {
   return words.join(' ') || searched;
 }
 
+// 查價頁的排序（清單第 5 項）：搜尋字裡的型號出現在標題裡的列算「型號相符」，排在前面；其他的收進「其他結果」。
+// Searching without a model (only words) treats every row as matching, so nothing is folded away.
+const bare=v=>short(v).replace(/[\s-]+/g,"");
+function searchedModels(searched){return models(normalize(searched)).map(bare);}
+function matchesSearched(wanted,title){
+  if(!wanted.length)return true;
+  const own=models(normalize(title)).map(bare);
+  return wanted.some(m=>own.includes(m));
+}
+
+// 蝦皮、酷澎的結果連結是飛比的轉址網址（600 到 800 字）。網址裡找得到平台真正的商品編號時，改用編號當這筆商品的
+// 識別碼（清單第 11 項），省空間，也不怕同一件商品每次拿到不同的轉址網址；找不到就照舊用網址本身。
+// 蝦皮：…-i.<店號>.<商品號> 或 /product/<店號>/<商品號>；酷澎：/products/<商品號>，有 itemId 時加上（不同規格是不同 itemId）。
+function decodedLink(url){
+  let text=String(url??"");
+  for(let i=0;i<4;i++){
+    let next;
+    try{next=decodeURIComponent(text);}catch{break;}
+    if(next===text)break;
+    text=next;
+  }
+  return text;
+}
+function listingKeyOf(source,url){
+  const link=String(url??"");
+  if(source!=="shopee"&&source!=="coupang")return link;
+  const text=decodedLink(link);
+  if(source==="shopee"){
+    const m=text.match(/shopee\.tw\/(?:[^?#\s]*-i\.(\d+)\.(\d+)|product\/(\d+)\/(\d+))/i);
+    return m?`shopee:${m[1]??m[3]}.${m[2]??m[4]}`:link;
+  }
+  const m=text.match(/coupang\.com\/(?:[a-z]{2}\/)?(?:vp\/)?products\/(\d+)([^#\s]*)/i);
+  if(!m)return link;
+  const item=m[2].match(/[?&]itemId=(\d+)/i);
+  return `coupang:${m[1]}${item?`:${item[1]}`:""}`;
+}
+
 function sanitizeAttributes(raw) {
   const out={};
   if (!raw || typeof raw!=="object" || Array.isArray(raw))return out;
@@ -167,4 +204,4 @@ function groups(products) {
     .sort((a,b)=>b.items.length-a.items.length || a.model.localeCompare(b.model,"zh-TW"));
 }
 
-export {normalize,uniqueListings,trackKeyword,parseTitle,classification,facets,filtered,calcStats,groups,sanitizeAttributes};
+export {normalize,listingKeyOf,uniqueListings,trackKeyword,searchedModels,matchesSearched,parseTitle,classification,facets,filtered,calcStats,groups,sanitizeAttributes};

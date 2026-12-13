@@ -1,5 +1,6 @@
 // One native-SVG trend chart (WO-1.4.0 §2.7): per platform the same-spec lowest price (solid) and median (dashed),
-// our own price as a thick step line, manual comparisons as dots; toggles, 3 months / 1 year / all, hover or tap tooltip.
+// our own price as a thick step line, manual comparisons as diamonds in their platform's colour and toggled within that
+// platform (清單第 23 項); toggles, 3 months / 1 year / all, hover or tap tooltip.
 import {PLATFORMS, PLATFORM_COLOR, PLATFORM_LABEL, dayNumber, valueAt} from './compare.js';
 import {money} from './core.js';
 import {esc} from './ui.js';
@@ -24,17 +25,18 @@ function niceTicks(lo, hi, count = 4) {
 export function createChart(root, data, today, state) {
   const lines = PLATFORMS.flatMap(p => ['min', 'median', 'mine'].map(kind => ({id: `${p}:${kind}`, platform: p, kind, points: data.platforms[p][kind]})))
     .filter(l => l.points.length);
-  const hasManual = data.manual.length > 0;
+  const manualIn = p => data.manual.some(m => m.platform === p);
   state.range ||= '3m';
-  state.on ||= new Set([...lines.filter(l => l.kind !== 'median').map(l => l.id), ...(hasManual ? ['manual'] : [])]);
+  state.on ||= new Set([...lines.filter(l => l.kind !== 'median').map(l => l.id), ...PLATFORMS.filter(manualIn).map(p => `${p}:manual`)]);
 
   root.innerHTML = `<div class="chart-controls"><div class="chart-toggles"></div><div class="segmented" role="group" aria-label="時間範圍">${Object.entries(RANGE_LABEL).map(([k, label]) => `<button type="button" data-range="${k}">${label}</button>`).join('')}</div></div>
     <div class="chart-plot"><svg role="img" aria-label="價格走勢圖"></svg><div class="chart-tip" hidden></div></div><p class="chart-empty muted" hidden>目前沒有可顯示的資料：查價後才會有市場價格，調整售價後才會有售價線。</p>`;
   const toggles = root.querySelector('.chart-toggles'), plot = root.querySelector('.chart-plot'), svg = root.querySelector('svg'), tip = root.querySelector('.chart-tip'), empty = root.querySelector('.chart-empty');
 
   toggles.innerHTML = PLATFORMS.map(p => `<div class="chart-group" style="--c:${PLATFORM_COLOR[p]}"><strong>${PLATFORM_LABEL[p]}</strong>${lines.filter(l => l.platform === p).map(l =>
-    `<button type="button" class="line-toggle" data-line="${l.id}" aria-pressed="${state.on.has(l.id)}"><i class="sw sw-${l.kind}"></i>${KIND_LABEL[l.kind]}</button>`).join('') || '<span class="muted">尚無資料</span>'}</div>`).join('')
-    + (hasManual ? `<div class="chart-group"><strong>其他</strong><button type="button" class="line-toggle" data-line="manual" aria-pressed="${state.on.has('manual')}"><i class="sw sw-dot"></i>手動比價</button></div>` : '');
+    `<button type="button" class="line-toggle" data-line="${l.id}" aria-pressed="${state.on.has(l.id)}"><i class="sw sw-${l.kind}"></i>${KIND_LABEL[l.kind]}</button>`).join('')
+    + (manualIn(p) ? `<button type="button" class="line-toggle" data-line="${p}:manual" aria-pressed="${state.on.has(`${p}:manual`)}"><i class="sw sw-manual"></i>手動比價</button>` : '')
+    || '<span class="muted">尚無資料</span>'}</div>`).join('');
   const syncButtons = () => {
     for (const b of root.querySelectorAll('[data-range]')) b.classList.toggle('selected', b.dataset.range === state.range);
     for (const b of toggles.querySelectorAll('[data-line]')) b.setAttribute('aria-pressed', String(state.on.has(b.dataset.line)));
@@ -65,7 +67,7 @@ export function createChart(root, data, today, state) {
       }
       return {...l, pts: points};
     }).filter(l => l.pts.length);
-    const dots = state.on.has('manual') ? data.manual.map(m => ({...m, n: dayNumber(m.day)})).filter(m => clamp(m.n)) : [];
+    const dots = data.manual.filter(m => state.on.has(`${m.platform}:manual`)).map(m => ({...m, n: dayNumber(m.day)})).filter(m => clamp(m.n));
     const values = [...shown.flatMap(l => l.pts.map(p => p.value)).filter(v => v !== null), ...dots.map(d => d.price)];
     empty.hidden = values.length > 0;
     svg.toggleAttribute('hidden', values.length === 0);
@@ -110,7 +112,11 @@ export function createChart(root, data, today, state) {
         if (l.kind === 'min') for (const p of l.pts) el('circle', {cx: x(p.n), cy: y(p.value), r: 3, fill: color});
       }
     }
-    for (const m of dots) el('circle', {cx: x(m.n), cy: y(m.price), r: 5.5, fill: PLATFORM_COLOR[m.platform], stroke: '#fff', 'stroke-width': 1.5});
+    // A diamond, not a dot, so a manual price on the platform's line reads as manual.
+    for (const m of dots) {
+      const cx = x(m.n), cy = y(m.price), r = 6.5;
+      el('polygon', {points: `${cx},${cy - r} ${cx + r},${cy} ${cx},${cy + r} ${cx - r},${cy}`, fill: '#fff', stroke: PLATFORM_COLOR[m.platform], 'stroke-width': 2.5, class: 'manual-mark'});
+    }
 
     const guide = el('line', {y1: MARGIN.t, y2: height - MARGIN.b, class: 'guide', visibility: 'hidden'});
     view = {start, end, x, shown, dots, guide, height, eventDays: [...new Set([...shown.flatMap(l => l.pts.map(p => p.n)), ...dots.map(d => d.n)])]};
@@ -135,7 +141,7 @@ export function createChart(root, data, today, state) {
       return `<div class="tt-row" style="--c:${PLATFORM_COLOR[l.platform]}"><i class="sw sw-${l.kind}"></i><span>${PLATFORM_LABEL[l.platform]} ${KIND_LABEL[l.kind]}</span><b>${money(hit.value)}</b>${stale}</div>`;
     });
     for (const d of view.dots.filter(d => d.day === day)) {
-      rows.push(`<div class="tt-row" style="--c:${PLATFORM_COLOR[d.platform]}"><i class="sw sw-dot"></i><span>${PLATFORM_LABEL[d.platform]} 手動比價${d.seller ? `（${esc(d.seller)}）` : ''}</span><b>${money(d.price)}</b></div>`);
+      rows.push(`<div class="tt-row" style="--c:${PLATFORM_COLOR[d.platform]}"><i class="sw sw-manual"></i><span>${PLATFORM_LABEL[d.platform]} 手動比價${d.seller ? `（${esc(d.seller)}）` : ''}</span><b>${money(d.price)}</b></div>`);
     }
     view.guide.setAttribute('x1', view.x(n));
     view.guide.setAttribute('x2', view.x(n));

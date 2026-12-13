@@ -1,4 +1,5 @@
-// 垃圾桶 page (管理員 only): products deleted in the last 30 days, with 救回 and 立即永久刪除.
+// 垃圾桶 page (管理員 only): products deleted in the last 30 days, with 救回 and 立即永久刪除;
+// 測試商品 are marked and can all be deleted permanently at once (清單第 26 項).
 import {displayTime} from './core.js';
 import {$, api, esc, showError, toast} from './ui.js';
 
@@ -15,8 +16,10 @@ async function loadTrash() {
 
 function render() {
   if (!products.length) { $('trash-list').innerHTML = '<div class="empty"><strong>垃圾桶是空的</strong></div>'; return; }
-  $('trash-list').innerHTML = `<div class="table-wrap"><table class="data-table wide trash-table"><thead><tr><th>商品</th><th>刪除者</th><th>刪除時間</th><th>剩下</th><th aria-label="操作"></th></tr></thead><tbody>${products.map(p => `<tr data-id="${esc(p.id)}">
-    <td data-mobile-label="商品"><strong>${esc(p.name)}</strong><small class="muted">型號 ${esc(p.model) || '未設定'} · ${p.packageQuantity} ${esc(p.packageUnit)}</small></td>
+  const tests = products.filter(p => p.isTest).length;
+  $('trash-list').innerHTML = (tests ? `<div class="notice trash-tests"><span>垃圾桶裡有 ${tests} 個測試商品</span><button type="button" class="btn small danger" id="trash-purge-tests">永久刪除全部測試商品</button></div>` : '')
+    + `<div class="table-wrap"><table class="data-table wide trash-table"><thead><tr><th>商品</th><th>刪除者</th><th>刪除時間</th><th>剩下</th><th aria-label="操作"></th></tr></thead><tbody>${products.map(p => `<tr data-id="${esc(p.id)}">
+    <td data-mobile-label="商品"><strong>${esc(p.name)}</strong>${p.isTest ? ' <span class="chip">測試</span>' : ''}<small class="muted">型號 ${esc(p.model) || '未設定'} · ${p.packageQuantity} ${esc(p.packageUnit)}</small></td>
     <td data-mobile-label="刪除者">${esc(p.deletedBy) || '—'}</td>
     <td data-mobile-label="刪除時間">${esc(displayTime(p.deletedAt))}</td>
     <td data-mobile-label="剩下">${p.daysLeft} 天</td>
@@ -25,7 +28,18 @@ function render() {
 
 function openAction(product, action, duplicate = null) {
   acting = {product, action, duplicate};
-  const purge = action === 'purge';
+  const purge = action === 'purge' || action === 'purge-tests';
+  if (action === 'purge-tests') {
+    const tests = products.filter(p => p.isTest);
+    $('trash-title').textContent = `永久刪除全部 ${tests.length} 個測試商品？`;
+    $('trash-name').textContent = tests.map(p => p.name).join('、');
+    $('trash-message').textContent = '只刪除垃圾桶裡標記為測試商品的商品，連同它們的查價紀錄、判讀、手動比價和售價紀錄，不能復原。操作紀錄會保留。';
+    $('trash-submit').textContent = '永久刪除';
+    $('trash-submit').className = 'btn danger';
+    $('trash-error').hidden = true;
+    if (!$('trash-dialog').open) $('trash-dialog').showModal();
+    return;
+  }
   $('trash-title').textContent = purge ? '永久刪除這個商品？' : duplicate ? '已有相同的商品，仍要救回？' : '救回這個商品？';
   $('trash-name').textContent = `${product.name} · ${product.model || '未設定型號'}`;
   $('trash-message').textContent = purge
@@ -40,6 +54,7 @@ function openAction(product, action, duplicate = null) {
 }
 
 $('trash-list').addEventListener('click', e => {
+  if (e.target.closest('#trash-purge-tests')) { openAction(null, 'purge-tests'); return; }
   const button = e.target.closest('[data-trash-act]');
   if (!button) return;
   const product = products.find(p => p.id === button.closest('tr').dataset.id);
@@ -51,8 +66,15 @@ $('trash-form').addEventListener('submit', async e => {
   const submit = $('trash-submit');
   submit.disabled = true;
   const {product, action, duplicate} = acting;
-  const path = '/api/trash/' + encodeURIComponent(product.id);
   try {
+    if (action === 'purge-tests') {
+      const {purged} = await api('DELETE', '/api/trash?test=1');
+      $('trash-dialog').close();
+      toast(`已永久刪除 ${purged} 個測試商品`);
+      await loadTrash();
+      return;
+    }
+    const path = '/api/trash/' + encodeURIComponent(product.id);
     if (action === 'purge') await api('DELETE', path);
     else await api('POST', path + '/restore', {confirmDuplicate: Boolean(duplicate)});
     $('trash-dialog').close();
