@@ -183,6 +183,28 @@ test('CY Web 連動：列表與明細每次讀最新售價；讀不到時顯示�
   assert.deepEqual([p.myPrices, p.cyweb.status], [{shopee: null, momo: null, coupang: null}, 'not_found']);
 });
 
+test('網路價填 0 和留空一樣是「不比價」：售價、比較、快照、調價紀錄都當成沒有售價', async t => {
+  const a = await setup();
+  t.after(a.fetcher.restore);
+  a.cyweb.set('A-100', {prices: {1: 130, 2: 0, 3: 130}});   // momo 填 0
+  const id = (await (await a.call('POST', '/api/tracked', product)).json()).product.id;
+  const looked = await (await a.call('GET', '/api/tracked/cyweb/A-100')).json();
+  assert.deepEqual(looked.item.prices, {shopee: 130, momo: null, coupang: 130});
+  a.fetcher.respond = ({path}) => path === '/v1/momo' ? momoResults(TITLES) : feebeeResults();
+  a.open();
+  assert.equal((await a.call('POST', `/api/tracked/${id}/run`)).status, 200);
+  assert.deepEqual(JSON.parse(a.sql.prepare('SELECT my_prices_json v FROM tracked_runs WHERE product_id=?').get(id).v), {shopee: 130, momo: null, coupang: 130});
+  a.cyweb.changes.set('A-100', [
+    {platformId: '2', at: '2026-12-01T00:00:00.000Z', before: null, after: 0, actorName: '測試員工'},    // 留空改 0：不是調價
+    {platformId: '2', at: '2026-12-05T00:00:00.000Z', before: 0, after: 150, actorName: '測試員工'},
+    {platformId: '2', at: '2026-12-10T00:00:00.000Z', before: 150, after: 0, actorName: '測試員工'}]);
+  const d = await (await a.call('GET', `/api/tracked/${id}`)).json();
+  assert.deepEqual(d.product.myPrices, {shopee: 130, momo: null, coupang: 130});
+  assert.equal(d.platforms.momo.mine, null);
+  assert.equal(d.platforms.momo.gap, null);
+  assert.deepEqual(d.priceChanges.map(c => [c.at.slice(0, 10), c.oldPrice, c.newPrice]), [["2026-12-10", 150, null], ["2026-12-05", null, 150]]);
+});
+
 test('登入：未登入開 ?cyweb= 網址，登入後回到同一個網址（CY Web 商品頁的按鈕）', async () => {
   const {env, identity} = createTestEnv();
   const start = await worker.fetch(new Request(ORIGIN + '/?cyweb=A-100', {redirect: 'manual'}), env);
