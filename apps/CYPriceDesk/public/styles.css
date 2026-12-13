@@ -204,7 +204,12 @@ dialog::backdrop { background: var(--backdrop); }
 .pcard-stats dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; font-size: var(--fs-sm); }
 .pcard .hint { margin: 8px 0 0; }
 .platform-fields { display: grid; gap: 8px; margin-top: 12px; }
-.pf-head, .pf-row { display: grid; grid-template-columns: 120px minmax(0, 1fr) minmax(0, 1.6fr); gap: 8px; align-items: center; }
+.pf-head, .pf-row { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 8px; align-items: center; }
+.input-with-button { display: flex; gap: 6px; }
+.input-with-button .btn { white-space: nowrap; }
+.input-with-button input { flex: 1; min-width: 0; color: var(--text); font-weight: 400; }
+.cyweb-state { display: block; color: var(--text-muted); font-size: var(--fs-sm); }
+.cyweb-state.warn { color: var(--warning); }
 .pf-head { color: var(--text-muted); font-size: var(--fs-sm); font-weight: 500; }
 .pf-row strong { font-size: var(--fs-sm); padding-left: 8px; border-left: 4px solid var(--c); }
 .platform-fields .hint { margin: 0; }

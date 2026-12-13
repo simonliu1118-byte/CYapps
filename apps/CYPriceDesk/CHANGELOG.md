@@ -2,6 +2,17 @@
 
 > 本文件只記錄歷史，不是規則來源。版本來源為 `VERSION` 與 `BUILD`。
 
+## V1.10.0（Build 0）— 2026-12-13
+
+CY Web 連動第一階段（規劃文件「CYWEB 商品連動價格觀測室查價規劃」，使用者 2026-12-13 決定）。需配合 CY Web V0.33.26（chihyuan-web），**先部署 CY Web 再部署本版**。
+
+- 我的售價改從 CY Web 讀：依 CY Web 品號經 Service Binding `CYWEB`（CY Web 具名入口 `PriceDeskReader`，唯讀 RPC）讀商品與蝦皮／momo／酷澎網路售價（平台以 CY Web id 1／2／3 對應）。列表與明細每次開啟都讀最新售價；讀不到 CY Web 時顯示上次讀到的售價與時間，頁面照常可用。CY Web 已停用或找不到品號時另外標示。
+- 移除價格觀測室的「調整售價」與自己的售價紀錄（`my_price_changes`，正式資料 2026-12-13 查為 0 筆）。售價調整紀錄改讀 CY Web；走勢圖「我的售價」線用 CY Web 調價紀錄，讀不到時用每次查價留下的售價快照（`tracked_runs.my_prices_json`）。
+- 新增與編輯：「從 CY Web 帶入」名稱、型號（CY Web 規格）、包裝單位，包裝數量由人確認；品號不存在回「CY Web 找不到這個品號」，讀不到 CY Web 時請稍後再試。一個 CY Web 品號只對應一件追蹤商品（垃圾桶裡的不算），新增、修改、救回遇到已占用的品號都會擋下。
+- CY Web 商品頁的「價格觀測室」按鈕開 `/?cyweb=<品號>`：已追蹤就開該商品明細，沒有就開新增視窗並帶入；未登入時登入後回到同一個網址。
+- D1 migration `0008_cyweb_link.sql`：`tracked_products` 加 `cyweb_status`、`cyweb_synced_at` 與 CY Web 品號唯一索引，`tracked_runs` 加 `my_prices_json`，刪除 `my_price_changes`。（`0007` 留給同時進行的待改清單版本。）
+- 部署：設定加 `CYWEB` binding；`.github/scripts/resolve-deploy-runtime.mjs` 以 `CYWEB_PORTAL_URL` 的主機名稱查 custom domain 得到 CY Web Worker 名稱並先遮蔽，不放進 repo。
+
 ## V1.9.0（Build 0）— 2026-12-13
 
 依 1.7.0 驗收待改清單剩下的第 5、11、17、19、23、26 項（使用者 2026-12-13 照建議）。需要 migration `0007_retention_and_test_products.sql`。

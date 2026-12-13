@@ -5,7 +5,7 @@ import {$, api, esc, showError, toast} from './ui.js';
 const TABLE_LABEL = {
   tracked_products: '追蹤商品', tracked_runs: '查價批次', latest_candidates: '最新查價結果', price_observations: '歷史價格',
   group_summaries: '分組摘要', listing_judgments: '商品判讀', listing_classifications: '商品分類', manual_comparisons: '手動比價',
-  my_price_changes: '售價紀錄', price_confirmations: '已確認的規格價', grok_tasks: 'Grok 任務', grok_task_items: 'Grok 任務明細',
+  price_confirmations: '已確認的規格價', grok_tasks: 'Grok 任務', grok_task_items: 'Grok 任務明細',
   grok_questions: 'Grok 問題', audit_log: '操作紀錄', search_cache: '查價暫存', app_settings: '設定', upstream_state: '來源狀態'
 };
 let info = null;

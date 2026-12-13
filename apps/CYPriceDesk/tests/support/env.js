@@ -17,13 +17,35 @@ const ASSETS = {
   }
 };
 
+// Stand-in for CY Web's PriceDeskReader entrypoint (Service Binding RPC). Tests put items and 調價紀錄 in `items` / `changes`
+// and set `down` to simulate CY Web being unreachable. Prices are keyed by CY Web platform id (1 蝦皮, 2 momo, 3 酷澎).
+export function createFakeCyweb() {
+  const cyweb = {
+    items: new Map(), changes: new Map(), down: false, calls: [],
+    set(itemNo, {name = '商品 ' + itemNo, spec = '', unit = '個', active = true, prices = {}} = {}) {
+      cyweb.items.set(itemNo, {itemNo, name, spec, unit, active, prices: {1: null, 2: null, 3: null, ...prices}});
+    },
+    binding: {
+      async getItemByNo(itemNo) { cyweb.calls.push(['getItemByNo', itemNo]); if (cyweb.down) throw new Error('down'); return structuredClone(cyweb.items.get(itemNo) ?? null); },
+      async getItemsByNos(itemNos) {
+        cyweb.calls.push(['getItemsByNos', itemNos]);
+        if (cyweb.down) throw new Error('down');
+        return itemNos.map(no => cyweb.items.get(no)).filter(Boolean).map(x => structuredClone(x));
+      },
+      async getPriceChanges(itemNo) { cyweb.calls.push(['getPriceChanges', itemNo]); if (cyweb.down) throw new Error('down'); return structuredClone(cyweb.changes.get(itemNo) ?? []); }
+    }
+  };
+  return cyweb;
+}
+
 export function createTestEnv() {
   const identity = createFakeIdentity();
   const DB = createD1();
+  const cyweb = createFakeCyweb();
   return {
-    identity,
+    identity, cyweb,
     env: {
-      DB, ASSETS, IDENTITY: identity,
+      DB, ASSETS, IDENTITY: identity, CYWEB: cyweb.binding,
       CYID_APPLICATION_ID: APPLICATION_ID, CYID_WORKSPACE_ID: WORKSPACE_ID, CYWEB_PORTAL_URL: 'https://portal.example.test/',
       CYPD_FETCHER_URL: 'https://fetcher.example.test', CYPD_FETCHER_SECRET: FETCHER_SECRET
     }

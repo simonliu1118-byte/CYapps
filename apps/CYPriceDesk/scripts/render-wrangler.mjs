@@ -12,6 +12,7 @@ const REQUIRED = {
   CF_D1_DATABASE_NAME: '__CF_D1_DATABASE_NAME__',
   CF_D1_DATABASE_ID: '__CF_D1_DATABASE_ID__',
   CF_IDENTITY_SERVICE: '__CF_IDENTITY_SERVICE__',
+  CF_CYWEB_SERVICE: '__CF_CYWEB_SERVICE__',
   CF_CYID_APPLICATION_ID: '__CF_CYID_APPLICATION_ID__',
   CF_CYID_WORKSPACE_ID: '__CF_CYID_WORKSPACE_ID__',
   CF_CYWEB_PORTAL_URL: '__CF_CYWEB_PORTAL_URL__',
@@ -31,6 +32,8 @@ function validateValues(values) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(values.CF_D1_DATABASE_NAME)) throw new Error('CF_D1_DATABASE_NAME has an invalid format.');
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(values.CF_D1_DATABASE_ID)) throw new Error('CF_D1_DATABASE_ID must be a valid UUID.');
   if (!workerLike.test(values.CF_IDENTITY_SERVICE)) throw new Error('CF_IDENTITY_SERVICE has an invalid format.');
+  // CY Web 連動（V1.10.0）：CY Web 的 Worker，透過其具名入口 PriceDeskReader 讀商品與網路售價。
+  if (!workerLike.test(values.CF_CYWEB_SERVICE) || values.CF_CYWEB_SERVICE === values.CF_WORKER_NAME) throw new Error('CF_CYWEB_SERVICE has an invalid format.');
   if (!/^[A-Z0-9][A-Z0-9_-]{1,63}$/.test(values.CF_CYID_APPLICATION_ID)) throw new Error('CF_CYID_APPLICATION_ID has an invalid format.');
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{4,79}$/.test(values.CF_CYID_WORKSPACE_ID)) throw new Error('CF_CYID_WORKSPACE_ID has an invalid format.');
   let url;
