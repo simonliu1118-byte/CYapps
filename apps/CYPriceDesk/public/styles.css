@@ -402,3 +402,10 @@ dialog::backdrop { background: var(--backdrop); }
   .trash-table tbody td[data-mobile-label]:not(:first-child)::before { content: attr(data-mobile-label) " "; color: var(--text-muted); }
   .trash-table .row-actions { justify-content: flex-start; }
 }
+
+/* 系統頁籤（V1.10.1，使用者 2026-12-13）：操作紀錄、資料庫合併成「系統」，資料庫頁籤只給管理員 */
+.page-tabs { margin-bottom: 12px; }
+.page-tabs a { display: inline-flex; align-items: center; min-height: calc(var(--control-h) - 6px); padding: 1px 14px; border-radius: var(--radius-sm); color: var(--text-muted); text-decoration: none; white-space: nowrap; }
+.page-tabs a:hover { color: var(--text); }
+.page-tabs a.selected { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); }
+.page-tabs a[hidden] { display: none; }

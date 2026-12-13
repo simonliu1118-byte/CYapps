@@ -7,7 +7,8 @@ function showPage() {
   const current = PAGES.find(id => location.hash.split('/')[0] === `#${id}`) || 'search';
   for (const id of PAGES) $(id).hidden = id !== current;
   for (const a of document.querySelectorAll('.nav-page')) {
-    const on = a.getAttribute('href') === `#${current}`;
+    // 系統 covers two pages (操作紀錄、資料庫) shown as tabs; data-pages lists them.
+    const on = (a.dataset.pages || a.getAttribute('href').slice(1)).split(' ').includes(current);
     a.classList.toggle('active', on);
     if (on) $('page-title').textContent = a.dataset.title;
   }

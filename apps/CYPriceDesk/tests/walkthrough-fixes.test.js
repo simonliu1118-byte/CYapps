@@ -36,3 +36,15 @@ test('中位數線打開過再重畫，不會被關掉', () => {
   syncEnabledLines(state, ['momo:min'], ['momo:min', 'momo:median']);
   assert.equal(state.on.has('momo:median'), true);
 });
+
+test('選單：操作紀錄和資料庫合併成「系統」，資料庫頁籤只給管理員', async () => {
+  const {readFile} = await import('node:fs/promises');
+  const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
+  const nav = html.slice(html.indexOf('class="nav-groups"'), html.indexOf('</aside>'));
+  assert.match(nav, /href="#audit" data-title="系統" data-pages="audit database"/);
+  assert.doesNotMatch(nav, /href="#database"/);
+  assert.doesNotMatch(nav, />操作紀錄</);
+  const tabs = html.match(/<nav class="segmented page-tabs"[^]*?<\/nav>/g);
+  assert.equal(tabs.length, 2);
+  for (const t of tabs) assert.match(t, /<a href="#database" data-admin-only hidden/);
+});
