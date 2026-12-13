@@ -1,5 +1,9 @@
 # CYApps Governance Changelog
 
+## 2.3.73 — 2026/12/14
+
+- CYPriceDesk CY Web 連動第二階段（V1.11.0，使用者 2026-12-13）：`PROJECT_RULES.md` 加入以 private Service Binding `CYWEB_NOTIFY`（CY Web 具名入口 `PriceDeskNotifier`）通知 CY Web 鈴鐺，只送品號與看不出價格的雜湊，不送價格或比價資料。`CYWEB_NOTIFY` 與 `CYWEB` 指向同一個 CY Web Worker，部署解析器不需修改。不變更 App 版本。CYID Consumer Impact: NONE。
+
 ## 2.3.72 — 2026/12/13
 
 - CYPriceDesk CY Web 連動（V1.10.0，使用者 2026-12-13）：`PROJECT_RULES.md` 加入以 private Service Binding `CYWEB` 唯讀讀取 CY Web 商品與網路售價的固定欄位；售價只在 CY Web 修改、一個品號對應一件追蹤商品；從 CY Web 讀到的售價快取與查價快照不寫 audit（實際修改由 CY Web audit）。共用解析器 `.github/scripts/resolve-deploy-runtime.mjs` 新增 `portalServices`：CYPriceDesk 的 `CYWEB` binding 以 `CYWEB_PORTAL_URL` 主機名稱查 custom domain 得到 CY Web Worker 名稱並先遮蔽（第一次加上此 binding 時也能解析，不經 GitHub variables）。CYAccountingWeb 不受影響。不變更 App 版本。CYID Consumer Impact: NONE。

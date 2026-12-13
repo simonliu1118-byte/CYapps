@@ -12,6 +12,7 @@
 - 後端採 Cloudflare Workers，靜態網站由 Workers Static Assets 提供；前端採瀏覽器原生 HTML／CSS／JavaScript。
 - 資料庫採 Cloudflare D1，binding 固定為 `DB`；schema 以 `migrations/` 為唯一版本來源，不得只在 Dashboard 手動修改。
 - 讀 CY Web 商品與網路售價只透過 private Service Binding `CYWEB`（CY Web 具名入口 `PriceDeskReader`，RPC 唯讀），不另開公開 API；CY Web 只提供固定欄位（品號、品名、規格、單位、是否停用、三平台網路售價、網路價調價紀錄），不得要求成本、毛利、批發價等其他欄位（使用者 2026-12-13）。
+- 通知 CY Web 鈴鐺只透過 private Service Binding `CYWEB_NOTIFY`（CY Web 具名入口 `PriceDeskNotifier`，RPC），只送需要看的 CY Web 品號與看不出價格的雜湊，不得送任何價格或比價資料；CY Web 鈴鐺只提醒哪個商品要看，比價只留在價格觀測室（使用者 2026-12-13）。
 - 比價、注意度排序、手動比價計入與走勢圖資料整理以 `public/compare.js` 為唯一實作（規格解析為 `public/catalog-core.js`），Worker 與瀏覽器共用，不建立第二套。
 
 ## 3. CYCloud Identity consumer contract
