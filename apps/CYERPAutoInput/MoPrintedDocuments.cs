@@ -24,9 +24,10 @@ internal static class MoPrintedDocuments
     public static string TempRoot => Path.Combine(AppContext.BaseDirectory, "Temp");
 
     // Temp's layout since V1.2.17 (user, 2026-12-07: a folder for every slip, each with one file):
-    //   Temp\yyyyMMdd\               the day's kept files: 寄件單 PDFs named by kind, time and order,
+    //   Temp\yyyyMMdd\               the day's kept files: 寄件單 PDFs saved there by Chrome and renamed
+    //                                at once by kind, order and time (user 2026-12-14: no folders),
     //   Temp\yyyyMMdd\MO-HHmmss\     and a folder per batch (MO店+, 酷澎, 發票) whose files belong together;
-    //   Temp\work\                   a slip's working folder while it is printed, emptied as it goes;
+    //   Temp\work\                   only left by V1.2.18–1.2.20, cleared after a day;
     //   Temp\update-V…               a downloaded update.
     // The day folders go after KeepDays days; folders of the old layout keep their old rules.
 
@@ -43,39 +44,22 @@ internal static class MoPrintedDocuments
         Path.Combine(Day(), $"{kind}-{DateTime.Now.ToString("HHmmss", System.Globalization.CultureInfo.InvariantCulture)}{suffix}");
 
     /// <summary>
-    /// A slip's working folder under Temp\work (made here); working folders an earlier slip could
-    /// not delete (a PDF still held) are deleted now.
+    /// A file Chrome saved into the day's folder under its own name (「蝦皮賣家中心.pdf」, the same
+    /// every time; the save dialog takes no name from a program) renamed at once to say what it is:
+    /// 「蝦皮寄件單-2612…-093517.pdf」 (user, 2026-12-14: no folders, just the name). The saved path
+    /// when it cannot be renamed.
     /// </summary>
-    public static string NewWork(string kind)
+    public static string Rename(string file, string name)
     {
-        var root = Path.Combine(TempRoot, "work");
-        Directory.CreateDirectory(root);
-        foreach (var old in Directory.GetDirectories(root).Where(d => Directory.GetCreationTime(d) < DateTime.Now.AddMinutes(-10)))
-            try { Directory.Delete(old, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-        var folder = Path.Combine(root, $"{kind}-{DateTime.Now.ToString("HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture)}");
-        Directory.CreateDirectory(folder);
-        return folder;
-    }
-
-    /// <summary>
-    /// A working file kept in the day's folder under a name that says what it is (「蝦皮寄件單-093517-2612…pdf」),
-    /// then its working folder deleted. A copy that fails is only logged by the caller.
-    /// </summary>
-    public static string? KeepAndClear(string? file, string name, string workFolder)
-    {
-        string? kept = null;
         try
         {
-            if (file is not null && File.Exists(file))
-            {
-                var safe = string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
-                kept = Path.Combine(Day(), $"{safe}-{DateTime.Now.ToString("HHmmss", System.Globalization.CultureInfo.InvariantCulture)}{Path.GetExtension(file)}");
-                File.Copy(file, kept, overwrite: true);
-            }
+            var safe = string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+            var to = Path.Combine(Path.GetDirectoryName(file)!, $"{safe}-{DateTime.Now.ToString("HHmmss", System.Globalization.CultureInfo.InvariantCulture)}{Path.GetExtension(file)}");
+            if (File.Exists(to)) to = Path.Combine(Path.GetDirectoryName(file)!, $"{safe}-{DateTime.Now.ToString("HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture)}{Path.GetExtension(file)}");
+            File.Move(file, to);
+            return to;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { kept = null; }
-        try { Directory.Delete(workFolder, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-        return kept;
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return file; }
     }
 
     /// <summary>MO店+ batch folders, newest first: the old layout's Temp\mo-… and the new day folders' MO-….</summary>

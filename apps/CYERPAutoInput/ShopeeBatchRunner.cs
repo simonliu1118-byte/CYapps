@@ -1057,12 +1057,10 @@ internal sealed partial class ShopeeBatchRunner
     /// </summary>
     private async Task SaveBlackCatLabelAsync(ShopeeBatchOrder order)
     {
-        var folder = MoPrintedDocuments.NewWork("blackcat");
-        var pdf = await SavePrintToPdfAsync(folder);
+        var pdf = MoPrintedDocuments.Rename(await SavePrintToPdfAsync(MoPrintedDocuments.Day()), $"黑貓寄件單-{order.OrderSn}");
         _log.Info("shopee-batch", "black cat label saved as PDF");
-        if (PrintBlackCat is null) throw new ShopeeBatchStop($"黑貓寄件單已存成 PDF 但沒有列印（{folder}）。", true);
+        if (PrintBlackCat is null) throw new ShopeeBatchStop($"黑貓寄件單已存成 PDF 但沒有列印（{pdf}）。", true);
         await PrintBlackCat(order, pdf);
-        MoPrintedDocuments.KeepAndClear(pdf, $"黑貓寄件單-{order.OrderSn}", folder);
     }
 
     /// <summary>The label as drawn (the PDF viewer's page, else the page under the header), read with OCR at twice the size.</summary>
@@ -1171,9 +1169,8 @@ internal sealed partial class ShopeeBatchRunner
     private async Task PrintPdfWithNoteAsync(ShopeeBatchOrder order, int scale, bool landscape = false)
     {
         var printer = SlipPrinter.Installed(_printer) ?? throw new ShopeeBatchStop($"找不到名稱符合「{_printer}」的印表機，未列印。", true);
-        var folder = MoPrintedDocuments.NewWork("note-slip");
         await PrintDialogAsync(scale, pages: null, target: PdfPrinter);
-        var pdf = await SavedPdfAsync(folder);
+        var pdf = MoPrintedDocuments.Rename(await SavedPdfAsync(MoPrintedDocuments.Day()), $"蝦皮寄件單-{order.OrderSn}");
         var label = SlipPrinter.Label(printer, 100, 150);
         var (across, down) = landscape ? (label.Height, label.Width) : (label.Width, label.Height);
         var widthMm = across * 25.4 / label.Dpi - 4;
@@ -1185,7 +1182,6 @@ internal sealed partial class ShopeeBatchRunner
         using (drawn.Image) slip = SlipPrinter.BlackWhite(drawn.Image);
         _log.Info("shopee-batch", $"store slip from PDF {slip.Width}x{slip.Height} dots at {label.Dpi} dpi");
         PrintCutSlip(printer, slip, order.OrderSn, family: false, minPoints: SlipNote.FamilyMinPoints, landscape: landscape);
-        MoPrintedDocuments.KeepAndClear(pdf, $"蝦皮寄件單-{order.OrderSn}", folder);
     }
 
     /// <summary>
@@ -1285,17 +1281,22 @@ internal sealed partial class ShopeeBatchRunner
     private async Task<(GrayImage? Slip, string Printer, string Info)> CutFamilySlipAsync(string? tracking)
     {
         // The program's own Temp folder beside the exe (user, 2026-10-14: not in AppData).
-        var folder = Path.Combine(MoPrintedDocuments.TempRoot, "work", "family-" + DateTime.Now.ToString("HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture));
+        // Saved straight into the day's folder (user, 2026-12-14: no folder of our own); the page
+        // and the _files folder Chrome makes for it are deleted once the slip is cut.
+        var folder = MoPrintedDocuments.Day();
+        List<string> savedEntries = [];
         try
         {
             var printer = SlipPrinter.Installed(_printer);
             if (printer is null) return (null, string.Empty, $"找不到名稱符合「{_printer}」的印表機");
-            Directory.CreateDirectory(folder);
             Keys("Ctrl+S (save the slip's page)", NativeMethods.VK_CONTROL, 0x53 /* S */);
-            if ((await SaveFromDialogAsync(folder, "Ctrl+S")).Error is { } failed) return (null, printer, failed);
-            var saved = Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Select(f => $"{Path.GetExtension(f)}:{new FileInfo(f).Length}").ToList();
+            var (failed, entries) = await SaveFromDialogAsync(folder, "Ctrl+S");
+            savedEntries = entries;
+            if (failed is not null) return (null, printer, failed);
+            var saved = entries.SelectMany(e => Directory.Exists(e) ? Directory.EnumerateFiles(e, "*", SearchOption.AllDirectories) : File.Exists(e) ? [e] : Enumerable.Empty<string>())
+                .Select(f => $"{Path.GetExtension(f)}:{new FileInfo(f).Length}").ToList();
             _log.Info("shopee-batch", $"family page saved files={saved.Count} [{string.Join(", ", saved.Take(12))}]");
-            if (SlipPrinter.LargestPicture(folder) is not { } picture) return (null, printer, $"存下的網頁裡沒有寄取貨單圖片（{saved.Count} 個檔案）");
+            if (SlipPrinter.LargestPicture(entries) is not { } picture) return (null, printer, $"存下的網頁裡沒有寄取貨單圖片（{saved.Count} 個檔案）");
             var page = picture.Image;
             var slips = SlipImage.FindSlips(page);
             var label = SlipPrinter.Label(printer, 100, 150);
@@ -1320,8 +1321,13 @@ internal sealed partial class ShopeeBatchRunner
         }
         finally
         {
-            try { if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log.Warn("shopee-batch", $"family cut: temp folder left: {ex.Message}"); }
+            foreach (var entry in savedEntries)
+                try
+                {
+                    if (Directory.Exists(entry)) Directory.Delete(entry, recursive: true);
+                    else if (File.Exists(entry)) File.Delete(entry);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log.Warn("shopee-batch", $"family cut: saved page left: {ex.Message}"); }
         }
     }
 

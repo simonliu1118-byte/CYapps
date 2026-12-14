@@ -143,7 +143,10 @@ internal static partial class SlipPrinter
     /// folder), and pictures written into a saved page as data: links. Null when there is none
     /// at least 400 pixels each way.
     /// </summary>
-    public static (GrayImage Image, string From)? LargestPicture(string folder)
+    public static (GrayImage Image, string From)? LargestPicture(string folder) => LargestPicture([folder]);
+
+    /// <summary>The largest picture among <paramref name="saved"/>: files, and the files of folders (a saved page and its _files folder).</summary>
+    public static (GrayImage Image, string From)? LargestPicture(IEnumerable<string> saved)
     {
         (GrayImage Image, string From)? best = null;
         void Consider(GrayImage? image, string from)
@@ -151,7 +154,8 @@ internal static partial class SlipPrinter
             if (image is null || Math.Min(image.Width, image.Height) < 400) return;
             if (best is null || (long)image.Width * image.Height > (long)best.Value.Image.Width * best.Value.Image.Height) best = (image, from);
         }
-        foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+        var files = saved.SelectMany(p => Directory.Exists(p) ? Directory.EnumerateFiles(p, "*", SearchOption.AllDirectories) : File.Exists(p) ? [p] : Enumerable.Empty<string>());
+        foreach (var file in files)
         {
             var ext = Path.GetExtension(file).ToLowerInvariant();
             if (ext is ".htm" or ".html" or ".mhtml")
