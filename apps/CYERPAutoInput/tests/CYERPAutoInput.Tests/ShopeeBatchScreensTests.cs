@@ -481,4 +481,14 @@ public sealed class ShopeeBatchScreensTests
     [Fact]
     public void AwbDownloadFailedIsSeen() =>
         Assert.True(ShopeeBatchScreens.AwbDownloadFailed([B("預覽列印", 10, 10), B("下載文件失敗", 300, 200), B("關閉", 600, 400)]));
+
+    [Fact]
+    public void KioskDialogIsSeen()
+    {
+        List<OcrBox> seven = [B("查看寄件編號", 700, 200), B("7-ELEVENibon機台操作流程", 700, 260, 300), B("自行列印7-ELEVEN交貨便服務單!", 700, 290, 300),
+            B("5.請輸入寄件編號", 700, 400), B("6.列印繳費單", 700, 430)];
+        Assert.Equal("7-11 ibon", ShopeeBatchScreens.KioskLabel(seven));
+        Assert.Null(ShopeeBatchScreens.KioskLabel([.. seven, B("列印寄件單", 1100, 900)]));
+        Assert.Null(ShopeeBatchScreens.KioskLabel([B("查看寄件編號", 700, 200), B("列印寄件單", 1100, 900)]));
+    }
 }

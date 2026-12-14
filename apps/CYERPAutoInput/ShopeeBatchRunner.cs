@@ -34,6 +34,9 @@ internal sealed class ShopeeBatchSkip(string message) : Exception(message);
 /// <summary>The list is to be read again (the click opened another order, its tab closed).</summary>
 internal sealed class ShopeeBatchRetry() : Exception("retry");
 
+/// <summary>Shopee left the label to the store's kiosk; the message names it (「7-11 ibon」).</summary>
+internal sealed class ShopeeBatchKiosk(string kiosk) : Exception(kiosk);
+
 /// <summary>One line of the batch's closing list.</summary>
 internal sealed record ShopeeBatchNote(string OrderSn, string Message);
 
@@ -47,6 +50,8 @@ internal sealed class ShopeeBatchOrder
     public bool Shipped { get; set; }
     /// <summary>The label could not be printed after the retries (the order goes on to ERP).</summary>
     public string? LabelProblem { get; set; }
+    /// <summary>Shopee left the label to the store's kiosk (7-11 ibon, 全家 FamiPort): nothing to print here.</summary>
+    public bool LabelAtKiosk { get; set; }
 }
 
 /// <summary>
@@ -180,7 +185,9 @@ internal sealed partial class ShopeeBatchRunner
             var note = await enterErp(order);
             _inputs++; // the page scan and ERP moved and clicked
             if (order.LabelProblem is { } label)
-                Notes.Add(new ShopeeBatchNote(order.OrderSn, $"寄件單試了 3 次都沒印出（{label}）；請到蝦皮訂單頁重新列印寄件單。"));
+                Notes.Add(new ShopeeBatchNote(order.OrderSn, order.LabelAtKiosk
+                    ? $"蝦皮要這張到{label}自行列印寄件單（寄件編號 {order.Tracking}），程式沒有印；ERP 照常輸入。"
+                    : $"寄件單試了 3 次都沒印出（{label}）；請到蝦皮訂單頁重新列印寄件單。"));
             if (note is not null) Notes.Add(new ShopeeBatchNote(order.OrderSn, note));
             Done.Add(order.OrderSn);
             Current = null;
@@ -759,6 +766,12 @@ internal sealed partial class ShopeeBatchRunner
                 var (printed, _) = await WaitAsync("列印視窗關閉", 30, s => ShopeeBatchScreens.IsPrintDialog(s.Boxes) ? null : s, shipped: true);
                 printed.Dispose();
                 _log.Info("shopee-batch", "label printed");
+                break;
+            }
+            catch (ShopeeBatchKiosk kiosk)
+            {
+                order.LabelAtKiosk = true;
+                order.LabelProblem = kiosk.Message;
                 break;
             }
             catch (ShopeeBatchStop stop) when (!_token.IsCancellationRequested)
@@ -1428,6 +1441,16 @@ internal sealed partial class ShopeeBatchRunner
             // The folder is changed in the address box at the top (user, 2026-10-14: type the path
             // there): Alt+D, the temp folder, Enter. The folder the dialog then shows is read back
             // from that box (the edit in the ComboBoxEx32, which holds the path).
+            string? shownFolder = null;
+            // Typed twice at most (user LOG 2026-12-12: once in 931 saves the box did not take the
+            // path, the file went to the folder Chrome used last and was not found).
+            for (var typed = 0; typed < 2; typed++)
+            {
+            if (typed > 0)
+            {
+                if (shownFolder is not null && string.Equals(Path.GetFullPath(shownFolder).TrimEnd('\\'), Path.GetFullPath(folder).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) break;
+                _log.Info("shopee-batch", "save dialog: folder path typed again");
+            }
             _inputs++;
             NativeMethods.SetForegroundWindow(dialog);
             await Task.Delay(300, _token);
@@ -1437,7 +1460,6 @@ internal sealed partial class ShopeeBatchRunner
             await Task.Delay(100, _token);
             await PasteAsync(folder);
             InputSender.Press(NativeMethods.VK_RETURN);
-            string? shownFolder = null;
             for (var i = 0; i < 8; i++)
             {
                 await Task.Delay(250, _token);
@@ -1450,6 +1472,7 @@ internal sealed partial class ShopeeBatchRunner
                     return true;
                 }, 0);
                 if (shownFolder is not null && string.Equals(Path.GetFullPath(shownFolder).TrimEnd('\\'), Path.GetFullPath(folder).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) break;
+            }
             }
             var inTemp = shownFolder is not null && string.Equals(Path.GetFullPath(shownFolder).TrimEnd('\\'), Path.GetFullPath(folder).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
             _log.Info("shopee-batch", $"save dialog: address box to temp {(inTemp ? "worked" : "did not take; saving where it shows")} (folder {(shownFolder is null ? "not read" : "read")})");
@@ -1813,6 +1836,13 @@ internal sealed partial class ShopeeBatchRunner
                 if (opened is not null) { opened.Dispose(); return; }
                 if (clicks >= 3) throw new ShopeeBatchStop($"訂單 {order.OrderSn} 的「列印寄件單」按了 3 次都沒有開啟寄件單，請人工列印。", true);
                 _log.Warn("shopee-batch", $"列印寄件單 click did not open the label at y={screen.Area.Top + button.CenterY}; again");
+            }
+            // No button but the kiosk's steps (user LOG 2026-12-14: 「自行列印7-ELEVEN交貨便服務單」,
+            // 「5.請輸入寄件編號 6.列印繳費單」): the label is printed at the store, nothing to print here.
+            if (attempt >= 1 && ShopeeBatchScreens.KioskLabel(screen.Boxes) is { } kiosk)
+            {
+                _log.Info("shopee-batch", $"label left to the kiosk: {kiosk}");
+                throw new ShopeeBatchKiosk(kiosk);
             }
             // What the dialog shows when the button is not there (user LOG 2026-12-11: a 全家 and a
             // 7-11 order right after 申請寄件編號 had none in 3 tries).

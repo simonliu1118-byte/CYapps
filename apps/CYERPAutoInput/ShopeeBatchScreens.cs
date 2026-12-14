@@ -63,6 +63,21 @@ internal static partial class ShopeeBatchScreens
     /// The empty list: 「找不到訂單」, or since late 2026-11 「沒有找到2024/11/28後的訂單…」
     /// (user LOGs 2026-11-27～12-06: every batch stopped at its end waiting for 「找不到訂單」).
     /// </summary>
+    /// <summary>
+    /// The 查看寄件編號 dialog showing a store kiosk's steps instead of 列印寄件單 (user LOG 2026-12-14:
+    /// 「自行列印7-ELEVEN交貨便服務單!」「5.請輸入寄件編號」「6.列印繳費單」): 「7-11 ibon」 or 「全家 FamiPort」, else null.
+    /// </summary>
+    public static string? KioskLabel(IReadOnlyList<OcrBox> boxes)
+    {
+        if (PrintLabelButton(boxes) is not null) return null;
+        var text = string.Concat(boxes.Select(C));
+        if (text.Contains("ibon", StringComparison.OrdinalIgnoreCase) && (text.Contains("自行列印", StringComparison.Ordinal) || text.Contains("交貨便服務單", StringComparison.Ordinal)))
+            return "7-11 ibon";
+        if (text.Contains("FamiPort", StringComparison.OrdinalIgnoreCase) && text.Contains("自行列印", StringComparison.Ordinal))
+            return "全家 FamiPort";
+        return null;
+    }
+
     /// <summary>Shopee's 預覽列印 tab gave up: 「下載文件失敗」 (user LOG 2026-11-30).</summary>
     public static bool AwbDownloadFailed(IReadOnlyList<OcrBox> boxes) => Has(boxes, "下載文件失敗");
 
