@@ -1,9 +1,5 @@
 # CYApps Governance Changelog
 
-## 2.3.74 — 2026/12/14
-
-- CYERPAutoQuery 官方檔案代下載白名單新增 `laws.mol.gov.tw`（勞動部法規查詢系統，CY Web 人事法規監看用，網站拒絕雲端連線）。使用者 2026-12-14 同意，符合 2.3.69「增加白名單主機須經使用者同意」。程式為 V1.4.7。
-
 ## 2.3.73 — 2026/12/14
 
 - CYPriceDesk CY Web 連動第二階段（V1.11.0，使用者 2026-12-13）：`PROJECT_RULES.md` 加入以 private Service Binding `CYWEB_NOTIFY`（CY Web 具名入口 `PriceDeskNotifier`）通知 CY Web 鈴鐺，只送品號與看不出價格的雜湊，不送價格或比價資料。`CYWEB_NOTIFY` 與 `CYWEB` 指向同一個 CY Web Worker，部署解析器不需修改。不變更 App 版本。CYID Consumer Impact: NONE。
