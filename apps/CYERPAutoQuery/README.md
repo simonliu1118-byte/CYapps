@@ -68,7 +68,7 @@
 - 成功（`FOUND`）時回 `download`：`httpStatus`、`finalUrl`、`contentType`、`byteLength`、`sha256`（原始位元組，小寫 hex）、`bodyBase64`。內容不轉碼、不去 BOM。
 - 失敗（`FAILED`）：網址或重新導向不在白名單，回 `DOWNLOAD_REJECTED`；HTTP 非 2xx、連線錯誤或逾時、檔案太大，回 `DOWNLOAD_FAILED`。`errorMessage` 帶 HTTP 狀態或錯誤類型；其他查詢類型的 errorMessage 仍是 null。
 - LOG（類別 `download`）只記網址、最終網址、狀態、位元組數、SHA-256，不記內容。
-- 這是本程式在 ERP 以外唯一的網路下載，規則見 `PROJECT_RULES.md`「官方檔案代下載」例外（治理 2.3.69；laws.mol.gov.tw 見 2.3.70）。增加白名單主機必須經使用者同意，並同時更新 `PROJECT_RULES.md`、本節與 `OfficialDownload.AllowedHosts`。
+- 這是本程式在 ERP 以外唯一的網路下載，規則見 `PROJECT_RULES.md`「官方檔案代下載」例外（治理 2.3.69；laws.mol.gov.tw 見 2.3.74）。增加白名單主機必須經使用者同意，並同時更新 `PROJECT_RULES.md`、本節與 `OfficialDownload.AllowedHosts`。
 
 ## 進貨輔助（CY Web，COPR15／COPR16＋INVI02）
 
