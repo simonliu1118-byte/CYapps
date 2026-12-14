@@ -778,6 +778,14 @@ internal sealed partial class ShopeeBatchRunner
                     order.LabelProblem = stop.Message;
                     break;
                 }
+                // The last try with the dialog shut and opened again (user, 2026-12-14: Shopee's page
+                // may not have drawn it right; × and open it once more).
+                if (attempt == Retries - 1 && !await ReopenTrackingDialogAsync())
+                {
+                    order.LabelProblem = stop.Message;
+                    await LeaveToOrderPageAsync();
+                    return;
+                }
             }
         }
         // Close the label's tab: back to the order with its 查看寄件編號 dialog, then close it.
@@ -811,6 +819,35 @@ internal sealed partial class ShopeeBatchRunner
             await Task.Delay(700, _token);
         }
         return false;
+    }
+
+    /// <summary>
+    /// 查看寄件編號 shut with its × and the order's page reloaded, then opened again from the page's
+    /// own 查看寄件編號 when there is one. False when it could not be opened again (what the page
+    /// offers is logged).
+    /// </summary>
+    private async Task<bool> ReopenTrackingDialogAsync()
+    {
+        await CloseTrackingDialogAsync();
+        Keys("F5 (訂單明細)", NativeMethods.VK_F5);
+        await Task.Delay(1500, _token);
+        var (page, _) = await WaitOrNullAsync(20, s => ShopeeBatchScreens.IsOrderDetail(s.Boxes) ? s : null);
+        if (page is null) return false;
+        using (page)
+        {
+            var open = page.Boxes.FirstOrDefault(b => ShopeeScreenshot.Compact(b.Text) == "查看寄件編號");
+            if (open is null)
+            {
+                _log.Info("shopee-batch", $"reopen: no 查看寄件編號 on the order page; buttons: {string.Join(" | ", page.Boxes.Where(b => b.Top < page.Area.Height / 2 && b.Left > page.Area.Width / 2).Select(b => ShopeeScreenshot.Compact(b.Text)).Where(t => t.Length is > 0 and <= 20).Take(30))}");
+                return false;
+            }
+            Click(page, open, "查看寄件編號（重新打開）");
+        }
+        var (dialog, _) = await WaitOrNullAsync(15, s => ShopeeBatchScreens.TrackingDialogTitle(s.Boxes) is not null ? s : null);
+        if (dialog is null) return false;
+        dialog.Dispose();
+        _log.Info("shopee-batch", "查看寄件編號 opened again");
+        return true;
     }
 
     /// <summary>The order's page in front (its dialog closed when it is there), for the ERP step.</summary>
