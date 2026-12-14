@@ -10,14 +10,16 @@ internal sealed record OfficialFile(int HttpStatus, string FinalUrl, string Cont
 }
 
 /// <summary>
-/// OFFICIAL_DOWNLOAD (user 2026-12-12): 健保署 only answers Taiwan IP addresses, so CY Web asks the Agent on the
+/// OFFICIAL_DOWNLOAD (user 2026-12-12): 健保署 (and 勞動部法規, 2026-12-14) only answer Taiwan IP addresses, so CY Web asks the Agent on the
 /// company's PC in Taiwan to fetch the official file and send its raw bytes back. No ERP, no UI. Only https and only
 /// the hosts below, written here and never taken from CY Web; every redirect is checked the same way. Nothing is
 /// converted: no decoding, no BOM removed.
 /// </summary>
 internal static class OfficialDownload
 {
-    public static readonly IReadOnlySet<string> AllowedHosts = new HashSet<string>(["info.nhi.gov.tw", "www.nhi.gov.tw"], StringComparer.OrdinalIgnoreCase);
+    // 健保署 (2026-12-12); 勞動部法規 laws.mol.gov.tw refuses cloud connections too (user 2026-12-14).
+    public static readonly IReadOnlySet<string> AllowedHosts =
+        new HashSet<string>(["info.nhi.gov.tw", "www.nhi.gov.tw", "laws.mol.gov.tw"], StringComparer.OrdinalIgnoreCase);
     public const int DefaultMaxBytes = 2_000_000;
     public const int MaxMaxBytes = 5_000_000;
     public const int MaxRedirects = 4;

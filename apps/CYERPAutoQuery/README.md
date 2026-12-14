@@ -1,6 +1,6 @@
 # CYERPAutoQuery — SMART ERP 自動查詢工具
 
-以 Windows 桌面自動化唯讀查詢鼎新 SMART ERP：品號（INVI02，批號與歷史異動走 INVQ01）、品名、客戶（COPI01）、供應廠商（PURI01）、銷貨銷退單（COPR15／COPR16）、進貨退貨單（PURR18／PURR22）、未收款（ACRR18），以及 CY Web「進貨輔助」的銷售彙總與批次庫存、「商品主檔同步」的批次單頭；CY Web「庫存盤點」會讀取盤點底稿並寫回 ERP（唯一的寫入功能）。資料一律用 ERP 自己的「轉出 Excel」取得。可在本機視窗查詢，也可作為 CY Web 的查詢 Agent。介面與 CYERPAutoInput 一致。目前版本 V1.4.6。
+以 Windows 桌面自動化唯讀查詢鼎新 SMART ERP：品號（INVI02，批號與歷史異動走 INVQ01）、品名、客戶（COPI01）、供應廠商（PURI01）、銷貨銷退單（COPR15／COPR16）、進貨退貨單（PURR18／PURR22）、未收款（ACRR18），以及 CY Web「進貨輔助」的銷售彙總與批次庫存、「商品主檔同步」的批次單頭；CY Web「庫存盤點」會讀取盤點底稿並寫回 ERP（唯一的寫入功能）。資料一律用 ERP 自己的「轉出 Excel」取得。可在本機視窗查詢，也可作為 CY Web 的查詢 Agent。介面與 CYERPAutoInput 一致。目前版本 V1.4.7。
 
 ## 使用方式
 
@@ -61,14 +61,14 @@
 
 ## 官方檔案代下載（CY Web，V1.4.6 起，不使用 ERP）
 
-- 起因（使用者 2026-12-12）：健保署 info.nhi.gov.tw／www.nhi.gov.tw 只接受台灣 IP，CY Web（Cloudflare）從海外出口連線會被斷線，所以一般健保保費表（資料集 #20246 CSV）由公司台灣電腦上的本程式代為向官方原站下載，原始位元組回傳 CY Web，由網站照既有規則驗證匯入。不經人工、不經 AI。CY Web 端文件同步註明。
+- 起因（使用者 2026-12-12）：健保署 info.nhi.gov.tw／www.nhi.gov.tw 只接受台灣 IP（V1.4.7 起加上勞動部法規 laws.mol.gov.tw，它拒絕雲端連線，CY Web 人事法規監看用，回傳 HTML；使用者 2026-12-14），CY Web（Cloudflare）從海外出口連線會被斷線，所以一般健保保費表（資料集 #20246 CSV）由公司台灣電腦上的本程式代為向官方原站下載，原始位元組回傳 CY Web，由網站照既有規則驗證匯入。不經人工、不經 AI。CY Web 端文件同步註明。
 - 類型 `OFFICIAL_DOWNLOAD`，claim 帶 `url`、`purpose`（例如 `HR_HEALTH_PREMIUM`，原樣回傳）、`maxBytes`（預設 2,000,000，上限 5,000,000）。
-- 只允許 https，主機白名單 `info.nhi.gov.tw`、`www.nhi.gov.tw` 寫死在程式（`OfficialDownload.AllowedHosts`），不接受網站傳來的白名單。每一次重新導向都要在白名單內，最多 4 次。GET、不帶 cookie，User-Agent `CYERPAutoQuery/版本`，逾時 30 秒，超過 maxBytes 就中止。
+- 只允許 https，主機白名單 `info.nhi.gov.tw`、`www.nhi.gov.tw`、`laws.mol.gov.tw` 寫死在程式（`OfficialDownload.AllowedHosts`），不接受網站傳來的白名單。每一次重新導向都要在白名單內，最多 4 次。GET、不帶 cookie，User-Agent `CYERPAutoQuery/版本`，逾時 30 秒，超過 maxBytes 就中止。
 - 不開 ERP、不做畫面操作，ERP 沒開時也能執行。本機有查詢在跑時，和其他工作一樣暫不領工作。
 - 成功（`FOUND`）時回 `download`：`httpStatus`、`finalUrl`、`contentType`、`byteLength`、`sha256`（原始位元組，小寫 hex）、`bodyBase64`。內容不轉碼、不去 BOM。
 - 失敗（`FAILED`）：網址或重新導向不在白名單，回 `DOWNLOAD_REJECTED`；HTTP 非 2xx、連線錯誤或逾時、檔案太大，回 `DOWNLOAD_FAILED`。`errorMessage` 帶 HTTP 狀態或錯誤類型；其他查詢類型的 errorMessage 仍是 null。
 - LOG（類別 `download`）只記網址、最終網址、狀態、位元組數、SHA-256，不記內容。
-- 這是本程式在 ERP 以外唯一的網路下載，規則見 `PROJECT_RULES.md`「官方檔案代下載」例外（治理 2.3.69）。增加白名單主機必須經使用者同意，並同時更新 `PROJECT_RULES.md`、本節與 `OfficialDownload.AllowedHosts`。
+- 這是本程式在 ERP 以外唯一的網路下載，規則見 `PROJECT_RULES.md`「官方檔案代下載」例外（治理 2.3.69；laws.mol.gov.tw 見 2.3.74）。增加白名單主機必須經使用者同意，並同時更新 `PROJECT_RULES.md`、本節與 `OfficialDownload.AllowedHosts`。
 
 ## 進貨輔助（CY Web，COPR15／COPR16＋INVI02）
 
@@ -105,7 +105,7 @@
 - 狀態列右側的「檢查更新」可以立即檢查新版（V1.4.5 起）；平常啟動約 20 秒後與之後每 4 小時自動檢查。
 - 比照 CYERPAutoInput：程式會自己到 GitHub 找更新的正式 Release（測試包不算），下載並核對 SHA-256 後，在沒有查詢進行中時自動換新版並重新開啟；有工作時改在關閉程式時更新。Web 連線設定、TEMP 與 LOG 會保留。
 - 看得到的更新過程（使用者 2026-10-20，兩個程式相同）：找到新版時主視窗上方出現提示條（轉圈動畫）「發現新版 V…，下載中…」，下載核對完成改為「已下載，程式閒置時會自動更新」；閒置時先跳出置頂倒數視窗，10 秒後自動更新，可按「立即更新」或「稍後再更新」（延後 30 分鐘），倒數中開始工作就取消、等下次閒置。更新時 PowerShell 顯示置中的「正在更新…」視窗與進度條：先備份會被覆蓋的檔案再複製，複製失敗就還原備份。無論成功或失敗都會重新開啟程式；成功時提示條顯示「已更新到 V…」10 秒，失敗時顯示「更新失敗，可能需要手動更新」（可按 ✕ 關閉），8 小時後再自動嘗試。
-- 第一次請從 GitHub Release 手動安裝目前正式版（V1.4.6），之後的正式 Release 會自動更新。
+- 第一次請從 GitHub Release 手動安裝目前正式版（V1.4.7），之後的正式 Release 會自動更新。
 
 ## 庫存盤點（V1.3.0 起）
 

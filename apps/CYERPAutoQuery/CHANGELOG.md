@@ -1,5 +1,10 @@
 # CYERPAutoQuery Changelog
 
+## V1.4.7 — 2026/12/14
+
+- 官方檔案代下載的白名單新增 `laws.mol.gov.tw`（勞動部法規查詢系統）。CY Web 的人事法規監看要讀兩則勞動部行政規則，例如 `https://laws.mol.gov.tw/FLAW/FLAWDAT01.aspx?id=FL072875`，網頁是 HTML。這個網站拒絕雲端連線，所以改由公司電腦下載。使用者 2026-12-14 同意新增這個主機。
+- 照原本的規則只檢查主機，不檢查路徑；HTML 和 CSV 一樣原封不動回傳。
+
 ## V1.4.6 — 2026/12/12（官方檔案代下載）
 
 - 新增查詢類型 `OFFICIAL_DOWNLOAD`（使用者 2026-12-12 經 CY Web 對話同意）。健保署網站（info.nhi.gov.tw、www.nhi.gov.tw）只接受台灣 IP，CY Web 從海外連不上，所以改由公司台灣電腦上的本程式向官方原站下載健保保費表 CSV，原始位元組回傳網站，由網站驗證匯入。不開 ERP、不做畫面操作，不經人工、不經 AI。

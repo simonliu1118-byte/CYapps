@@ -41,6 +41,10 @@ public class OfficialDownloadTests
         Assert.Equal(64, file.Sha256.Length);
     }
 
+    [Fact]
+    public void LaborLawsSiteIsAllowed() =>
+        Assert.Equal("laws.mol.gov.tw", OfficialDownload.Check("https://laws.mol.gov.tw/FLAW/FLAWDAT01.aspx?id=FL072875").Host);
+
     [Theory]
     [InlineData("http://info.nhi.gov.tw/a")]
     [InlineData("https://example.com/a")]
