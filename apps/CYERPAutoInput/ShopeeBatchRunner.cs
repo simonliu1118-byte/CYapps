@@ -34,9 +34,6 @@ internal sealed class ShopeeBatchSkip(string message) : Exception(message);
 /// <summary>The list is to be read again (the click opened another order, its tab closed).</summary>
 internal sealed class ShopeeBatchRetry() : Exception("retry");
 
-/// <summary>Shopee left the label to the store's kiosk; the message names it (「7-11 ibon」).</summary>
-internal sealed class ShopeeBatchKiosk(string kiosk) : Exception(kiosk);
-
 /// <summary>One line of the batch's closing list.</summary>
 internal sealed record ShopeeBatchNote(string OrderSn, string Message);
 
@@ -50,8 +47,6 @@ internal sealed class ShopeeBatchOrder
     public bool Shipped { get; set; }
     /// <summary>The label could not be printed after the retries (the order goes on to ERP).</summary>
     public string? LabelProblem { get; set; }
-    /// <summary>Shopee left the label to the store's kiosk (7-11 ibon, 全家 FamiPort): nothing to print here.</summary>
-    public bool LabelAtKiosk { get; set; }
 }
 
 /// <summary>
@@ -185,9 +180,7 @@ internal sealed partial class ShopeeBatchRunner
             var note = await enterErp(order);
             _inputs++; // the page scan and ERP moved and clicked
             if (order.LabelProblem is { } label)
-                Notes.Add(new ShopeeBatchNote(order.OrderSn, order.LabelAtKiosk
-                    ? $"蝦皮要這張到{label}自行列印寄件單（寄件編號 {order.Tracking}），程式沒有印；ERP 照常輸入。"
-                    : $"寄件單試了 3 次都沒印出（{label}）；請到蝦皮訂單頁重新列印寄件單。"));
+                Notes.Add(new ShopeeBatchNote(order.OrderSn, $"寄件單試了 3 次都沒印出（{label}）；請到蝦皮訂單頁重新列印寄件單。"));
             if (note is not null) Notes.Add(new ShopeeBatchNote(order.OrderSn, note));
             Done.Add(order.OrderSn);
             Current = null;
@@ -766,12 +759,6 @@ internal sealed partial class ShopeeBatchRunner
                 var (printed, _) = await WaitAsync("列印視窗關閉", 30, s => ShopeeBatchScreens.IsPrintDialog(s.Boxes) ? null : s, shipped: true);
                 printed.Dispose();
                 _log.Info("shopee-batch", "label printed");
-                break;
-            }
-            catch (ShopeeBatchKiosk kiosk)
-            {
-                order.LabelAtKiosk = true;
-                order.LabelProblem = kiosk.Message;
                 break;
             }
             catch (ShopeeBatchStop stop) when (!_token.IsCancellationRequested)
@@ -1820,7 +1807,9 @@ internal sealed partial class ShopeeBatchRunner
         var clicks = 0;
         for (var attempt = 0; attempt < 8; attempt++)
         {
-            using var screen = await ReadAsync(reuse: attempt == 0);
+            // The page text first; from the third try the screen itself (user, 2026-12-14: a 7-11
+            // dialog with the ibon steps showed 列印寄件單 on screen, the page text never had it).
+            using var screen = await ReadAsync(reuse: attempt == 0, ocr: attempt >= 2);
             var title = ShopeeBatchScreens.TrackingDialogTitle(screen.Boxes) ?? throw new ShopeeBatchStop("「查看寄件編號」視窗不見了。", true);
             // Well inside the page, not at its foot (user LOG 2026-11-12～25: a button read at
             // y 1002–1014, by the bottom edge, took no click and the batch waited for the label).
@@ -1837,17 +1826,13 @@ internal sealed partial class ShopeeBatchRunner
                 if (clicks >= 3) throw new ShopeeBatchStop($"訂單 {order.OrderSn} 的「列印寄件單」按了 3 次都沒有開啟寄件單，請人工列印。", true);
                 _log.Warn("shopee-batch", $"列印寄件單 click did not open the label at y={screen.Area.Top + button.CenterY}; again");
             }
-            // No button but the kiosk's steps (user LOG 2026-12-14: 「自行列印7-ELEVEN交貨便服務單」,
-            // 「5.請輸入寄件編號 6.列印繳費單」): the label is printed at the store, nothing to print here.
-            if (attempt >= 1 && ShopeeBatchScreens.KioskLabel(screen.Boxes) is { } kiosk)
-            {
-                _log.Info("shopee-batch", $"label left to the kiosk: {kiosk}");
-                throw new ShopeeBatchKiosk(kiosk);
-            }
-            // What the dialog shows when the button is not there (user LOG 2026-12-11: a 全家 and a
-            // 7-11 order right after 申請寄件編號 had none in 3 tries).
-            if (attempt == 7)
-                _log.Info("shopee-batch", $"dialog without 列印寄件單: {string.Join(" | ", screen.Boxes.Where(b => b.Top >= title.Top - 10).OrderBy(b => b.Top).ThenBy(b => b.Left).Select(b => ShopeeScreenshot.Compact(b.Text)).Where(t => t.Length is > 0 and <= 30).Take(60))}");
+            // What the dialog shows when the button is not found (user LOG 2026-12-11／14: a 7-11 order
+            // whose dialog has the ibon steps above 列印寄件單; the user's screenshot shows the button).
+            if (attempt is 1 or 7)
+                _log.Info("shopee-batch", $"dialog without 列印寄件單 ({(attempt >= 2 ? "OCR" : "page text")}): " +
+                    string.Join(" | ", screen.Boxes.Where(b => b.Left >= title.Left - 40 && b.Top >= title.Top - 10)
+                        .OrderBy(b => b.Top).ThenBy(b => b.Left)
+                        .Select(b => $"{ShopeeScreenshot.Compact(b.Text)}@{b.Left},{b.Top}").Where(t => t.Length <= 50).Take(150)));
             // Scroll inside the dialog, below its title.
             var point = new Point(screen.Area.Left + title.Right + 40, screen.Area.Top + Math.Min(screen.Area.Height - 40, title.Bottom + 300));
             _inputs++;
