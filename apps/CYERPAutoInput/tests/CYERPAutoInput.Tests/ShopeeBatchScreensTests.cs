@@ -481,4 +481,5 @@ public sealed class ShopeeBatchScreensTests
     [Fact]
     public void AwbDownloadFailedIsSeen() =>
         Assert.True(ShopeeBatchScreens.AwbDownloadFailed([B("預覽列印", 10, 10), B("下載文件失敗", 300, 200), B("關閉", 600, 400)]));
+
 }

@@ -83,4 +83,16 @@ public class BatchSummaryTests
         Assert.DoesNotContain("庫存量", text);
         Assert.Null(BatchSummary.FailureText("x", "ok", rows.Where(r => r.OrderSn != "X0000002").ToList(), null, DateTime.Now));
     }
+
+    [Fact]
+    public void InformationNotesStayOffTheDesktopFile()
+    {
+        var rows = BatchSummary.Rows([
+            new BatchSummarySection("已完成 1 張：", ["X0000001 → T01-001"]),
+            new BatchSummarySection("其他事項：", ["CYInvoice（正式環境）：1／1 筆發票已帶入預覽。"])
+        ]);
+        Assert.Null(BatchSummary.FailureText("x", "ok", rows, null, DateTime.Now));
+        var missing = BatchSummary.Rows([new BatchSummarySection("其他事項：", ["CYInvoice（正式環境）：1／2 筆發票已帶入預覽。"])]);
+        Assert.NotNull(BatchSummary.FailureText("x", "ok", missing, null, DateTime.Now));
+    }
 }

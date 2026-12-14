@@ -68,7 +68,7 @@ internal static class BatchSummary
     /// </summary>
     public static string? FailureText(string title, string headline, IEnumerable<BatchSummaryRow> rows, string? stoppedAt, DateTime at)
     {
-        var open = rows.Where(r => r.NeedsPerson).Select(WithoutStockWarnings).Where(r => r is not null).Select(r => r!).ToList();
+        var open = rows.Where(r => r.NeedsPerson && !IsInformation(r.Detail)).Select(WithoutStockWarnings).Where(r => r is not null).Select(r => r!).ToList();
         if (open.Count == 0 && string.IsNullOrWhiteSpace(stoppedAt)) return null;
         var lines = new List<string>
         {
@@ -93,6 +93,16 @@ internal static class BatchSummary
     }
 
     private const string StockWarning = "庫存量或批號量不足";
+
+    /// <summary>
+    /// Notes that only say what was done, listed under 其他事項 on screen, kept off the desktop file
+    /// (user LOG 2026-12-14: a clean MO店+ batch made a file for 「CYInvoice（正式環境）：1／1 筆發票已帶入預覽。」).
+    /// </summary>
+    private static bool IsInformation(string detail) =>
+        Regex.IsMatch(detail, @"^CYInvoice（[^）]*）：(\d+)／\1 筆發票已帶入預覽") ||
+        detail.StartsWith("Wing：確認訂單", StringComparison.Ordinal) ||
+        detail.Contains("筆先前已輸入 ERP（配送指示仍列著）", StringComparison.Ordinal) ||
+        detail.StartsWith("配送指示上另有", StringComparison.Ordinal);
 
     /// <summary>
     /// ERP's stock warning is no reason for the desktop file (user, 2026-12-11: it was closed with

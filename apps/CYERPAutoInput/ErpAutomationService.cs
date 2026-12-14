@@ -1077,6 +1077,7 @@ internal sealed class ErpAutomationService
         var presses = 1;
         var pressedAt = Environment.TickCount64;
         var deadline = Environment.TickCount64 + 6000;
+        var latest = deadline + 15000; // a print progress window waited for 15 s at most
         var checks = 0;
         while (Environment.TickCount64 < deadline)
         {
@@ -1097,6 +1098,14 @@ internal sealed class ErpAutomationService
                 continue;
             }
             var peers = Win32Automation.FindVisibleProcessPeerWindows(root);
+            // The last order's 直接列印 progress window can come up right after F5 (user LOG
+            // 2026-12-12: an order failed on 「Printing progress」): waited for, F5 pressed again.
+            if (peers.Count > 0 && peers.All(p => NativeMethods.ClassName(p) == "TQRProgressForm"))
+            {
+                if (Environment.TickCount64 > deadline - 1000 && deadline < latest) deadline += 2000;
+                pressedAt = Environment.TickCount64;
+                continue;
+            }
             if (peers.Count > 0)
             {
                 LogPeerWindows("new", peers);

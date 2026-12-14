@@ -778,6 +778,14 @@ internal sealed partial class ShopeeBatchRunner
                     order.LabelProblem = stop.Message;
                     break;
                 }
+                // The last try with the dialog shut and opened again (user, 2026-12-14: Shopee's page
+                // may not have drawn it right; × and open it once more).
+                if (attempt == Retries - 1 && !await ReopenTrackingDialogAsync())
+                {
+                    order.LabelProblem = stop.Message;
+                    await LeaveToOrderPageAsync();
+                    return;
+                }
             }
         }
         // Close the label's tab: back to the order with its 查看寄件編號 dialog, then close it.
@@ -811,6 +819,59 @@ internal sealed partial class ShopeeBatchRunner
             await Task.Delay(700, _token);
         }
         return false;
+    }
+
+    /// <summary>
+    /// 查看寄件編號 shut with its × and the order's page reloaded, then opened again with the page's
+    /// orange 查看物流 (user, 2026-12-14 screenshots: after the dialog is shut, 查看物流 brings it back).
+    /// Never 不成立訂單, the white button beside it (user: it must never be pressed): only a box that
+    /// reads exactly 查看物流, holds no 不成立, and is orange under it is clicked; the page text gives
+    /// the two as one box, so the screen is read for them apart. False when not opened again.
+    /// </summary>
+    private async Task<bool> ReopenTrackingDialogAsync()
+    {
+        await CloseTrackingDialogAsync();
+        Keys("F5 (訂單明細)", NativeMethods.VK_F5);
+        await Task.Delay(1500, _token);
+        var (page, _) = await WaitOrNullAsync(20, s => ShopeeBatchScreens.IsOrderDetail(s.Boxes) ? s : null);
+        if (page is null) return false;
+        page.Dispose();
+        for (var read = 0; read < 2; read++)
+        {
+            using var screen = await ReadAsync(ocr: read > 0);
+            var logistics = screen.Boxes.FirstOrDefault(b =>
+                ShopeeScreenshot.Compact(b.Text) == "查看物流" && !b.Text.Contains("不成立", StringComparison.Ordinal) && IsOrangeButton(screen.Image, b));
+            if (logistics is null)
+            {
+                _log.Info("shopee-batch", $"reopen: no orange 查看物流 ({(read > 0 ? "OCR" : "page text")}): " +
+                    string.Join(" | ", screen.Boxes.Where(b => b.Text.Contains("物流", StringComparison.Ordinal) || b.Text.Contains("不成立", StringComparison.Ordinal))
+                        .Select(b => $"{ShopeeScreenshot.Compact(b.Text)}@{b.Left},{b.Top},{b.Width}x{b.Height}").Take(10)));
+                continue;
+            }
+            Click(screen, logistics, "查看物流（重新打開查看寄件編號）");
+            break;
+        }
+        var (dialog, _) = await WaitOrNullAsync(15, s => ShopeeBatchScreens.TrackingDialogTitle(s.Boxes) is not null ? s : null);
+        if (dialog is null) return false;
+        dialog.Dispose();
+        _log.Info("shopee-batch", "查看寄件編號 opened again");
+        return true;
+    }
+
+    /// <summary>Most of the box's inside is Shopee's orange (查看物流), not white (不成立訂單).</summary>
+    private static bool IsOrangeButton(Bitmap image, OcrBox box)
+    {
+        var rect = Rectangle.Intersect(new Rectangle(box.Left - 6, box.Top - 4, box.Width + 12, box.Height + 8), new Rectangle(0, 0, image.Width, image.Height));
+        if (rect.Width < 8 || rect.Height < 6) return false;
+        int orange = 0, total = 0;
+        for (var y = rect.Top; y < rect.Bottom; y += 2)
+            for (var x = rect.Left; x < rect.Right; x += 2)
+            {
+                var c = image.GetPixel(x, y);
+                total++;
+                if (c.R > 200 && c.G is > 40 and < 130 && c.B < 100) orange++;
+            }
+        return total > 0 && orange * 100 / total >= 35;
     }
 
     /// <summary>The order's page in front (its dialog closed when it is there), for the ERP step.</summary>
@@ -1057,12 +1118,10 @@ internal sealed partial class ShopeeBatchRunner
     /// </summary>
     private async Task SaveBlackCatLabelAsync(ShopeeBatchOrder order)
     {
-        var folder = MoPrintedDocuments.NewWork("blackcat");
-        var pdf = await SavePrintToPdfAsync(folder);
+        var pdf = MoPrintedDocuments.Rename(await SavePrintToPdfAsync(MoPrintedDocuments.Day()), $"黑貓寄件單-{order.OrderSn}");
         _log.Info("shopee-batch", "black cat label saved as PDF");
-        if (PrintBlackCat is null) throw new ShopeeBatchStop($"黑貓寄件單已存成 PDF 但沒有列印（{folder}）。", true);
+        if (PrintBlackCat is null) throw new ShopeeBatchStop($"黑貓寄件單已存成 PDF 但沒有列印（{pdf}）。", true);
         await PrintBlackCat(order, pdf);
-        MoPrintedDocuments.KeepAndClear(pdf, $"黑貓寄件單-{order.OrderSn}", folder);
     }
 
     /// <summary>The label as drawn (the PDF viewer's page, else the page under the header), read with OCR at twice the size.</summary>
@@ -1171,9 +1230,8 @@ internal sealed partial class ShopeeBatchRunner
     private async Task PrintPdfWithNoteAsync(ShopeeBatchOrder order, int scale, bool landscape = false)
     {
         var printer = SlipPrinter.Installed(_printer) ?? throw new ShopeeBatchStop($"找不到名稱符合「{_printer}」的印表機，未列印。", true);
-        var folder = MoPrintedDocuments.NewWork("note-slip");
         await PrintDialogAsync(scale, pages: null, target: PdfPrinter);
-        var pdf = await SavedPdfAsync(folder);
+        var pdf = MoPrintedDocuments.Rename(await SavedPdfAsync(MoPrintedDocuments.Day()), $"蝦皮寄件單-{order.OrderSn}");
         var label = SlipPrinter.Label(printer, 100, 150);
         var (across, down) = landscape ? (label.Height, label.Width) : (label.Width, label.Height);
         var widthMm = across * 25.4 / label.Dpi - 4;
@@ -1185,7 +1243,6 @@ internal sealed partial class ShopeeBatchRunner
         using (drawn.Image) slip = SlipPrinter.BlackWhite(drawn.Image);
         _log.Info("shopee-batch", $"store slip from PDF {slip.Width}x{slip.Height} dots at {label.Dpi} dpi");
         PrintCutSlip(printer, slip, order.OrderSn, family: false, minPoints: SlipNote.FamilyMinPoints, landscape: landscape);
-        MoPrintedDocuments.KeepAndClear(pdf, $"蝦皮寄件單-{order.OrderSn}", folder);
     }
 
     /// <summary>
@@ -1285,17 +1342,22 @@ internal sealed partial class ShopeeBatchRunner
     private async Task<(GrayImage? Slip, string Printer, string Info)> CutFamilySlipAsync(string? tracking)
     {
         // The program's own Temp folder beside the exe (user, 2026-10-14: not in AppData).
-        var folder = Path.Combine(MoPrintedDocuments.TempRoot, "work", "family-" + DateTime.Now.ToString("HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture));
+        // Saved straight into the day's folder (user, 2026-12-14: no folder of our own); the page
+        // and the _files folder Chrome makes for it are deleted once the slip is cut.
+        var folder = MoPrintedDocuments.Day();
+        List<string> savedEntries = [];
         try
         {
             var printer = SlipPrinter.Installed(_printer);
             if (printer is null) return (null, string.Empty, $"找不到名稱符合「{_printer}」的印表機");
-            Directory.CreateDirectory(folder);
             Keys("Ctrl+S (save the slip's page)", NativeMethods.VK_CONTROL, 0x53 /* S */);
-            if ((await SaveFromDialogAsync(folder, "Ctrl+S")).Error is { } failed) return (null, printer, failed);
-            var saved = Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Select(f => $"{Path.GetExtension(f)}:{new FileInfo(f).Length}").ToList();
+            var (failed, entries) = await SaveFromDialogAsync(folder, "Ctrl+S");
+            savedEntries = entries;
+            if (failed is not null) return (null, printer, failed);
+            var saved = entries.SelectMany(e => Directory.Exists(e) ? Directory.EnumerateFiles(e, "*", SearchOption.AllDirectories) : File.Exists(e) ? [e] : Enumerable.Empty<string>())
+                .Select(f => $"{Path.GetExtension(f)}:{new FileInfo(f).Length}").ToList();
             _log.Info("shopee-batch", $"family page saved files={saved.Count} [{string.Join(", ", saved.Take(12))}]");
-            if (SlipPrinter.LargestPicture(folder) is not { } picture) return (null, printer, $"存下的網頁裡沒有寄取貨單圖片（{saved.Count} 個檔案）");
+            if (SlipPrinter.LargestPicture(entries) is not { } picture) return (null, printer, $"存下的網頁裡沒有寄取貨單圖片（{saved.Count} 個檔案）");
             var page = picture.Image;
             var slips = SlipImage.FindSlips(page);
             var label = SlipPrinter.Label(printer, 100, 150);
@@ -1320,8 +1382,13 @@ internal sealed partial class ShopeeBatchRunner
         }
         finally
         {
-            try { if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log.Warn("shopee-batch", $"family cut: temp folder left: {ex.Message}"); }
+            foreach (var entry in savedEntries)
+                try
+                {
+                    if (Directory.Exists(entry)) Directory.Delete(entry, recursive: true);
+                    else if (File.Exists(entry)) File.Delete(entry);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log.Warn("shopee-batch", $"family cut: saved page left: {ex.Message}"); }
         }
     }
 
@@ -1422,6 +1489,16 @@ internal sealed partial class ShopeeBatchRunner
             // The folder is changed in the address box at the top (user, 2026-10-14: type the path
             // there): Alt+D, the temp folder, Enter. The folder the dialog then shows is read back
             // from that box (the edit in the ComboBoxEx32, which holds the path).
+            string? shownFolder = null;
+            // Typed twice at most (user LOG 2026-12-12: once in 931 saves the box did not take the
+            // path, the file went to the folder Chrome used last and was not found).
+            for (var typed = 0; typed < 2; typed++)
+            {
+            if (typed > 0)
+            {
+                if (shownFolder is not null && string.Equals(Path.GetFullPath(shownFolder).TrimEnd('\\'), Path.GetFullPath(folder).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) break;
+                _log.Info("shopee-batch", "save dialog: folder path typed again");
+            }
             _inputs++;
             NativeMethods.SetForegroundWindow(dialog);
             await Task.Delay(300, _token);
@@ -1431,7 +1508,6 @@ internal sealed partial class ShopeeBatchRunner
             await Task.Delay(100, _token);
             await PasteAsync(folder);
             InputSender.Press(NativeMethods.VK_RETURN);
-            string? shownFolder = null;
             for (var i = 0; i < 8; i++)
             {
                 await Task.Delay(250, _token);
@@ -1444,6 +1520,7 @@ internal sealed partial class ShopeeBatchRunner
                     return true;
                 }, 0);
                 if (shownFolder is not null && string.Equals(Path.GetFullPath(shownFolder).TrimEnd('\\'), Path.GetFullPath(folder).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) break;
+            }
             }
             var inTemp = shownFolder is not null && string.Equals(Path.GetFullPath(shownFolder).TrimEnd('\\'), Path.GetFullPath(folder).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
             _log.Info("shopee-batch", $"save dialog: address box to temp {(inTemp ? "worked" : "did not take; saving where it shows")} (folder {(shownFolder is null ? "not read" : "read")})");
@@ -1791,7 +1868,9 @@ internal sealed partial class ShopeeBatchRunner
         var clicks = 0;
         for (var attempt = 0; attempt < 8; attempt++)
         {
-            using var screen = await ReadAsync(reuse: attempt == 0);
+            // The page text first; from the third try the screen itself (user, 2026-12-14: a 7-11
+            // dialog with the ibon steps showed 列印寄件單 on screen, the page text never had it).
+            using var screen = await ReadAsync(reuse: attempt == 0, ocr: attempt >= 2);
             var title = ShopeeBatchScreens.TrackingDialogTitle(screen.Boxes) ?? throw new ShopeeBatchStop("「查看寄件編號」視窗不見了。", true);
             // Well inside the page, not at its foot (user LOG 2026-11-12～25: a button read at
             // y 1002–1014, by the bottom edge, took no click and the batch waited for the label).
@@ -1808,10 +1887,13 @@ internal sealed partial class ShopeeBatchRunner
                 if (clicks >= 3) throw new ShopeeBatchStop($"訂單 {order.OrderSn} 的「列印寄件單」按了 3 次都沒有開啟寄件單，請人工列印。", true);
                 _log.Warn("shopee-batch", $"列印寄件單 click did not open the label at y={screen.Area.Top + button.CenterY}; again");
             }
-            // What the dialog shows when the button is not there (user LOG 2026-12-11: a 全家 and a
-            // 7-11 order right after 申請寄件編號 had none in 3 tries).
-            if (attempt == 7)
-                _log.Info("shopee-batch", $"dialog without 列印寄件單: {string.Join(" | ", screen.Boxes.Where(b => b.Top >= title.Top - 10).OrderBy(b => b.Top).ThenBy(b => b.Left).Select(b => ShopeeScreenshot.Compact(b.Text)).Where(t => t.Length is > 0 and <= 30).Take(60))}");
+            // What the dialog shows when the button is not found (user LOG 2026-12-11／14: a 7-11 order
+            // whose dialog has the ibon steps above 列印寄件單; the user's screenshot shows the button).
+            if (attempt is 1 or 7)
+                _log.Info("shopee-batch", $"dialog without 列印寄件單 ({(attempt >= 2 ? "OCR" : "page text")}): " +
+                    string.Join(" | ", screen.Boxes.Where(b => b.Left >= title.Left - 40 && b.Top >= title.Top - 10)
+                        .OrderBy(b => b.Top).ThenBy(b => b.Left)
+                        .Select(b => $"{ShopeeScreenshot.Compact(b.Text)}@{b.Left},{b.Top}").Where(t => t.Length <= 50).Take(150)));
             // Scroll inside the dialog, below its title.
             var point = new Point(screen.Area.Left + title.Right + 40, screen.Area.Top + Math.Min(screen.Area.Height - 40, title.Bottom + 300));
             _inputs++;
