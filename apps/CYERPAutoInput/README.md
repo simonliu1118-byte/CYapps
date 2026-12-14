@@ -4,7 +4,7 @@ SMART ERP 自動輸入工具，以鼎新 SMART ERP `COPI08` 銷貨單建立作�
 
 ## 版本
 
-目前版本見 `VERSION`／`BUILD`（最新正式 Release 為 `V1.2.20`，tag `cyerp-auto-input-v1.2.20`）。C# 重寫線於 2026-10-11 由 PR #104 合併進 `main`、取代舊 Go 線。正式版從 GitHub Release 下載 `CYERPAutoInput_V1.2.20.zip`（V0.3.1 起已安裝的會自動更新），解壓縮後執行 `CYERPAutoInput/CYERPAutoInput.exe`；開發中的測試包為 PR 的 CI Artifact。逐版變更見 `CHANGELOG.md`，目前狀態與待辦見 `WORK_HANDOFF.md`。
+目前版本見 `VERSION`／`BUILD`（最新正式 Release 為 `V1.2.22`，tag `cyerp-auto-input-v1.2.22`）。C# 重寫線於 2026-10-11 由 PR #104 合併進 `main`、取代舊 Go 線。正式版從 GitHub Release 下載 `CYERPAutoInput_V1.2.22.zip`（V0.3.1 起已安裝的會自動更新），解壓縮後執行 `CYERPAutoInput/CYERPAutoInput.exe`；開發中的測試包為 PR 的 CI Artifact。逐版變更見 `CHANGELOG.md`，目前狀態與待辦見 `WORK_HANDOFF.md`。
 
 ## 主要流程
 
@@ -305,7 +305,7 @@ CYERPAutoInput/
       ch_PP-LCNet_x0_25_textline_ori_cls_mobile.onnx
 ```
 
-Temp 結構與自動清理（V1.2.18 起；使用者 2026-12-07：不要一張單一個資料夾）：`Temp\yyyyMMdd\` 一天一個資料夾，放當天留存的寄件單 PDF（檔名帶種類、時間、訂單號，例如 `蝦皮寄件單-2612…-093517.pdf`、`黑貓寄件單-…pdf`），以及每批一個子資料夾（`MO-093517\` 為 MO店+ 匯出檔、標籤與取貨總表，F8 與重新列印會用到；`酷澎-…\` 為酷澎下載的 Excel；`發票-…\` 為 CYInvoice 的請求、結果與紙本發票 PDF）。寄件單 PDF 由 Chrome 直接存進當天資料夾、隨即改成上述檔名，不另建子資料夾（V1.2.21 起；V1.2.18～1.2.20 曾用的 `Temp\work\` 殘留 1 天後清掉）。程式啟動與 MO店+ 全自動開始時清理：超過 7 天的日資料夾整個刪除；`work` 超過 1 天的殘留刪除；下載的更新檔 `update-V*` 超過 1 小時刪；ERP 轉出的 Excel 保留 7 天。舊版留下的 `mo-*`、`invoice-*`、`coupang-*`（7 天）與 `slip-*`、`note-slip-*`、`blackcat-*`、`coupang-slip-*`（1 天）照原規則清掉。
+Temp 結構與自動清理（V1.2.18 起；使用者 2026-12-07：不要一張單一個資料夾）：`Temp\yyyyMMdd\` 一天一個資料夾，放當天留存的寄件單 PDF（檔名帶種類、時間、訂單號，例如 `蝦皮寄件單-2612…-093517.pdf`、`黑貓寄件單-…pdf`），以及每批一個子資料夾（`MO-093517\` 為 MO店+ 匯出檔、標籤與取貨總表，F8 與重新列印會用到；`酷澎-…\` 為酷澎下載的 Excel；`發票-…\` 為 CYInvoice 的請求、結果與紙本發票 PDF）。寄件單 PDF 由 Chrome 直接存進當天資料夾、隨即改成上述檔名，不另建子資料夾（V1.2.22 起；V1.2.18～1.2.20 曾用的 `Temp\work\` 殘留 1 天後清掉）。程式啟動與 MO店+ 全自動開始時清理：超過 7 天的日資料夾整個刪除；`work` 超過 1 天的殘留刪除；下載的更新檔 `update-V*` 超過 1 小時刪；ERP 轉出的 Excel 保留 7 天。舊版留下的 `mo-*`、`invoice-*`、`coupang-*`（7 天）與 `slip-*`、`note-slip-*`、`blackcat-*`、`coupang-slip-*`（1 天）照原規則清掉。
 
 LOG 自動清理（V1.2.14 起，程式啟動時與跨過午夜時在背景執行；使用者 2026-11-26、2026-12-11）：`logs/` 中超過 7 天的每日 LOG，當天若「無異常」就刪除；有異常的保留到 14 天，超過 14 天一律刪除（V1.2.20 起，與 CYERPAutoQuery 相同）。異常指程式沒能自己做完：有 `[ERROR]`、全自動停下（`stopped:`）、等待逾時（`timeout waiting for`）、有人按 Esc、結果為停止或取消。ERP 庫存不足提示、印表機卡紙／缺紙、程式自己重試後成功的警告都不算異常。
 

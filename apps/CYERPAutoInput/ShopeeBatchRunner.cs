@@ -822,9 +822,11 @@ internal sealed partial class ShopeeBatchRunner
     }
 
     /// <summary>
-    /// 查看寄件編號 shut with its × and the order's page reloaded, then opened again from the page's
-    /// own 查看寄件編號 when there is one. False when it could not be opened again (what the page
-    /// offers is logged).
+    /// 查看寄件編號 shut with its × and the order's page reloaded, then opened again with the page's
+    /// orange 查看物流 (user, 2026-12-14 screenshots: after the dialog is shut, 查看物流 brings it back).
+    /// Never 不成立訂單, the white button beside it (user: it must never be pressed): only a box that
+    /// reads exactly 查看物流, holds no 不成立, and is orange under it is clicked; the page text gives
+    /// the two as one box, so the screen is read for them apart. False when not opened again.
     /// </summary>
     private async Task<bool> ReopenTrackingDialogAsync()
     {
@@ -833,21 +835,43 @@ internal sealed partial class ShopeeBatchRunner
         await Task.Delay(1500, _token);
         var (page, _) = await WaitOrNullAsync(20, s => ShopeeBatchScreens.IsOrderDetail(s.Boxes) ? s : null);
         if (page is null) return false;
-        using (page)
+        page.Dispose();
+        for (var read = 0; read < 2; read++)
         {
-            var open = page.Boxes.FirstOrDefault(b => ShopeeScreenshot.Compact(b.Text) == "查看寄件編號");
-            if (open is null)
+            using var screen = await ReadAsync(ocr: read > 0);
+            var logistics = screen.Boxes.FirstOrDefault(b =>
+                ShopeeScreenshot.Compact(b.Text) == "查看物流" && !b.Text.Contains("不成立", StringComparison.Ordinal) && IsOrangeButton(screen.Image, b));
+            if (logistics is null)
             {
-                _log.Info("shopee-batch", $"reopen: no 查看寄件編號 on the order page; buttons: {string.Join(" | ", page.Boxes.Where(b => b.Top < page.Area.Height / 2 && b.Left > page.Area.Width / 2).Select(b => ShopeeScreenshot.Compact(b.Text)).Where(t => t.Length is > 0 and <= 20).Take(30))}");
-                return false;
+                _log.Info("shopee-batch", $"reopen: no orange 查看物流 ({(read > 0 ? "OCR" : "page text")}): " +
+                    string.Join(" | ", screen.Boxes.Where(b => b.Text.Contains("物流", StringComparison.Ordinal) || b.Text.Contains("不成立", StringComparison.Ordinal))
+                        .Select(b => $"{ShopeeScreenshot.Compact(b.Text)}@{b.Left},{b.Top},{b.Width}x{b.Height}").Take(10)));
+                continue;
             }
-            Click(page, open, "查看寄件編號（重新打開）");
+            Click(screen, logistics, "查看物流（重新打開查看寄件編號）");
+            break;
         }
         var (dialog, _) = await WaitOrNullAsync(15, s => ShopeeBatchScreens.TrackingDialogTitle(s.Boxes) is not null ? s : null);
         if (dialog is null) return false;
         dialog.Dispose();
         _log.Info("shopee-batch", "查看寄件編號 opened again");
         return true;
+    }
+
+    /// <summary>Most of the box's inside is Shopee's orange (查看物流), not white (不成立訂單).</summary>
+    private static bool IsOrangeButton(Bitmap image, OcrBox box)
+    {
+        var rect = Rectangle.Intersect(new Rectangle(box.Left - 6, box.Top - 4, box.Width + 12, box.Height + 8), new Rectangle(0, 0, image.Width, image.Height));
+        if (rect.Width < 8 || rect.Height < 6) return false;
+        int orange = 0, total = 0;
+        for (var y = rect.Top; y < rect.Bottom; y += 2)
+            for (var x = rect.Left; x < rect.Right; x += 2)
+            {
+                var c = image.GetPixel(x, y);
+                total++;
+                if (c.R > 200 && c.G is > 40 and < 130 && c.B < 100) orange++;
+            }
+        return total > 0 && orange * 100 / total >= 35;
     }
 
     /// <summary>The order's page in front (its dialog closed when it is there), for the ERP step.</summary>
