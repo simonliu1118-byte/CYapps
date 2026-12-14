@@ -72,7 +72,7 @@ export async function queryOfficialAllowanceDetail(
 ):Promise<OfficialAllowanceDetail>{
  if(!/^\d{8}$/.test(sellerInvoice)||
     typeof appKey!=="string"||appKey.length<8||appKey.length>256||
-    !/^[A-Za-z0-9]{1,16}$/.test(number))
+    !/^[A-Za-z0-9-]{1,16}$/.test(number))
   throw new Error("OFFICIAL_DETAIL_INPUT_INVALID");
  const at=clock();
  if(!(at instanceof Date)||!Number.isFinite(at.getTime()))

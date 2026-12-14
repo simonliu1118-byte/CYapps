@@ -52,8 +52,22 @@ public sealed partial class AmegoClient
         var root = document.RootElement;
         var (code, message) = ReadEnvelope(root);
         ThrowResponseError(code, message);
-        if (!root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object ||
-            !data.TryGetProperty(number, out var row) || row.ValueKind != JsonValueKind.Object ||
+        // New format: array rows carrying allowance_number; old format: object keyed by number.
+        JsonElement row = default;
+        if (root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in data.EnumerateArray())
+                if (item.ValueKind == JsonValueKind.Object &&
+                    item.TryGetProperty("allowance_number", out var rowNumber) &&
+                    rowNumber.ValueKind == JsonValueKind.String &&
+                    string.Equals(rowNumber.GetString()?.Trim(), number, StringComparison.Ordinal))
+                {
+                    row = item;
+                    break;
+                }
+        }
+        else if (data.ValueKind == JsonValueKind.Object) data.TryGetProperty(number, out row);
+        if (row.ValueKind != JsonValueKind.Object ||
             !row.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String)
             throw new InvalidDataException("光貿未提供原折讓單號的狀態");
         if (string.Equals(type.GetString()?.Trim(), "NOT_FOUND", StringComparison.OrdinalIgnoreCase))

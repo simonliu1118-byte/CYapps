@@ -172,4 +172,5 @@ public sealed record BanResponse(int Code, string Message, IReadOnlyList<BanResu
 public sealed class AmegoApiException(int code, string message) : Exception($"API code {code}: {message}")
 {
     public int Code { get; } = code;
+    public string ApiMessage { get; } = message;
 }

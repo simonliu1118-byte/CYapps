@@ -513,7 +513,7 @@ internal static class LocalAllowanceOneShotTests
     {
         using var json = JsonDocument.Parse("""
             [{"original_invoice_number":"AA12345678","original_invoice_date":20261018,
-              "original_description":"Synthetic item","quantity":"1","unit_price":"100",
+              "description":"Synthetic item","quantity":"1","unit_price":"100",
               "amount":"100","tax":"5","tax_type":1}]
             """);
         return new AllowanceQueryItem(saved.AllowanceNumber, "D0401",

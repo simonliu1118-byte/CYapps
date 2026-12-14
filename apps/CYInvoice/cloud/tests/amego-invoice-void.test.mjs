@@ -74,6 +74,7 @@ assert.equal((await state({code:0,data:[record({type:"C0501"})]})).state,"voided
 assert.equal((await state({code:0,data:[record({type:"C0501",status:31})]})).state,"pending");
 assert.equal((await state({code:0,data:[record({wait:[{invoice_type:"C0501"}]})]})).state,"pending");
 assert.equal((await state({code:0,data:[record({type:"C0501",status:91})]})).state,"upload_failed");
+assert.equal((await state({code:0,data:[record({type:"A0501"})]})).state,"voided");
 assert.equal((await state({code:0,data:[record({status:77})]})).state,"unrecognized");
 assert.equal((await state({code:71,msg:"查無資料"})).state,"not_found");
 await assert.rejects(()=>state({code:51,msg:"該發票超過查詢期限"}),/OFFICIAL_QUERY_REJECTED/);

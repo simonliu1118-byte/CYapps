@@ -101,8 +101,9 @@ public sealed partial class EmployeeAllowanceVoidWorkflowService
             var tables=new List<BusinessDetailTable>();
             if(details.Data is { } original && original.ProductItems.ValueKind==JsonValueKind.Array) {
                 static string Value(JsonElement item,string name)=>item.TryGetProperty(name,out var value)?value.ToString():"－";
+                static string Description(JsonElement item)=>item.TryGetProperty("description",out _)?Value(item,"description"):Value(item,"original_description");
                 tables.Add(new("原折讓商品",["品名","數量","單價","稅別","未稅金額","稅額"],original.ProductItems.EnumerateArray()
-                    .Select(item=>(IReadOnlyList<string>)new[] {"original_description","quantity","unit_price","tax_type","amount","tax"}.Select(name=>Value(item,name)).ToArray()).ToArray()));
+                    .Select(item=>(IReadOnlyList<string>)new[] {Description(item),Value(item,"quantity"),Value(item,"unit_price"),Value(item,"tax_type"),Value(item,"amount"),Value(item,"tax")}).ToArray()));
             }
             issueStore.ApplyCloudAllowance(CurrentAccountKey(),id,"void","processing","open","",originalInvoiceNumber:fresh.InvoiceNumber,
                 originalOrderId:fresh.OrderId,allowanceNumber:allowanceNumber,progress:"待主管核准");

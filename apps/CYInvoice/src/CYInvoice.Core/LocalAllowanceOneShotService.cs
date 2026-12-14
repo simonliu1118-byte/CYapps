@@ -407,7 +407,7 @@ public sealed class LocalAllowanceOneShotService
             if (candidate.ValueKind != JsonValueKind.Object ||
                 !MatchText(candidate, "original_invoice_number", source.OriginalInvoiceNumber) ||
                 !MatchText(candidate, "original_invoice_date", source.OriginalInvoiceDate.ToString(CultureInfo.InvariantCulture)) ||
-                !MatchText(candidate, "original_description", source.OriginalDescription) ||
+                !MatchText(candidate, candidate.TryGetProperty("description", out _) ? "description" : "original_description", source.OriginalDescription) ||
                 !MatchDecimal(candidate, "quantity", source.Quantity) ||
                 !MatchDecimal(candidate, "unit_price", source.UnitPrice) ||
                 !MatchDecimal(candidate, "amount", source.Amount) ||
