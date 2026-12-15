@@ -1,18 +1,18 @@
 # CYInvoice 待辦與驗證
 
-更新日期：2026-12-16（Asia/Taipei）。正式版 **V3.2.0**（2026-12-11 發行，[正式 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v3.2.0)）；原 Worker **Cloud 0.9.18**，正式 D1 schema 24（migration 0001～0024 已全部套用）。V3.0 起只支援 Local／CYID Cloud；本公司已使用 CYID，舊帳號已退役。版本歷史見 [CHANGELOG](../CHANGELOG.md)，部署與維護證據見 [MCP 交接](V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)，流程契約見 [V3.2 計畫](V3_2_IMPLEMENTATION_PLAN.md)。
+更新日期：2026-12-16（Asia/Taipei）。正式版 **V3.2.10**（2026-12-16 發行，[正式 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v3.2.10)）；原 Worker **Cloud 0.9.20**，正式 D1 schema 25（migration 0001～0025 已全部套用）。V3.0 起只支援 Local／CYID Cloud；本公司已使用 CYID，舊帳號已退役。版本歷史見 [CHANGELOG](../CHANGELOG.md)，部署與維護證據見 [MCP 交接](V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)，流程契約見 [V3.2 計畫](V3_2_IMPLEMENTATION_PLAN.md)。
 
 本檔只列尚未完成的事；已完成項目不留在此，歷史由 CHANGELOG 與 git 保存。
 
 ## 現行待辦
 
-V3.2.9 Build 1 已合併，Build 3 已依 Build 2 審查修正，待複審。正式版與線上環境維持原狀。
+目前沒有進行中的工程。V3.2.10 已正式發行（內容為 V3.2.9 Build 3；WO-3.3.0 兩階段完成、Cloud 0.9.20／schema 25 已部署）；V3.3.0 待雙機實機驗收（WO-3.3.0 §7）後處理。
 
 - 維運核對：先前為部署建立的 temporary Workers Admin 權限是否已回收（需使用者在 Cloudflare 帳號確認）。
 
 ## 待真人驗收
 
-- **V3.2.0 驗收**（正式版搭配 Cloud 0.9.18／schema 24）：雙 Windows 跨機協同（待辦／處理中／上傳問題 60 秒內一致、雙機發票作廢與折讓雙向互斥）、本機模式（LocalOnly）同一套分類與退回規則、125%／150% DPI。清單與範圍見 [V3.2 計畫 §6](V3_2_IMPLEMENTATION_PLAN.md#6-驗證與未完項)。光貿行為依公開 API 契約由合成／契約測試覆蓋，不做真光貿交易驗收。
+- **V3.2.0／V3.2.10 驗收**（正式版 V3.2.10 搭配 Cloud 0.9.20／schema 25；V3.2.10 項目見 WO-3.3.0 §7）：雙 Windows 跨機協同（待辦／處理中／上傳問題 60 秒內一致、雙機發票作廢與折讓雙向互斥）、本機模式（LocalOnly）同一套分類與退回規則、125%／150% DPI。清單與範圍見 [V3.2 計畫 §6](V3_2_IMPLEMENTATION_PLAN.md#6-驗證與未完項)。光貿行為依公開 API 契約由合成／契約測試覆蓋，不做真光貿交易驗收。
 - **公司卡同步**：單公司 App Key／MO 密碼整組同步（V3.2 計畫 §2.5）的雙機真人確認，可隨 V3.2.0 雙機驗收一起做。
 - **早期版本遺留的單項畫面檢查**（低優先，可隨 V3.2.0 驗收順帶確認，沒問題即刪）：Local 全新首次設定（建立超管、密碼規則、復原碼、重啟；未完成前光貿連線 Tag 為灰色「連線中」）；一般使用者／管理員／超級管理員的建立、修改、停用、重設與權限邊界；MO店+ 未設定 Excel 密碼時先提示、不先開選檔；作廢確認開啟期間背景清單發票號碼保持隱藏；fresh-install 首次模式分流；High Contrast。
 - **V3.0／V3.1 延期項目**：只在 [POST_RELEASE_ACCEPTANCE.md](POST_RELEASE_ACCEPTANCE.md) 補證據並勾選；[RC_TEST.md](RC_TEST.md) 僅作案例參考。
