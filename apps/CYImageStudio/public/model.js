@@ -10,9 +10,11 @@ export const backgroundIds = [['bg','bg2','bg3','bg4'],['spec_bg','spec_bg2','sp
 export const groupOf = mode=>modes.findIndex(list=>list.includes(mode));
 export const copy = structuredClone;
 export const shadow = () => ({enabled:false,blur:20,x:5,y:8,opacity:0.4});
+// Example text is only a placeholder: every field starts empty, like the GAS version.
 export function layer(id,label,x,y,w,h,size,extra={}) {
+  const {values,...rest}=extra, placeholders=values||[label];
   return {id,label,x,y,w,h,size,weight:700,color:'#000000',rotation:0,kind:'text',
-    fields:[label],values:[label],...extra};
+    fields:[label],...rest,placeholders,values:placeholders.map(()=>'')};
 }
 export function content(id,n,x,y,w=435) {
   return layer(id,'內文'+n,x,y,w,205,40,{kind:'content',color:'#cc4c24',
@@ -57,7 +59,7 @@ export function scene(mode,defaults=[]) {
     for(let i=0;i<2;i++) layers.push(layer('gallerySubTitle'+(i?'2':''),'副標題'+(i+1),x,252+i*56,555,54,46,{weight:500,values:[i?'副標題第二行':'副標題第一行']}));
     for(let i=0;i<3;i++) layers.push(index===0?content('galleryContent'+(i+1),i+1,60+i*340,700,320):
       content('galleryContent'+(i+1),i+1,index===3?585:index===2?54:x,374+i*210));
-    layers.push(layer('galleryNotes','備註',60,index===0?930:1016,980,44,32,{color:'#1a1a1a',values:['']}));
+    layers.push(layer('galleryNotes','備註',60,index===0?930:1016,980,44,32,{color:'#1a1a1a'}));
     badges.forEach((name,i)=>layers.push({...badge('gallery_badge'+(i+1),name,index===1?54:799.714,44.956,232.293,228.995),hidden:true}));
     layers.push({...badge('logo','台灣製造',878.89,35.5,151,289.15),hidden:true});
   }
