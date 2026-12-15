@@ -1,0 +1,30 @@
+# CYImageStudio Project Rules
+
+本文件是 CYImageStudio 唯一的專案規則入口，只記錄 `apps/CYImageStudio/**` 的補充與例外。共通規則依根 `REPOSITORY_RULES.md`，repository-specific 政策依根 `REPO_POLICY.md`。現況、待辦與設定步驟記錄於 `README.md` 與 `TODO.md`，這些文件不新增永久規則。
+
+## 1. 專案定位
+
+- 網路賣場商品圖自動套版工具的改版（取代 Google Apps Script 版），英文名稱 CYImageStudio（使用者 2026-12-15）。中文顯示名稱尚未定案，暫用「商品圖套版工具」。
+- 獨立小工具：不連 CYWEB 商品資料（使用者 2026-12-15）。
+
+## 2. 技術架構
+
+- 後端採 Cloudflare Workers，靜態網站由 Workers Static Assets 提供；前端採瀏覽器原生 HTML／CSS／JavaScript。
+- 圖片在瀏覽器合成，`public/compose.js` 是唯一的合成實作，不建立第二套。
+- 不使用 D1、KV、R2 等伺服器端儲存（使用者 2026-12-15）：共用底圖、標章與預設版型以靜態檔隨網站發布，所有人看到同一套，新增或修改即改程式並重新發布；個人調整的排版與作品存在使用者瀏覽器，以匯出／匯入備份檔搬移。
+
+## 3. CYCloud Identity consumer contract
+
+- 採用同 repository 的 `apps/CYCloudIdentity/docs/CONSUMER_INTEGRATION_STANDARD.md` 作為唯一 Shared Identity technical contract，並以 `CYID_CONSUMER_VERSION` 宣告實作的 consumer revision；不得另建 app-local Role／Session／App Access 語意。
+- CYImageStudio 是 non-core consumer：first-login-required 一律 fail closed 並引導至 CY Web，不建立 Session；登入一律經 CY Web 入口（`/auth/sso/callback` 以交換碼兌換，本 App 不提供自己的登入頁），resolve、logout 與兌換都只透過 private `IDENTITY` Service Binding（使用者 2026-12-15 決定使用 CY Web 登入）。
+- provider Session token 只存在 HttpOnly＋Secure cookie，不得進 localStorage、sessionStorage、URL、log 或 audit。
+- 有 CYImageStudio Application Access 的人都可以使用全部功能，不依 Workspace Role 區分。
+
+## 4. 共用素材
+
+- `/templates/*`（共用底圖、標章、預設版型）只在 CYID Session 解析成功後提供，不得改由 Static Assets 直接公開（使用者 2026-12-15：公司素材要登入後才拿得到）。
+
+## 5. 公開安全與部署
+
+- 合併與發布分離：只有經使用者授權後，從 `main` 手動啟動 `.github/workflows/cyimagestudio-deploy.yml` 才發布；PR 與一般分支 push 只作驗證。
+- Worker／Identity service 名稱、CYID Application／Workspace ID、CY Web 入口網址只由 GitHub Environment `cyimagestudio-production` 的 secrets 注入，source 只放 placeholder；Cloudflare API token 只存在同一 Environment 的 secret，不得寫入 source、log 或 artifact。

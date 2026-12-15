@@ -1,0 +1,20 @@
+{
+  "note": "佔位資料。正式底圖、標章與預設版型待 Apps Script 原始碼與素材確認後加入（見 README）。",
+  "platforms": [
+    {"id": "shopee", "name": "蝦皮", "width": 1080, "height": 1080},
+    {"id": "momo", "name": "MO店+", "width": 1000, "height": 1000}
+  ],
+  "templates": [
+    {
+      "id": "placeholder-hero",
+      "kind": "hero",
+      "name": "範例首圖（佔位）",
+      "canvas": {"width": 1080, "height": 1080},
+      "background": "/templates/placeholder/background.svg",
+      "layers": [
+        {"type": "text", "field": "title", "x": 540, "y": 190, "size": 96, "weight": 700, "color": "#1f2433", "align": "center", "maxWidth": 960},
+        {"type": "text", "field": "subtitle", "x": 540, "y": 300, "size": 52, "weight": 400, "color": "#4a5068", "align": "center", "maxWidth": 960}
+      ]
+    }
+  ]
+}

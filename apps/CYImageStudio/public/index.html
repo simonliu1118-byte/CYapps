@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <title>商品圖套版工具</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><img src="/icon.svg" alt=""><span>商品圖套版工具</span></div>
+    <div class="account">
+      <span id="who"></span>
+      <form method="post" action="/api/auth/logout"><button type="submit" class="link">登出</button></form>
+    </div>
+  </header>
+  <main class="workbench">
+    <section class="panel controls" aria-label="設定">
+      <label>版型<select id="template"></select></label>
+      <label>平台尺寸<select id="platform"></select></label>
+      <label>主標題<input id="title" type="text" maxlength="40" placeholder="例如：綠薰舒用"></label>
+      <label>副標題<input id="subtitle" type="text" maxlength="60"></label>
+      <button id="download" type="button" class="primary">下載 PNG</button>
+      <p id="status" class="status" role="status"></p>
+    </section>
+    <section class="panel preview" aria-label="預覽">
+      <canvas id="canvas" width="1080" height="1080"></canvas>
+    </section>
+  </main>
+</body>
+</html>

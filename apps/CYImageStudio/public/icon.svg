@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="CYImageStudio">
+  <title>CYImageStudio（暫用圖示）</title>
+  <rect x="36" y="36" width="440" height="440" rx="54" fill="#7A3E9D"/>
+  <rect x="62" y="62" width="388" height="388" rx="39" fill="#FFFFFF"/>
+  <rect x="120" y="140" width="272" height="232" rx="20" fill="none" stroke="#7A3E9D" stroke-width="24"/>
+  <circle cx="196" cy="216" r="26" fill="#7A3E9D"/>
+  <path d="M132 356 L220 270 L276 322 L320 284 L380 356 Z" fill="#7A3E9D"/>
+</svg>

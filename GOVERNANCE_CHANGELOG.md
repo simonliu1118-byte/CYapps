@@ -1,5 +1,9 @@
 # CYApps Governance Changelog
 
+## 2.3.76 — 2026/12/16
+
+- 新增 `apps/CYImageStudio/`（網路賣場商品圖自動套版工具新版，使用者 2026-12-15 命名並要求在 CYapps 開新專案）：最小 `PROJECT_RULES.md`、`VERSION` 0.1.0／`BUILD` 0、`CYID_CONSUMER_VERSION` 1.4.0，PR 驗證 workflow `cyimagestudio-check.yml` 與只能手動、只限 `main` 的部署 workflow `cyimagestudio-deploy.yml`。專案採用 CYID consumer standard（non-core，CY Web 單一登入），不使用 D1／KV／R2，共用素材路徑 `/templates/*` 需登入才提供；部署識別碼全部由 GitHub Environment secrets 注入（同 CYWatermark 做法，符合 `REPO_POLICY.md` §3），未修改共用解析器。沒有新增其他永久架構或身分例外。CYID Consumer Impact: NONE。
+
 ## 2.3.75 — 2026/12/14
 
 - CYInvoice `PROJECT_RULES.md` §4（使用者 2026-12-14：「一定是以光貿為準則，我們自己程式寫的不一定對」）：統編名稱查詢改依光貿錯誤代碼表，code 99 為統一編號長度／格式錯誤，查無名稱是 code 0 加空名稱（原規則誤寫 99 為查無資料）；新增「光貿 API 行為一律以官方 API 文件與錯誤代碼表為準，程式不得假設文件沒有的回覆行為」。不變更 App 版本。CYID Consumer Impact: NONE。

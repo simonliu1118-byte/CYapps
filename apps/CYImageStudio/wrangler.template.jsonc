@@ -1,0 +1,41 @@
+{
+  // Rendered by scripts/render-wrangler.mjs; every __CF_*__ value is injected at deploy time from GitHub Environment
+  // secrets (see .github/workflows/cyimagestudio-deploy.yml). No D1, KV, R2 or cron: the Worker stores nothing.
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "__CF_WORKER_NAME__",
+  "main": "src/index.js",
+  "compatibility_date": "2026-09-22",
+  "workers_dev": false,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    // src/index.js serves the page with env.ASSETS.fetch('/index.html') after the sign-in check. With the default
+    // "auto-trailing-slash" that fetch answers 307 → "/" and loops back to the Worker; "none" serves every file at
+    // its own path (same fix as CYWatermark).
+    "html_handling": "none",
+    "run_worker_first": [
+      "/api/*",
+      "/",
+      "/index.html",
+      "/auth/*",
+      "/templates/*"
+    ]
+  },
+  "routes": [
+    {
+      "pattern": "__CF_CUSTOM_DOMAIN__",
+      "custom_domain": true
+    }
+  ],
+  "services": [
+    {
+      "binding": "IDENTITY",
+      "service": "__CF_IDENTITY_SERVICE__"
+    }
+  ],
+  "vars": {
+    "CYID_APPLICATION_ID": "__CF_CYID_APPLICATION_ID__",
+    "CYID_WORKSPACE_ID": "__CF_CYID_WORKSPACE_ID__",
+    "CYWEB_PORTAL_URL": "__CF_CYWEB_PORTAL_URL__"
+  }
+}

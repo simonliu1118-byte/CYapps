@@ -1,0 +1,14 @@
+{
+  "name": "cyimagestudio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "CYImageStudio - product image templating tool on Cloudflare Workers + CYID sign-in (no database)",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "build": "node scripts/build.mjs",
+    "config:render": "node scripts/render-wrangler.mjs --output wrangler.generated.jsonc",
+    "dev": "npm run config:render && npx --yes wrangler@4 dev --config wrangler.generated.jsonc --port 8787",
+    "deploy": "node scripts/render-wrangler.mjs --output wrangler.deploy.jsonc && npx --yes wrangler@4 deploy --config wrangler.deploy.jsonc"
+  }
+}
