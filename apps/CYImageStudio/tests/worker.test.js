@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createTestEnv} from './support/env.js';
+import {createFakeBucket, createTestEnv} from './support/env.js';
 import {APPLICATION_ID} from './support/fake-identity.js';
 
 const STATE_COOKIE = '__Host-cyis_sso_state';
@@ -91,4 +91,40 @@ test('CY ID 故障：API 回 503 且保留 cookie；登出清除 cookie 並呼�
   assert(cookieNamed(logout, 'cyis_session').includes('Max-Age=0'));
   assert(t.identity.calls.includes('/v1/identity/logout'));
   assert.equal((await t.call('GET', '/api/me', {cookie})).status, 401);
+});
+
+test('私有 R2：登入後優先讀 bucket，沒有的檔案退回內建佔位檔；未登入不讀 bucket', async () => {
+  const bucket = createFakeBucket({
+    'manifest.json': {body: '{"platforms":[],"templates":[{"id":"real"}]}', type: 'application/json'},
+    'badges/gold.png': {body: 'PNGDATA'}
+  });
+  const t = createTestEnv({bucket});
+
+  assert.equal((await t.call('GET', '/templates/badges/gold.png')).status, 401);
+  assert.deepEqual(bucket.reads, []);
+
+  const cookie = t.identity.cookieFor();
+  const manifest = await t.call('GET', '/templates/manifest.json', {cookie});
+  assert.equal(manifest.status, 200);
+  assert.deepEqual((await manifest.json()).templates, [{id: 'real'}]);
+  assert.equal(manifest.headers.get('cache-control'), 'private, max-age=3600');
+
+  const badge = await t.call('GET', '/templates/badges/gold.png', {cookie});
+  assert.equal(badge.status, 200);
+  assert.equal(badge.headers.get('content-type'), 'image/png');
+  assert.equal(await badge.text(), 'PNGDATA');
+  const head = await t.call('HEAD', '/templates/badges/gold.png', {cookie});
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get('content-length'), '7');
+
+  const placeholder = await t.call('GET', '/templates/placeholder/background.svg', {cookie});
+  assert.equal(placeholder.status, 200);
+  assert.match(placeholder.headers.get('content-type'), /svg/);
+  assert.equal((await t.call('GET', '/templates/missing.png', {cookie})).status, 404);
+
+  for (const path of ['/templates/', '/templates/a//b.png', '/templates/%2e%2e%2findex.html', '/templates/a%5cb.png']) {
+    const before = bucket.reads.length;
+    assert.equal((await t.call('GET', path, {cookie})).status, 404, path);
+    assert.equal(bucket.reads.length, before, path);
+  }
 });

@@ -1,11 +1,14 @@
-// CYImageStudio Worker. It only checks sign-in and serves files: images are composed in the browser, and nothing is
-// stored on the server (no D1, KV or R2). Sign-in goes through the CY Web portal (src/sso.js), as in CYPriceDesk.
+// CYImageStudio Worker. It only checks sign-in and serves files: images are composed in the browser, and the Worker
+// writes nothing (no D1 or KV). Sign-in goes through the CY Web portal (src/sso.js), as in CYPriceDesk.
 //
 // What the Worker gates (wrangler.template.jsonc lists the same paths in assets.run_worker_first):
 // - `/` and `/index.html`: signed out → redirect to CY Web;
 // - `/api/*`: signed out → 401 JSON;
-// - `/templates/*`: shared base images, badges and default layouts. Company artwork must not be downloadable
-//   without signing in, so these files are served only after the session resolves.
+// - `/templates/*`: shared base images, badges and default layouts, served only after the session resolves.
+//   CYapps is a public repository, so real company artwork is not in Git: it lives in a private R2 bucket (binding
+//   `TEMPLATE_BUCKET`, read only) under the same key as the path after `/templates/`, e.g. `manifest.json`. A key that
+//   is not in the bucket falls back to the placeholder files bundled in public/templates/, so the placeholder layout
+//   keeps working before (and after) artwork is uploaded. An uploaded `manifest.json` replaces the bundled one.
 // Everything else under public/ (shell script, styles, icon, release.json) is generic and served directly.
 import {clearProviderSessionCookie, logoutCyid, resolveIdentitySession} from './identity.js';
 import {SIGNED_OUT_PATH, SSO_CALLBACK_PATH, SSO_START_PATH, errorPage, handleSsoCallback, safeReturnPath, signedOutPage, startSso} from './sso.js';
@@ -44,7 +47,7 @@ export default {
       if (method !== 'GET' && method !== 'HEAD') return json({error: '不支援此操作'}, 405);
       const resolved = await resolveIdentitySession(request, env);
       if (!resolved.ok) return authFailure(resolved);
-      return privateAsset(await env.ASSETS.fetch(request));
+      return privateAsset(await templateFile(request, env, pathname));
     }
 
     if (!pathname.startsWith('/api/')) return noCache(await env.ASSETS.fetch(request));
@@ -74,6 +77,32 @@ function authFailure(resolved) {
   if (resolved.status >= 500) return json({error: '中央帳號服務目前無法驗證登入狀態。', code: 'IDENTITY_UNAVAILABLE'}, 503);
   return json({error: '尚未登入。', code: 'AUTH_REQUIRED'}, 401, rejectedCookie(resolved));
 }
+
+// Bucket first, then the bundled placeholder. Keys are the decoded path after /templates/; anything that could step
+// outside that prefix is refused rather than normalised.
+async function templateFile(request, env, pathname) {
+  let key;
+  try { key = decodeURIComponent(pathname.slice(TEMPLATE_PREFIX.length)); } catch { key = ''; }
+  if (!key || key.startsWith('/') || key.includes('\\') || key.split('/').some(part => part === '' || part === '.' || part === '..')) {
+    return new Response('not found', {status: 404});
+  }
+  if (env.TEMPLATE_BUCKET) {
+    const object = request.method === 'HEAD' ? await env.TEMPLATE_BUCKET.head(key) : await env.TEMPLATE_BUCKET.get(key);
+    if (object) {
+      const headers = new Headers();
+      object.writeHttpMetadata(headers);
+      if (!headers.has('content-type')) headers.set('content-type', contentTypeFor(key));
+      headers.set('etag', object.httpEtag);
+      headers.set('content-length', String(object.size));
+      return new Response(request.method === 'HEAD' ? null : object.body, {status: 200, headers});
+    }
+  }
+  return env.ASSETS.fetch(request);
+}
+
+const CONTENT_TYPES = {json: 'application/json; charset=utf-8', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
+  webp: 'image/webp', svg: 'image/svg+xml', gif: 'image/gif'};
+const contentTypeFor = key => CONTENT_TYPES[key.split('.').pop().toLowerCase()] || 'application/octet-stream';
 
 async function asset(request, env, pathname) {
   const url = new URL(request.url);

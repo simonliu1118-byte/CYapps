@@ -11,7 +11,9 @@
 
 - 後端採 Cloudflare Workers，靜態網站由 Workers Static Assets 提供；前端採瀏覽器原生 HTML／CSS／JavaScript。
 - 圖片在瀏覽器合成，`public/compose.js` 是唯一的合成實作，不建立第二套。
-- 不使用 D1、KV、R2 等伺服器端儲存（使用者 2026-12-15）：共用底圖、標章與預設版型以靜態檔隨網站發布，所有人看到同一套，新增或修改即改程式並重新發布；個人調整的排版與作品存在使用者瀏覽器，以匯出／匯入備份檔搬移。
+- 不使用 D1、KV 等伺服器端資料庫（使用者 2026-12-15）；個人調整的排版與作品存在使用者瀏覽器，以匯出／匯入備份檔搬移。
+- 正式共用素材（底圖、標章、Logo、預設版型與其 `manifest.json`）放在一個 Cloudflare R2 **私有** bucket，Worker 以 binding `TEMPLATE_BUCKET` 唯讀取用，所有人看到同一套，換素材只要上傳檔案、不用重新發布（使用者 2026-12-15：CYapps 是 Public，正式素材不得提交到 Git）。bucket 不得開 public access、r2.dev 網址或自訂網域；Worker 不寫入 bucket。bucket 與其中的檔案由人工建立與上傳，不由程式或 workflow 建立。
+- `public/templates/` 只放非公司素材的佔位檔，作為 bucket 沒有該檔時的退回內容。
 
 ## 3. CYCloud Identity consumer contract
 
@@ -22,9 +24,9 @@
 
 ## 4. 共用素材
 
-- `/templates/*`（共用底圖、標章、預設版型）只在 CYID Session 解析成功後提供，不得改由 Static Assets 直接公開（使用者 2026-12-15：公司素材要登入後才拿得到）。
+- `/templates/*`（共用底圖、標章、預設版型）只在 CYID Session 解析成功後提供：先讀 R2 bucket 同名 key，沒有才退回 `public/templates/` 的佔位檔；不得改由 Static Assets 或 R2 直接公開（使用者 2026-12-15：公司素材要登入後才拿得到）。
 
 ## 5. 公開安全與部署
 
 - 合併與發布分離：只有經使用者授權後，從 `main` 手動啟動 `.github/workflows/cyimagestudio-deploy.yml` 才發布；PR 與一般分支 push 只作驗證。
-- Worker／Identity service 名稱、CYID Application／Workspace ID、CY Web 入口網址只由 GitHub Environment `cyimagestudio-production` 的 secrets 注入，source 只放 placeholder；Cloudflare API token 只存在同一 Environment 的 secret，不得寫入 source、log 或 artifact。
+- Worker／Identity service 名稱、CYID Application／Workspace ID、CY Web 入口網址、R2 bucket 名稱只由 GitHub Environment `cyimagestudio-production` 的 secrets 注入，source 只放 placeholder；Cloudflare API token 只存在同一 Environment 的 secret，不得寫入 source、log 或 artifact。

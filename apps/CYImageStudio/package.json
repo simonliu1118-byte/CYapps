@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "CYImageStudio - product image templating tool on Cloudflare Workers + CYID sign-in (no database)",
+  "description": "CYImageStudio - product image templating tool on Cloudflare Workers + CYID sign-in (no database; artwork in a private R2 bucket)",
   "scripts": {
     "test": "node --test tests/*.test.js",
     "build": "node scripts/build.mjs",

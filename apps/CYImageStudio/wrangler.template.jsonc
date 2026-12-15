@@ -1,6 +1,8 @@
 {
   // Rendered by scripts/render-wrangler.mjs; every __CF_*__ value is injected at deploy time from GitHub Environment
-  // secrets (see .github/workflows/cyimagestudio-deploy.yml). No D1, KV, R2 or cron: the Worker stores nothing.
+  // secrets (see .github/workflows/cyimagestudio-deploy.yml). No D1, KV or cron. The one R2 bucket holds the company
+  // artwork (not in Git, CYapps is public); the Worker only reads it, after sign-in. The bucket is created and filled
+  // by hand (README), never by this config.
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "__CF_WORKER_NAME__",
   "main": "src/index.js",
@@ -31,6 +33,12 @@
     {
       "binding": "IDENTITY",
       "service": "__CF_IDENTITY_SERVICE__"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "TEMPLATE_BUCKET",
+      "bucket_name": "__CF_TEMPLATE_BUCKET__"
     }
   ],
   "vars": {

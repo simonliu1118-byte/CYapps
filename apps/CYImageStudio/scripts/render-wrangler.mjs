@@ -13,6 +13,7 @@ const REQUIRED = {
   CF_CYID_APPLICATION_ID: '__CF_CYID_APPLICATION_ID__',
   CF_CYID_WORKSPACE_ID: '__CF_CYID_WORKSPACE_ID__',
   CF_CYWEB_PORTAL_URL: '__CF_CYWEB_PORTAL_URL__',
+  CF_TEMPLATE_BUCKET: '__CF_TEMPLATE_BUCKET__',
   CF_CYIMAGESTUDIO_CUSTOM_DOMAIN: '__CF_CUSTOM_DOMAIN__'
 };
 
@@ -31,6 +32,8 @@ function validateValues(values) {
   }
   if (!/^[A-Z0-9][A-Z0-9_-]{1,63}$/.test(values.CF_CYID_APPLICATION_ID)) throw new Error('CF_CYID_APPLICATION_ID has an invalid format.');
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{4,79}$/.test(values.CF_CYID_WORKSPACE_ID)) throw new Error('CF_CYID_WORKSPACE_ID has an invalid format.');
+  // R2 bucket names: 3-63 lowercase letters, digits and hyphens, starting and ending with a letter or digit.
+  if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(values.CF_TEMPLATE_BUCKET)) throw new Error('CF_TEMPLATE_BUCKET has an invalid format.');
   let url;
   try { url = new URL(values.CF_CYWEB_PORTAL_URL); } catch { throw new Error('CF_CYWEB_PORTAL_URL must be HTTPS.'); }
   if (url.protocol !== 'https:' || !url.hostname || url.username || url.password || url.search || url.hash || url.pathname !== '/') {

@@ -1,12 +1,13 @@
 name: CYImageStudio Deploy
 
 # Manual only, from main. Publishes the current remote main to Cloudflare (Worker + static assets). There is no
-# database, so there are no migrations.
+# database, so there are no migrations. The private R2 bucket with the company artwork is only bound here: it is
+# created and filled by hand (apps/CYImageStudio/README.md), never by this workflow.
 #
 # This repository and its Actions logs are public. The runner prints each step's `env` block in clear text, and
 # only secrets are masked there, so every deployment identifier is a secret of the GitHub Environment
 # `cyimagestudio-production` (REPO_POLICY §3, same pattern as CYWatermark): Worker and Identity service names, CYID
-# application and workspace IDs and the CY Web portal URL. The site's public hostname is written below (it is
+# application and workspace IDs, the CY Web portal URL and the R2 bucket name. The site's public hostname is written below (it is
 # public anyway). The account's workers.dev subdomain, which `wrangler deploy` prints, is looked up and masked before
 # wrangler runs, and wrangler's binding table is printed with names only. Never echo these values.
 
@@ -71,6 +72,7 @@ jobs:
           CF_CYID_APPLICATION_ID: ${{ secrets.CF_CYID_APPLICATION_ID }}
           CF_CYID_WORKSPACE_ID: ${{ secrets.CF_CYID_WORKSPACE_ID }}
           CF_CYWEB_PORTAL_URL: ${{ secrets.CF_CYWEB_PORTAL_URL }}
+          CF_TEMPLATE_BUCKET: ${{ secrets.CF_TEMPLATE_BUCKET }}
         run: node scripts/render-wrangler.mjs --output wrangler.deploy.jsonc
 
       - name: Write public release metadata
