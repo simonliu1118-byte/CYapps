@@ -97,7 +97,7 @@ python scripts/fixtures.py check
 
 - 結論：**通過**（待 Simon 同意合併）。審查 `67833209..e218d7b5` 的差異，只動了上次列出的 1–7 項；PR head `e218d7b5` 的 CYImageStudio Check（含 smoke 的 CDP 組字段）與 Governance Check 通過；本機 Node 16/16 通過。
 - 逐項確認：
-  1. 中文輸入：`oninput`（非組字）與 `compositionend` 共用 `commitText`，限寬一併套用。以上次重現問題的同一支腳本（先打 `a`，CDP 組字輸入「商品」，切換分頁再切回）實測，修正前只剩「a」，修正後保留「a商品」。Firefox 在 `compositionend` 後另送一次非組字 `input`，兩次寫入結果相同，不影響。
+  1. 中文輸入：`oninput`（非組字）與 `compositionend` 共用 `commitText`，限寬一併套用。以上次重現問題的同一支腳本（先打 `a`，CDP 組字輸入「商品」，切換分頁再切回）實測，修正前只剩「a」，修正後保留「a商品」。若瀏覽器在 `compositionend` 後另送一次非組字 `input`，兩次寫入結果相同，不影響。
   2. 上線順序：README 第 4 步與 `MIGRATION.md` 一致，「轉檔 → 先圖片後 `studio/manifest.json` → 才部署」，並註明根目錄舊檔確認後可自行刪除。
   3. 字型：審查者自行下載固定 commit 的 `NotoSansTC[wght].ttf`，11,941,968 bytes、SHA-256 `864727d2…46bd44f`，與 `vendor.mjs` 一致。
   4. 部署輸出：改回 sed 遮蔽 `env.X` 值並加 `pipefail`，失敗時看得到原因。另查 2026-12-15 V0.1.0 正式部署日誌，`workers_dev: false` 下 wrangler 不輸出 workers.dev 網址，拿掉子網域遮蔽步驟不會外洩；主機名稱改為 secret 後也會被遮蔽。
