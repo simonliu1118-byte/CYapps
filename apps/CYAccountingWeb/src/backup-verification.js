@@ -4,11 +4,11 @@ import { validateBackupSetBytes } from './gcs-backup.js';
 import { backupPackageDigest } from './backup-package.js';
 import { authenticateBackupVerifier } from './backup-verification-auth.js';
 import metadata from './build-metadata.json' with { type:'json' };
-// GitHub scheduled runs start hours late (observed 3–6.5 h). The external check
-// starts at 03:45 and may claim the job until 12:00 Taipei; only then does the
-// Worker fallback begin (user 2026-11-10).
-const EXTERNAL_CLAIM_UNTIL = '12:00:00';
-const externalDeadline = now => new Date(`${workDay(now)}T${EXTERNAL_CLAIM_UNTIL}+08:00`).toISOString();
+// Start fallback at 05:00 Taipei. A late external run may still take over
+// between batches; a claimed job keeps its own 20-minute deadline.
+const FALLBACK_START = '05:00:00';
+const STALL_MS = 30 * 60_000;
+const externalDeadline = now => new Date(`${workDay(now)}T${FALLBACK_START}+08:00`).toISOString();
 
 // Operational metadata/snapshots live outside backup packages and the ledger.
 // One CAS-protected owner controls both verification channels and notifications.
@@ -294,12 +294,15 @@ function healthModel(state, now) {
   const externalIncomplete = state.external.status === 'failed' || state.external.status !== 'success' && state.external.deadline <= now.toISOString();
   const stalled = state.fallback.status === 'failed' || state.fallback.failures >= 2 && state.lease?.until <= now.toISOString();
   const healthy = done(state);
-  return { status:healthy ? externalIncomplete ? 'warning' : 'healthy' : externalIncomplete && stalled ? 'failed' : externalIncomplete ? 'warning' : 'unknown',
+  // Count only time when fallback could actually run, even if cron stops.
+  const lastActivity = Math.max(Date.parse(state.external.deadline), Date.parse(state.fallback.lastProgressAt || state.createdAt));
+  const overdue = now.getTime() - lastActivity >= STALL_MS;
+  const alert = !healthy && externalIncomplete && (stalled || overdue);
+  return { status:healthy ? 'healthy' : alert ? 'failed' : 'unknown',
     checkedAt:state.completedAt || state.fallback.lastProgressAt || state.createdAt,
     externalStatus:externalIncomplete ? 'incomplete' : state.external.status,
     fallbackStatus:state.fallback.status, processedRows:state.fallback.rows,
-    verified:healthy, issues:healthy && !externalIncomplete ? [] : externalIncomplete
-      ? [{provider:'',code:stalled && !healthy ? 'BOTH_CHECKS_FAILED' : 'EXTERNAL_CHECK_INCOMPLETE'}] : [],
+    verified:healthy, issues:alert ? [{provider:'',code:'BOTH_CHECKS_FAILED'}] : [],
     emailSent:Boolean(state.emailSentAt), emailPending:Boolean(state.incidentId && !state.emailSentAt) };
 }
 

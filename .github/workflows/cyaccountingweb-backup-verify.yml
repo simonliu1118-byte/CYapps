@@ -2,7 +2,7 @@ name: CYAccountingWeb Backup Verification
 
 on:
   schedule:
-    - cron: '45 19 * * *' # 03:45 Asia/Taipei; the Worker accepts the external check until 12:00
+    - cron: '45 19 * * *' # 03:45 Asia/Taipei; fallback starts at 05:00; late runs can still take over
   workflow_dispatch:
 
 permissions:

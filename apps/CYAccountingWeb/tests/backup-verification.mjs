@@ -68,15 +68,21 @@ try {
   const early=new Date('2026-11-04T20:15:00Z');
   await runScheduledBackup(f.env,{...f.options,now:early,cron:'*/5 * * * *'});assert.equal((await state(f)).fallback.status,'waiting');
   assert.equal(f.db.db.prepare('SELECT COUNT(*) AS n FROM backup_sets').get().n,1,'five-minute ticks do not export another backup');
-  await runScheduledBackup(f.env,{...f.options,now:new Date('2026-11-05T03:55:00Z'),cron:'*/5 * * * *'});assert.equal((await state(f)).fallback.status,'waiting','external may still claim until 12:00 Taipei');
-  let now=new Date('2026-11-05T04:00:00Z'),ticks=0,result;
+  await runScheduledBackup(f.env,{...f.options,now:new Date('2026-11-04T20:55:00Z'),cron:'*/5 * * * *'});assert.equal((await state(f)).fallback.status,'waiting','fallback waits through 04:55 Taipei');
+  let now=new Date('2026-11-04T21:00:00Z'),ticks=0,result;
   do {
     result=await runBackupVerification(f.env,{...f.options,now});
+    if (!ticks) {
+      assert.equal(result.fallbackStatus,'running','05:00 Taipei');
+      assert.equal((await readBackupHealth(f.env,new Date(now.getTime()+30*60000))).status,'failed');
+    }
+    assert.deepEqual(result.issues,[]);
+    assert.equal(result.status,result.verified?'healthy':'unknown');
     now=new Date(now.getTime()+300000);ticks++;
     assert.ok(ticks<100);
   } while(!result.verified);
   assert.ok(ticks>10,'fallback continues for as many batches as required, not two slots');
-  assert.equal(result.status,'warning','external unfinished remains visible even when fallback passes');
+  assert.equal(result.status,'healthy','fallback success clears the warning');
   assert.equal(result.emailSent,false);assert.equal(f.mails.length,0);
   assert.equal(f.db.db.prepare('SELECT COUNT(*) AS n FROM backup_restore_checks').get().n,2);
   assert.equal(JSON.stringify(f.db.db.prepare('SELECT * FROM transactions').all()),ledger);
@@ -94,7 +100,8 @@ try {
   const checks=await verifyStoredBackup(g.env,{role:'SUPER_ADMIN'},previous.backupId,{...g.options,verifyRestore:verify});
   g.db.db.prepare("INSERT INTO backup_policy_events(target_phase,r2_check_id,gcs_check_id,acceptance_json,actor_json,created_at) VALUES('phase_d',?,?,'{}','{}','2026-11-04')").run(checks[0].id,checks[1].id);
   await runScheduledBackup(g.env,g.options);
-  const now=new Date('2026-11-04T20:10:00Z');
+  await runBackupVerification(g.env,{...g.options,now:new Date('2026-11-04T21:00:00Z')});
+  const now=new Date('2026-11-04T21:01:00Z');
   assert.equal((await handleVerificationApi(new Request(origin+'/api/backup/verification/start',{method:'POST'}),g.env,g.options)).status,403);
   for(const claims of [{repository_id:'2'},{ref:'refs/heads/feature'},{event_name:'pull_request'},{workflow_ref:'simonliu1118-byte/CYapps/.github/workflows/other.yml@refs/heads/main'}]) {
     assert.equal((await api(g,'/api/backup/verification/start',{},now,claims)).status,403);
