@@ -42,3 +42,37 @@ python scripts/fixtures.py check
 ## 待驗證
 
 舊版分頁中 B1:B13 讀取時沒有預設 JSON。正式底圖與標章未上傳，無正式新舊圖逐像素驗收。腳本的預設值已作為佔位排版參照，新增加的規格模式與藝廊變體需要美編確認。舊版共用試算表改成各自瀏覽器，需備份搬移。此版無 D1、線上管理頁、商品庫或去背服務。原部署流程直接寫入主機名稱，修正為僅從 Environment secret CF_CYIMAGESTUDIO_CUSTOM_DOMAIN 取用。原有八項之外需補此項，未新增或變更環境。等待 Claude Code 審查及 Simon 確認。
+
+## 審查紀錄（審查者填）
+
+### V0.2.0（2026-12-15，Claude）
+
+- 結論：**不通過，返修為 V0.2.0 Build 1**（`BUILD` 改 1，`VERSION` 不變）。審查 PR #705 head `2b2fa459` 對 `main` 的全部差異；本機 Node 16/16、Python 2/2 通過，Chrome 以 CDP 模擬注音輸入實測第 1 項。
+- 確認沒問題、不要改動的部分：Worker 登入與 R2 讀取規則（未登入不讀 R2）、CSP、字型與 JSZip 同源提供、公司素材不進 Git、轉檔拒絕輸出到 Git 目錄、備份還原只能覆蓋個人背景與 `photo-*`、部署缺 `CF_CYIMAGESTUDIO_CUSTOM_DOMAIN` 時在產生設定就停止。
+
+#### 必須修正
+
+1. **中文輸入法輸入的文字不會寫入排版**（`public/app.js` 文字欄位 `oninput`，約第 139–150 行）。`e.isComposing` 時直接 `return`，但 Chrome 選字確定後只送 `compositionend`，不再送一次 `input`，所以注音／倉頡打的字只留在輸入框，`l.values` 沒變，預覽、存檔、下載都沒有這些字。實測：先打 `a`，再用輸入法打「商品」，輸入框顯示「a商品」，切換分頁再切回只剩「a」；不用輸入法直接插入同樣文字則正常。
+   - 修法：把現有 `oninput` 的寫入邏輯抽成一個函式，`oninput`（非組字時）與 `compositionend` 都呼叫它。字數限制（賣點 5、最大賣點 15）也要在 `compositionend` 套用。
+   - 驗收：`scripts/smoke.cjs` 加一段，用 CDP `Input.imeSetComposition` 後 `Input.insertText` 輸入中文，切換分頁再切回，欄位值與畫面都要保留。只加這一段，不另加其他測試。
+2. **部署後現有底圖會消失，上線順序必須寫清楚**。新版只讀 R2 的 `studio/manifest.json`，不再讀根目錄 `manifest.json`；正式環境 R2 目前是 V0.1.0 的根目錄配置（使用者已上傳，網站可看到底圖）。若先部署 V0.2.0、尚未上傳 `studio/`，網站會變成沒有任何公司素材。
+   - 修正 `scripts/MIGRATION.md`、`README.md`「上線前要做的設定」、PR 說明：順序改為「轉檔 → 上傳 `studio/` 到 R2（先圖片、後 `studio/manifest.json`）→ 才部署 V0.2.0」，刪掉「只在授權上線後才上傳」的說法（`studio/` 不影響 V0.1.0，可以先傳）。
+   - 寫明根目錄 V0.1.0 舊檔（`manifest.json`、底圖、標章）在 V0.2.0 上線並確認後可由使用者自行刪除，程式不會再讀。
+3. **字型檔沒有核對雜湊**（`scripts/vendor.mjs`）。`tc.ttf` 影響輸出圖片，依 `REPOSITORY_RULES.md` §5.1 要核對 byte size 與 SHA-256，與 JSZip 同樣做法。目前固定 commit 的檔案：11,941,968 bytes（SHA-256 由執行者下載後計算並寫入）。`OFL.txt`、`JSZip-LICENSE.txt` 不需要。
+
+#### 一併處理（小項）
+
+4. **部署失敗時沒有任何訊息**（`.github/workflows/cyimagestudio-deploy.yml`）。`wrangler deploy >/dev/null 2>&1` 讓失敗原因完全看不到。改回 V0.1.0 的做法：輸出經 `sed` 把 `env.X (...)` 的值換成 `(value hidden)` 後照常顯示（2026-12-15 第一次正式部署已確認此做法沒有外洩）。主機名稱改由 secret 提供後也會被遮蔽，不需要再整段丟棄。CI 的 dry-run 同樣處理。
+5. **README 不要把網址改成 `<本站網域>`**：`img.chihyuancm.com` 是公開網址（CY Web 程式目錄也公開列出），改回實際網址。`CF_CYIMAGESTUDIO_CUSTOM_DOMAIN` 改用 secret 可以保留。
+6. **TODO 被刪掉的「等使用者決定」恢復**：規格圖／藝廊圖新增模式需美編確認、Excel 欄位、去背、GAS 版並行多久。
+7. **移除用不到的舊佔位檔**：`public/templates/manifest.json` 與 `public/templates/placeholder/` 新版已不讀，刪除並同步調整 `tests/worker.test.js`、`tests/templates.test.js` 用到它們的地方（改用 `templates/studio/manifest.json`）。
+
+#### 不需處理（審查者記錄，不在本次範圍）
+
+- 字型 11.9 MB 讓第一次載入較慢；IndexedDB 中拖入過的商品照不會自動清除；登入後素材改為 `no-store`。這三項留待使用者決定，不要在本次自行加功能或上限。
+
+#### 返修交付
+
+- 只改上列 1–7 項，`BUILD` 改 1，`CHANGELOG.md` 記 V0.2.0 Build 1。
+- 在本工作單「完成報告」下新增「V0.2.0 Build 1」小節，逐項說明修改位置與驗證結果；推送到同一分支，PR #705 CI 通過後交 Claude 複審。
+- 仍然不合併、不部署、不動 R2。
