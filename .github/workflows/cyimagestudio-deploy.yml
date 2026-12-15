@@ -76,7 +76,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          set -o pipefail
           npx --yes wrangler@4 deploy --config wrangler.deploy.jsonc 2>&1 \
             | sed -E 's/^([[:space:]]*env\.[A-Za-z0-9_]+)[[:space:]]*\(.*\)/\1 (value hidden)/'
 

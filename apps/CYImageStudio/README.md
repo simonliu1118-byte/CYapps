@@ -2,7 +2,7 @@
 
 網路賣場商品圖自動套版工具的新版，取代 Google Apps Script 版。中文名稱「商品圖套版工具」是暫定名稱。
 
-- 網址（預定）：`https://<本站網域>/`
+- 網址（預定）：`https://img.chihyuancm.com/`
 - 版本：見 `VERSION`／`BUILD`
 - 永久規則：`PROJECT_RULES.md`；待辦：`TODO.md`
 
@@ -40,7 +40,7 @@ studio/<素材鍵>.png      ← 轉檔產生的檔案
 
 ## 上線前要做的設定
 
-1. **CY Web 登記 App**（Super Admin，在 CY Web 的 App 登記）：Application ID 例如 `CYIMAGESTUDIO`，英文名稱 `CYImageStudio`，中文名稱（暫定「商品圖套版工具」），回跳網址 `https://<本站網域>/auth/sso/callback`；再開放給要用的員工（Application Access）。
+1. **CY Web 登記 App**（Super Admin，在 CY Web 的 App 登記）：Application ID 例如 `CYIMAGESTUDIO`，英文名稱 `CYImageStudio`，中文名稱（暫定「商品圖套版工具」），回跳網址 `https://img.chihyuancm.com/auth/sso/callback`；再開放給要用的員工（Application Access）。
 2. **GitHub Environment** `cyimagestudio-production`（CYapps → Settings → Environments），建立以下 secrets：
    - `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`（可與價格觀測室使用相同權限範圍的 token：Workers 編輯與自訂網域）
    - `CF_WORKER_NAME`（新 Worker 名稱）
@@ -54,12 +54,10 @@ studio/<素材鍵>.png      ← 轉檔產生的檔案
    - 名稱自訂，例如 `cyimagestudio-templates`（3–63 個小寫英數字或 `-`），填進第 2 步的 `CF_TEMPLATE_BUCKET`。
    - 建好後在 bucket 的 Settings 確認 **Public access 關閉**：不要開 `r2.dev` 網址、不要接自訂網域，素材只經 Worker 登入後提供。
    - `CLOUDFLARE_API_TOKEN` 若部署時回報沒有 R2 權限，在 token 權限加上 Account → Workers R2 Storage（Read 即可，部署只做綁定，不寫入）。
-4. **上傳素材**（任何時候都可以，不需重新部署）：
-   - 主控台：R2 → 該 bucket → Upload，依上面的檔案配置上傳（可整個資料夾拖進去）。
-   - 或命令列：`npx wrangler r2 object put <bucket 名稱>/studio/logo.png --file gold.png --remote`（每個檔案一次；`manifest.json` 加 `--content-type application/json`）。
-   - 上傳後登入網站，選版型確認底圖與標章有出現。
-5. **Cloudflare 自訂網域**：第一次部署時 wrangler 會依設定把 `<本站網域>` 綁到新 Worker，不需另外先建立。
-6. **第一次部署**：合併後從 Actions 手動執行 `CYImageStudio Deploy`（只能在 `main`）。依 `REPO_POLICY.md` §3，第一次部署後要下載完整 log，用實際值比對確認沒有外洩識別碼。
+4. **轉檔並先上傳新版素材**。依[轉檔說明](scripts/MIGRATION.md)準備檔案。V0.1.0 仍讀取根目錄的 `manifest.json`。先完成轉檔，再將輸出目錄 `r2/studio/` 上傳到既有私有 R2 的 `studio/`，先傳圖片，核對檔名、尺寸和數量後，最後上傳 `studio/manifest.json`。確認清單與圖片齊全，才可部署 V0.2.0。提前上傳不影響 V0.1.0。若先部署，新版只讀 `studio/manifest.json`，現有底圖和標章將無法顯示。
+
+   V0.2.0 上線並登入確認底圖和標章顯示正確後，使用者可自行刪除根目錄的 V0.1.0 舊檔（`manifest.json`、底圖、標章）。新版不再讀取這些檔案。
+5. **部署與確認**。Claude Code 審核通過、Simon 同意並合併後，從 `main` 手動執行 `CYImageStudio Deploy`。正式主機 `img.chihyuancm.com` 由 Environment secret 提供。依 `REPO_POLICY.md` §3 檢查完整發布日誌，確認沒有識別碼外洩。
 
 ## 圖示
 

@@ -8,6 +8,13 @@
 - 發布前須補上 Environment secret `CF_CYIMAGESTUDIO_CUSTOM_DOMAIN`。不可改用 Variables。
 - 正式驗收須在私有環境以完整素材及舊版成品做像素比對。未設定的四個平台保持停用。
 - 舊版共用背景與個人存檔需要先確認歸屬再匯入，不自動散發。
+## 等使用者決定
+
+- 規格圖與藝廊圖新增模式待美編確認。
+- Excel 匯入欄位及順序是否調整。
+- 後續是否支援商品自動去背。
+- GAS 舊版與新版並行多久。
+
 ## 未來改 D1
 
 - layouts、works、assets 三表以 (owner, id) 作主鍵，保留 version、createdAt、updatedAt、payload，assets 另存私有物件鍵與雜湊。圖片位元組留在私有物件儲存。

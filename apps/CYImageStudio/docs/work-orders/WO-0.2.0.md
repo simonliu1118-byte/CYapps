@@ -43,6 +43,22 @@ python scripts/fixtures.py check
 
 舊版分頁中 B1:B13 讀取時沒有預設 JSON。正式底圖與標章未上傳，無正式新舊圖逐像素驗收。腳本的預設值已作為佔位排版參照，新增加的規格模式與藝廊變體需要美編確認。舊版共用試算表改成各自瀏覽器，需備份搬移。此版無 D1、線上管理頁、商品庫或去背服務。原部署流程直接寫入主機名稱，修正為僅從 Environment secret CF_CYIMAGESTUDIO_CUSTOM_DOMAIN 取用。原有八項之外需補此項，未新增或變更環境。等待 Claude Code 審查及 Simon 確認。
 
+## 完成報告 · V0.2.0 Build 1
+
+依 67833209 審查結果返修，VERSION 維持 0.2.0，BUILD 為 1。僅修改審查指定範圍。
+
+| 項目 | 修改與驗證 |
+| --- | --- |
+| 1 中文輸入 | public/app.js 的一般輸入與 compositionend 共用寫入函式，組字結束亦套用 5／15 字限寬。scripts/smoke.cjs 只新增一段 CDP 組字操作。Chrome 輸入 a商品後畫布已更新，切換規格圖再回首圖，欄位與畫布像素一致。 |
+| 2 素材順序 | README、scripts/MIGRATION.md 及 PR 說明統一為轉檔、先圖後清單、再部署。核對 V0.1.0 根目錄與 V0.2.0 的 studio/ 路徑不同，驗收後才可自行清理舊檔。未操作 R2。 |
+| 3 字型 | scripts/vendor.mjs 在寫入 tc.ttf 前核對 11,941,968 bytes 與 SHA-256 `864727d210d54f2537bbe23b3a839436c3992af72de9322af5270897246bd44f`。固定 Google Fonts 版本 99c71a05，同次 CI 的建置及 Wrangler 各下載一次，兩次雜湊一致。 |
+| 4 診斷 | cyimagestudio-deploy.yml 與 cyimagestudio-check.yml 透過 sed 遮蔽 env.X 的括號值，啟用 pipefail。dry-run 通過，日誌含遮蔽標記，未見已知網域、bucket 或測試設定值。未執行正式部署。 |
+| 5 公開網址 | README 已核對首頁、回跳網址及主機名稱為 img.chihyuancm.com。部署仍使用 Environment secret。 |
+| 6 待決事項 | TODO 恢復「等使用者決定」四項，保留 D1 搬移待辦。 |
+| 7 舊佔位檔 | 移除 public/templates 下的根清單與 placeholder/background.svg。worker.test.js 及 templates.test.js 改驗證 studio/manifest.json、空佔位清單與登入後的 R2 優先讀取。移除後本機 Node 16/16、Chrome PASS。 |
+
+[返修驗證](https://github.com/simonliu1118-byte/CYapps/actions/runs/49608036731) 執行上述專案檢查，輸出 pass 16、Ran 2 tests、PASS、PNG ZIP and JPEG dimensions OK、Worker dry-run passed。固定雜湊後的最終檢查與截圖連結見 PR #705。未合併、未部署，交 Claude Code 複審。
+
 ## 審查紀錄（審查者填）
 
 ### V0.2.0（2026-12-15，Claude）

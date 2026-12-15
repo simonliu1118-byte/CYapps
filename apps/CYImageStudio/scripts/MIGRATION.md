@@ -16,6 +16,10 @@ python migrate.py "D:/source" "D:/private-export"
 | 預設排版 B1:B13 | 共用 studio/manifest.json，首圖獨家在第 2 列、嚴選在第 5 列 |
 | 儲存排版 B1:E13（相容排版） | personal.zip 內 manifest.json，保留名稱、縮圖與舊時間 |
 
-只在授權上線後，由管理員在既有私有 R2 的物件頁上傳 r2 目錄內的 studio 資料夾，鍵為 studio/檔名。先傳 PNG，核對尺寸、數量後再傳 studio/manifest.json。新版只讀取 studio/manifest.json，平台尺寸另由 public/platforms.json 決定。不要公開 bucket。
+V0.1.0 仍讀取根目錄的 `manifest.json`。先完成轉檔，再將輸出目錄 `r2/studio/` 上傳到既有私有 R2 的 `studio/`，先傳圖片，核對檔名、尺寸和數量後，最後上傳 `studio/manifest.json`。確認清單與圖片齊全，才可部署 V0.2.0。提前上傳不影響 V0.1.0。若先部署，新版只讀 `studio/manifest.json`，現有底圖和標章將無法顯示。
+
+V0.2.0 上線並登入確認底圖和標章顯示正確後，使用者可自行刪除根目錄的 V0.1.0 舊檔（`manifest.json`、底圖、標章）。新版不再讀取這些檔案。
+
+平台尺寸另由 public/platforms.json 決定。不要公開 bucket。
 
 personal.zip 可能含其他人的共用存檔，先人工核對歸屬，勿上傳到 R2 或直接轉交。local 是待匯入的本機擁有者標記。由備份與還原匯入後改用登入者的擁有者欄位。無資料的格子略過。新版時間為轉檔時間，legacyTime 保留原顯示字串。圖層座標沿用 1080 方形畫布，保留各軸縮放及圖像實際尺寸。PNG 採無損最佳化，檔案不保證小於原 JPG。
