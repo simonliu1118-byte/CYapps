@@ -70,7 +70,7 @@ test('已登入才拿得到共用素材，且不允許共用快取', async () =>
 
 test('一般網頁檔案不需登入（只有程式外殼，沒有公司素材）', async () => {
   const t = createTestEnv();
-  for (const path of ['/app.js', '/compose.js', '/styles.css', '/icon.svg']) {
+  for (const path of ['/app.js', '/compose.js', '/styles.css', '/icon.svg', '/icon-256.png']) {
     assert.equal((await t.call('GET', path)).status, 200, path);
   }
 });

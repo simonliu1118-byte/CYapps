@@ -1,8 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="CYImageStudio">
-  <title>CYImageStudio（暫用圖示）</title>
-  <rect x="36" y="36" width="440" height="440" rx="54" fill="#7A3E9D"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="CYImageStudio IMG">
+  <title>CYImageStudio IMG</title>
+  <metadata>CY Apps Icon Family. Frame normalized to family master; identifier IMG outlined from Inter Black; lower motif is a picture frame with mountains and sun (product image). Candidate accent rose #C7247A, pending user approval 2026-12-15.</metadata>
+  <defs><linearGradient id="accent" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#C7247A"/><stop offset="1" stop-color="#A81C66"/></linearGradient></defs>
+  <rect x="36" y="36" width="440" height="440" rx="54" fill="url(#accent)"/>
   <rect x="62" y="62" width="388" height="388" rx="39" fill="#FFFFFF"/>
-  <rect x="120" y="140" width="272" height="232" rx="20" fill="none" stroke="#7A3E9D" stroke-width="24"/>
-  <circle cx="196" cy="216" r="26" fill="#7A3E9D"/>
-  <path d="M132 356 L220 270 L276 322 L320 284 L380 356 Z" fill="#7A3E9D"/>
+  <path d="M135.849 120.5H104.5322V236H135.849ZM149.957 236H181.5839V191.3503C181.5839 182.8235 180.8087 163.6768 180.4987 147.2433C184.297 164.2195 189.0255 182.2809 191.8161 191.3503L205.4591 236H231.5047L244.9151 191.3503C247.7832 181.9708 252.6668 162.9017 256.3876 145.3054C256.0775 162.1265 255.2248 182.5134 255.2248 191.3503V236H286.8517V120.5H237.3185L227.0862 156.6228C224.6832 165.0721 221.195 182.8235 218.4819 197.9393C215.8463 182.8235 212.203 165.0721 209.8 156.6228L199.4128 120.5H149.957ZM355.5315 237.5503C385.7631 237.5503 407.4678 219.1013 407.4678 187.4745V171.506H356.3067V193.8309H377.2362C376.9262 203.9081 369.7946 210.2644 355.8416 210.2644C339.5631 210.2644 331.1913 198.3268 331.1913 178.0174C331.1913 158.0181 340.2607 146.2356 355.9966 146.2356C365.8413 146.2356 372.5077 150.7315 374.4456 158.6383H406.0725C403.6695 135.4607 382.5849 118.9497 355.3765 118.9497C324.2148 118.9497 298.9443 140.4218 298.9443 178.4826C298.9443 214.993 321.8117 237.5503 355.5315 237.5503Z" fill="url(#accent)"/>
+  <path d="M160 398 L224 322 L262 368 L292 338 L352 398 Z" fill="url(#accent)"/>
+  <circle cx="316" cy="314" r="17" fill="url(#accent)"/>
+  <rect x="150" y="276" width="212" height="132" rx="18" fill="none" stroke="url(#accent)" stroke-width="20"/>
 </svg>

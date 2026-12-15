@@ -54,6 +54,10 @@ badges/<名稱>.png         ← 標章、Logo
 5. **Cloudflare 自訂網域**：第一次部署時 wrangler 會依設定把 `img.chihyuancm.com` 綁到新 Worker，不需另外先建立。
 6. **第一次部署**：合併後從 Actions 手動執行 `CYImageStudio Deploy`（只能在 `main`）。依 `REPO_POLICY.md` §3，第一次部署後要下載完整 log，用實際值比對確認沒有外洩識別碼。
 
+## 圖示
+
+`public/icon.svg`（網站 favicon、標題列、登入頁）與 `public/icon-256.png`（`apple-touch-icon`，由 SVG 以 cairosvg 輸出 256×256）依 AITeam `shared/cy-visual/icon-family` 的家族母版製作：識別字 `IMG`（Inter Black 轉外框）、下方相框＋山與太陽、玫瑰色 `#C7247A`。目前是候選，待使用者確認後收錄進 AITeam 家族清單。CY Web 側欄要顯示此圖示，需在 chihyuan-web 的程式目錄加入本站網址（另開 PR）。
+
 ## 開發
 
 ```
