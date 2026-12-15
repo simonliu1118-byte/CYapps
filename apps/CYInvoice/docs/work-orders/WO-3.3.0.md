@@ -2,7 +2,7 @@
 
 - 狀態：待執行
 - 分支：`cyinvoice/v3.3.0`（執行者建立，從含 V3.2.1 光貿文件對齊修正的 `main` 開出）　PR：#（執行者填）
-- 版本：`VERSION` 3.3.0、`BUILD` 1（工程版；正式發行時才改 BUILD 0）；Cloud 0.9.20、schema 25（migration `0025_*`，升級 marker `24:25`）
+- 版本（使用者 2026-12-15 定案）：工程版一律為 `VERSION` **3.2.9**，`BUILD` 從 1 起、每次返修 +1；本單全部完成並經審查驗收後，才由審查者改為正式版 `VERSION` 3.3.0、`BUILD` 0 發行。執行者不得把工程包標成 3.3.0。Cloud 0.9.20、schema 25（migration `0025_*`，升級 marker `24:25`）
 - 依據：`apps/CYInvoice/PROJECT_RULES.md`（§4：光貿 API 行為一律以官方文件與錯誤代碼表為準）；光貿 [API 文件](https://invoice.amego.tw/api_doc/)、[錯誤代碼表](https://invoice.amego.tw/info_detail?mid=71)；[V3.2 計畫](../V3_2_IMPLEMENTATION_PLAN.md)（光貿回覆代碼為唯一權威、同號重送 120 秒規則、Cloud 直接送光貿的作廢流程）；[TODO V3.3](../TODO.md#v33)
 
 ## 0. 執行限制（必讀）
@@ -101,6 +101,17 @@
 
 ## 3. 範圍
 
+### 3.0 分兩階段交付（同一版號 3.2.9，使用者 2026-12-15 同意由審查者評估）
+
+| 階段 | Build | 內容 | 雲端 |
+| --- | --- | --- | --- |
+| 第一階段 | 3.2.9 Build 1 | 2.1 分類、2.2 判斷規則（暫由原開票電腦在同步時執行，雲端與本機模式皆同）、2.4 自動訂單編號、2.5 檢查更新；第 3 節第 1、2、6 項與相關文件 | 無（不改 Cloud、不改 schema） |
+| 第二階段 | 3.2.9 Build 2 | 2.2 雲端模式改由 Cloud 處理（原機改為回報、不再自行重送）、2.3 程式維修類跨機顯示；第 3 節第 3、4、5 項與相關文件 | Cloud 0.9.20、schema 25 |
+
+- 第一階段完成後開 PR 交審查；審查通過、合併後才開始第二階段（在同一張工單的完成報告與審查紀錄分 Build 記錄）。
+- 兩階段都完成並驗收後，才由審查者改為正式版 V3.3.0 發行。
+
+
 1. **Core 同步與開票**（`InvoiceSyncService.cs`、`InvoiceService.cs`、`InvoiceSyncIssueStore.cs`）：2.1 分類調整、2.2 本機模式判斷規則與雲端模式回報、測試環境不產生 `remote_not_found`、AutoInput 結果不明處理。
 2. **自動訂單編號**（`ManualOrderId.cs`、`InvoiceEntryControl.cs`、開票呼叫端）：2.4。
 3. **Cloud**：
@@ -146,14 +157,14 @@
 - [ ] 2.5：WinForms smoke：狀態列有「檢查更新」連結；檢查中再按不重複執行。
 - [ ] Cloud `npx tsc --noEmit` 與 `npm test` 通過；部署前檢測試含 `24:25`。
 - [ ] `dotnet build` 無錯誤；既有桌面 console 測試全過；PR 的 Windows Build（含啟動自測）、Cloud Check、Governance 通過。
-- [ ] `VERSION` 3.3.0、`BUILD` 1；第 3 節第 7 項文件已更新；PR 說明含「CYID Consumer Impact: NONE」（若確實無影響）與用量估算。
+- [ ] `VERSION` 3.2.9、`BUILD` 1（返修時遞增）；CHANGELOG 段落標題為「V3.2.9 Build N（V3.3.0 工程版）」；第 3 節第 7 項文件已更新；PR 說明含「CYID Consumer Impact: NONE」（若確實無影響）與用量估算。
 
 ## 7. 實機驗證要求（使用者，於部署後）
 
 1. 兩台電腦同為雲端模式，A 開一張自動編號手動發票；B 同步後，開票畫面的自動編號應已跳到下一號。
 2. B 不等同步、畫面停在舊編號時送出：應顯示換號訊息並成功開立，光貿只多一張發票。
 3. 「上傳問題」看到他機的「請回報程式維修」或「結果不明」列時，應標示來源電腦。
-4. 按狀態列「檢查更新」：已是最新版時顯示「目前已是最新版 V3.3.0」。
+4. 按狀態列「檢查更新」：已是最新版時顯示「目前已是最新版」加當下版本號。
 
 ## 8. 完成報告（執行者填）
 
