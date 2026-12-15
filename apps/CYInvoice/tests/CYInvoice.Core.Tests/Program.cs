@@ -216,6 +216,7 @@ var tests = new (string Name, Action Run)[]
     ("untaxed company totals use official one-twentieth tax", TestUntaxedCompanyTotals),
     ("opened order resends original ID and lets AMEGO reject duplicate", () => TestIssueOpensAndBlocksResendAsync().GetAwaiter().GetResult()),
     ("f0401 duplicate OrderId: 3040171 fails; lost reply never adopts the earlier invoice", () => TestRecoveryOfExistingInvoiceAsync().GetAwaiter().GetResult()),
+    ("automatic orders advance from rejected number only", () => TestOrderCollisionAsync().GetAwaiter().GetResult()),
     ("unknown result retries only after query confirms not found", () => TestAmbiguousIssueAsync().GetAwaiter().GetResult()),
     ("unknown retry stops when preflight query is unavailable", () => TestUnknownRetryPreflightFailureAsync().GetAwaiter().GetResult()),
     ("ambiguous issue recovers only from strict order query", () => TestAmbiguousRecoveryAsync().GetAwaiter().GetResult()),
@@ -785,11 +786,82 @@ static async Task TestAmbiguousIssueAsync()
     Equal(InvoiceStates.Unknown, first.Record.InvoiceState);
     Equal(1, fake.IssueCalls);
 
-    var second = await ThrowsAsync<UnknownInvoiceResultException>(() => service.IssueManualAsync(SafeDraft()));
-    Equal(InvoiceStates.Unknown, second.Record.InvoiceState);
+    await ThrowsAsync<InvalidOperationException>(() => service.IssueManualAsync(SafeDraft()));
+    Equal(1, fake.IssueCalls);
+    var original = JsonSerializer.Serialize(fake.LastIssue);
+    var clock = new DateTimeOffset(2026, 9, 5, 9, 8, 7, TimeSpan.FromHours(8));
+    var sync = new InvoiceSyncService(repository, (_, _) => fake, () => clock);
+    clock = clock.AddSeconds(119);
+    await sync.SyncRecentAsync();
+    Equal(1, fake.IssueCalls);
+    clock = clock.AddSeconds(1);
+    fake.IssueException = new AmegoApiException(21, "busy");
+    await sync.SyncRecentAsync();
     Equal(2, fake.IssueCalls);
-    Equal(2, repository.Invoices.LoadOrCreate().Count(record => record.InvoiceState == InvoiceStates.Unknown));
-    Equal(3, fake.QueryCalls);
+    Equal(original, JsonSerializer.Serialize(fake.LastIssue));
+    clock = clock.AddSeconds(120);
+    fake.IssueException = new AmegoApiException(3040171, "duplicate");
+    await sync.SyncRecentAsync();
+    clock = clock.AddSeconds(120);
+    await sync.SyncRecentAsync();
+    Equal(3, fake.IssueCalls);
+    fake.QueryException = null;
+    fake.QueryResponse = ConfirmedQuery(TestApiOrderId("20260905001"), "FA12345678", 105, 0, 105, 1);
+    await sync.SyncRecentAsync();
+    Equal(InvoiceStates.Opened, repository.Invoices.LoadOrCreate().Single().InvoiceState);
+    Equal(7, fake.QueryCalls);
+    Equal(false, repository.Invoices.LoadOrCreate().Single().ExtensionData?.ContainsKey("pending_f0401") == true);
+
+    foreach (var code in new[] { 0, 3040101 })
+    {
+        using var folder = new TemporaryDirectory();
+        var api = new FakeGateway { IssueException = new IOException(), QueryException = new AmegoApiException(71, "missing") };
+        var (issuer, local) = TestService(folder.Path, api);
+        await ThrowsAsync<UnknownInvoiceResultException>(() => issuer.IssueManualAsync(SafeDraft()));
+        api.IssueException = null;
+        api.IssueResponse = new(code, "fixture", code == 0 ? "FA12345679" : "", 0, "");
+        await new InvoiceSyncService(local, (_, _) => api, () => clock).SyncRecentAsync();
+        var saved = local.Invoices.LoadOrCreate().Single();
+        Equal(code == 0 ? InvoiceStates.Opened : InvoiceStates.Failed, saved.InvoiceState);
+        Equal(false, saved.ExtensionData?.ContainsKey("pending_f0401") == true);
+        Equal(2, api.IssueCalls);
+        Equal(2, api.QueryCalls);
+    }
+}
+
+static async Task TestOrderCollisionAsync()
+{
+    foreach (var automatic in new[] { false, true })
+    {
+        using var folder = new TemporaryDirectory();
+        var code = automatic ? 3040101 : 3040171;
+        var api = new FakeGateway { IssueException = new AmegoApiException(code, "rejected") };
+        var (service, _) = TestService(folder.Path, api);
+        var draft = SafeDraft();
+        draft.OrderId = "M20260905001";
+        await ThrowsAsync<AmegoApiException>(() => service.IssueManualWithLookupAsync(draft, new NameLookup(), automaticOrder: automatic));
+        Equal(1, api.IssueCalls);
+    }
+    foreach (var duplicates in new[] { 1, 2 })
+    {
+        using var folder = new TemporaryDirectory();
+        var api = new FakeGateway { IssueResponse = new(0, "", "FA12345678", 0, "") };
+        var (service, repository) = TestService(folder.Path, api);
+        var draft = SafeDraft();
+        draft.OrderId = "M20260905001";
+        api.OnIssue = request =>
+        {
+            Equal(TestApiOrderId($"M20260905{api.IssueCalls:D3}"), request.OrderId);
+            api.IssueException = api.IssueCalls <= duplicates ? new AmegoApiException(3040171, "duplicate") : null;
+            api.QueryResponse = ConfirmedQuery(request.OrderId, "FA12345678", 105, 0, 105, 1);
+        };
+        var result = await service.IssueManualWithLookupAsync(draft, new NameLookup(), automaticOrder: true);
+        Equal(duplicates + 1, api.IssueCalls);
+        Equal($"M20260905{duplicates + 1:D3}", result.Record.OrderId);
+        Equal((duplicates == 1 ? "M20260905001" : "M20260905001～002") +
+            $" 已被其他電腦使用，改用 {result.Record.OrderId} 開立", result.OrderNotice);
+        Equal($"M20260905{duplicates + 2:D3}", ManualOrderId.Next(new DateTimeOffset(2026,9,5,0,0,0,TimeSpan.Zero), repository.Invoices.LoadOrCreate()));
+    }
 }
 
 static async Task TestUnknownRetryPreflightFailureAsync()
@@ -2090,6 +2162,10 @@ sealed class FakeGateway : IAmegoGateway
     public TaskCompletionSource<bool>? IssueStarted { get; set; }
     public TaskCompletionSource<bool>? IssueRelease { get; set; }
     public Action<IssueRequest>? OnIssue { get; set; }
+
+    public Task<InvoiceListResponse> ListInvoicesAsync(DateOnly startDate, DateOnly endDate, int page = 1,
+        int limit = 500, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new InvoiceListResponse(0, "", 1, 1, 0, []));
 
     public async Task<IssueResponse> IssueAsync(IssueRequest request, CancellationToken cancellationToken = default)
     {

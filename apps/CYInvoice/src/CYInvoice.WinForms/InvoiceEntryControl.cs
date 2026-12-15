@@ -388,7 +388,15 @@ internal sealed class InvoiceEntryControl : UserControl
     private void UpdateOrderMode()
     {
         UiControls.SetTextBoxLocked(orderId, automaticOrder.Checked);
-        if (automaticOrder.Checked) orderId.Text = ManualOrderId.Next(DateTimeOffset.Now, repository.Invoices.LoadOrCreate());
+        RefreshAutomaticOrder();
+    }
+
+    internal void RefreshAutomaticOrder()
+    {
+        if (!automaticOrder.Checked || manualIssueInProgress) return;
+        var environment = repository.Settings.LoadOrCreate().Environment;
+        orderId.Text = ManualOrderId.Preview(DateTimeOffset.Now,
+            repository.Invoices.LoadOrCreate().Where(record => record.Environment == environment)) ?? "";
     }
 
     private void UpdateBuyerMode()
@@ -527,6 +535,8 @@ internal sealed class InvoiceEntryControl : UserControl
     {
         try
         {
+            if (automaticOrder.Checked && orderId.Text.Length == 0)
+                throw new InvalidOperationException("今日自動訂單編號已達 999 筆");
             var draft = BuildDraft(true);
             var lines = string.Join(Environment.NewLine, draft.Items.Select((item, index) =>
             {
@@ -574,9 +584,10 @@ internal sealed class InvoiceEntryControl : UserControl
                 "確認開立", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
             if (confirm != DialogResult.OK) return;
             Enabled = false;
-            var result = await service.IssueManualWithLookupAsync(draft, lookup);
+            var result = await service.IssueManualWithLookupAsync(draft, lookup, automaticOrder: automaticOrder.Checked);
+            var notice = result.OrderNotice.Length == 0 ? "" : result.OrderNotice + "\n";
             recordsChanged();
-            MessageBox.Show(this, $"發票開立成功\n\n發票號碼：{result.Record.InvoiceNumber}\n訂單編號：{result.Record.OrderId}\n金額：{MoneyFormatter.Integer(result.Record.Amount)}", "開立成功", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, $"發票開立成功\n\n{notice}發票號碼：{result.Record.InvoiceNumber}\n訂單編號：{result.Record.OrderId}\n金額：{MoneyFormatter.Integer(result.Record.Amount)}", "開立成功", MessageBoxButtons.OK, MessageBoxIcon.Information);
             ResetDraft();
         }
         catch (Exception error)
@@ -585,7 +596,7 @@ internal sealed class InvoiceEntryControl : UserControl
             recordsChanged();
             MessageBox.Show(this, error.Message, "開立未完成", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
-        finally { Enabled = true; manualIssueInProgress = false; }
+        finally { Enabled = true; manualIssueInProgress = false; RefreshAutomaticOrder(); }
     }
 
     private void ImportDigiwin()

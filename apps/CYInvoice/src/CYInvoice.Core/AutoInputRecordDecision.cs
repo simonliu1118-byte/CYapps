@@ -32,6 +32,6 @@ public static class AutoInputRecordDecision
         if (record.InvoiceState == InvoiceStates.Failed)
             return new(orderId, "failed", Message: "先前開立明確失敗，請在 CYInvoice 人工核對後處理");
 
-        return new(orderId, "unknown", Message: "先前開立結果尚未完整確認，請先在 CYInvoice 回查");
+        return new(orderId, "unknown", Message: "先前開立結果尚未完整確認，請在原開票電腦同步查明");
     }
 }

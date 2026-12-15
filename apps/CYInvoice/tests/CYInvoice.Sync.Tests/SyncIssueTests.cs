@@ -14,10 +14,11 @@ internal static class SyncIssueTests
     {
         var tests = new (string Name, Func<Task> Run)[]
         {
+            ("missing invoice requires maintenance only in production", MissingInvoiceAsync),
             ("query issue forces retry and resolves after success", QueryFailureForcesRetryAndResolvesAsync),
             ("invoice list issue resolves after later success", InvoiceListFailureResolvesAsync),
             ("ambiguous local match records issue and skips update", AmbiguousMatchIsRecordedAsync),
-            ("unknown test record not found stays unresolved until confirmed", UnknownNotFoundResolvesAfterConfirmationAsync),
+            ("legacy unknown without original request only queries and creates no missing issue", UnknownNotFoundResolvesAfterConfirmationAsync),
             ("diagnostic lifecycle is redacted and persists resolution", DiagnosticLifecycleIsRedactedAsync),
             ("paper waits and technical errors use distinct queues", WaitingReviewClassificationAsync),
             ("cloud projection keeps distinct applications and operation kinds", CloudProjectionIdentityAsync),
@@ -131,6 +132,35 @@ internal static class SyncIssueTests
         return Task.CompletedTask;
     }
 
+    private static async Task MissingInvoiceAsync()
+    {
+        foreach (var test in new[] { false, true })
+        {
+            using var temporary = new TemporaryDirectory();
+            var repository = TestRepository.Open(temporary.Path, new TestProtector());
+            if (test) ConfigureTest(repository); else ConfigureProduction(repository);
+            var environment = test ? Environments.Test : Environments.Production;
+            var seller = test ? AmegoDefaults.TestInvoice : "12345675";
+            var key = environment + "|" + seller;
+            const string order = "M20260918001";
+            repository.Invoices.Append(Record("missing", "QA12345678", order, "舊買受人", environment, seller));
+            var api = new FakeGateway
+            {
+                Page = ListResponse([Remote("QA12345678", order, "100", buyer: "新買受人")]),
+                QueryException = new AmegoApiException(71, "not found"),
+                QueryResponse = Query("QA12345678", order, "100", "新買受人"),
+            };
+            var sync = Sync(repository, api);
+            await sync.SyncRecentAsync();
+            var issues = new InvoiceSyncIssueStore(repository.DataDirectory);
+            Equal(1, api.QueryCalls);
+            Equal(test ? 0 : 1, issues.Unresolved(key).Count(i => InvoiceSyncIssueTypes.RequiresRepair(i.IssueType)));
+            api.QueryException = null;
+            await sync.SyncRecentAsync();
+            Equal(0, issues.Unresolved(key).Count);
+        }
+    }
+
     private static async Task QueryFailureForcesRetryAndResolvesAsync()
     {
         using var temporary = new TemporaryDirectory();
@@ -231,9 +261,9 @@ internal static class SyncIssueTests
         var gateway = new FakeGateway { QueryException = new AmegoApiException(71, "查無發票") };
         var service = Sync(repository, gateway);
         var first = await service.SyncRecentAsync();
-        True(first.Problems.Count != 0);
+        Equal(0, first.Problems.Count);
         var store = new InvoiceSyncIssueStore(repository.DataDirectory);
-        Equal(1, store.Unresolved("test|12345678").Count(issue => issue.IssueType == InvoiceSyncIssueTypes.UnknownRemoteNotFound));
+        Equal(0, store.Unresolved("test|12345678").Count);
 
         gateway.QueryException = null;
         gateway.QueryResponse = Query("QC12345678", "M20260918001", "100", "測試消費者");

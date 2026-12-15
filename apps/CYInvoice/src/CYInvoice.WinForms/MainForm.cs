@@ -100,6 +100,7 @@ internal sealed partial class MainForm : Form
         syncCoordinator = new InvoiceSyncCoordinator(syncService, automaticService: automaticSyncService);
         recordsPage = new RecordsControl(repository, service, syncCoordinator, syncLifetime.Token);
         invoicePage = new InvoiceEntryControl(repository, service, recordsPage.Reload);
+        recordsPage.SyncCompleted += invoicePage.RefreshAutomaticOrder;
         syncTimer.Tick += async (_, _) => await RunScheduledSyncAsync();
         connectionTimer.Tick += async (_, _) => await RefreshConnectionsAsync();
         FormClosing += (_, eventArgs) =>
@@ -264,7 +265,17 @@ internal sealed partial class MainForm : Form
         tabHost.Layout += (_, _) => PositionHeaderButtons();
         root.Controls.Add(banner, 0, 0);
         root.Controls.Add(tabHost, 0, 1);
-        root.Controls.Add(copyrightLabel, 0, 2);
+        var footer = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, RowCount = 1, ColumnCount = 3 };
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        footer.Controls.Add(new Label { AutoSize = true, Anchor = AnchorStyles.Left, Font = copyrightLabel.Font,
+            Text = $"V{ApplicationVersion.ReadDisplay()}", Margin = new Padding(8, 0, 0, 0) }, 0, 0);
+        checkUpdateLink.Font = copyrightLabel.Font;
+        checkUpdateLink.LinkClicked += async (_, _) => await CheckForUpdateAsync(updater, manual: true);
+        footer.Controls.Add(checkUpdateLink, 1, 0);
+        footer.Controls.Add(copyrightLabel, 2, 0);
+        root.Controls.Add(footer, 0, 2);
         Controls.Add(root);
         PositionHeaderButtons();
     }
@@ -524,6 +535,15 @@ internal sealed partial class MainForm : Form
         tabs.PerformLayout();
         Application.DoEvents();
         stage?.Invoke("main smoke: invoice page");
+        if (checkUpdateLink.Parent is null || checkUpdateLink.Text != "檢查更新")
+            throw new InvalidOperationException("狀態列缺少檢查更新連結");
+        checkingUpdate = true;
+        try
+        {
+            if (!CheckForUpdateAsync(updater, manual: true).IsCompletedSuccessfully || !checkingUpdate)
+                throw new InvalidOperationException("檢查中不應重複檢查");
+        }
+        finally { checkingUpdate = false; }
         invoicePage.VerifySmokeLayout();
         if (ExcelComRows.AutomationLcid != 1033)
             throw new InvalidOperationException("Excel COM 未使用相容的 en-US LCID 1033");
@@ -1060,7 +1080,11 @@ internal sealed partial class MainForm : Form
         try
         {
             var run = await syncCoordinator.RunStartupAsync(syncLifetime.Token);
-            if (run.Status == InvoiceSyncRunStatus.Completed && !shuttingDown) recordsPage.Reload();
+            if (run.Status == InvoiceSyncRunStatus.Completed && !shuttingDown)
+            {
+                recordsPage.Reload();
+                invoicePage.RefreshAutomaticOrder();
+            }
             if (run.Result is { Problems.Count: > 0 })
                 apiLabel.AccessibleDescription = $"啟動同步有 {run.Result.Problems.Count} 項未完整更新";
         }
@@ -1082,7 +1106,11 @@ internal sealed partial class MainForm : Form
         try
         {
             var run = await syncCoordinator.RunScheduledAsync(syncLifetime.Token);
-            if (run.Status == InvoiceSyncRunStatus.Completed && !shuttingDown) recordsPage.Reload();
+            if (run.Status == InvoiceSyncRunStatus.Completed && !shuttingDown)
+            {
+                recordsPage.Reload();
+                invoicePage.RefreshAutomaticOrder();
+            }
             if (run.Result is { Problems.Count: > 0 })
                 apiLabel.AccessibleDescription = $"背景同步有 {run.Result.Problems.Count} 項未完整更新";
         }
