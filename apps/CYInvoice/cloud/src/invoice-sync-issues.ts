@@ -46,10 +46,11 @@ export async function syncInvoiceIssues(db:D1Database, key:string, workspace:str
     invoice_number AS invoiceNumber,code,reason FROM unknown_issue_requests
     WHERE workspace_id=? AND environment=? AND device_id=? AND record_id IN (SELECT value FROM json_each(?)) LIMIT 100`)
     .bind(...scope,JSON.stringify(attempts.map(a=>a.id))).all()).results : [];
-  const rows=await db.prepare(`SELECT 'unknown_issue' AS kind,'' AS invoiceNumber,u.order_id AS orderId,
+  const rows=await db.prepare(`SELECT CASE WHEN u.state='repair' THEN 'reconciliation_failed'
+      ELSE 'unknown_issue' END AS kind,'' AS invoiceNumber,u.order_id AS orderId,
     d.display_name AS computer,u.state, u.last_sent AS created FROM unknown_issue_requests u
     JOIN devices d ON d.device_id=u.device_id
-    WHERE u.workspace_id=?1 AND u.environment=?2 AND u.next_check IS NOT NULL
+    WHERE u.workspace_id=?1 AND u.environment=?2 AND (u.next_check IS NOT NULL OR u.state='repair')
     UNION ALL SELECT r.kind,r.invoice_number,r.order_id,d.display_name,'repair',r.created_utc
     FROM invoice_repair_issues r JOIN devices d ON d.device_id=r.device_id
     WHERE r.workspace_id=?1 AND r.environment=?2 AND r.device_id<>?3 AND d.status='active'
@@ -96,9 +97,17 @@ export async function resumeUnknownIssues(db:D1Database, key:string, workspace:s
       await db.prepare("UPDATE unknown_issue_requests SET state='problem',code=?,next_check=? WHERE "+match)
         .bind(code,clock()+300000,...ids,reserved).run();
     };
+    const repair=async(code:number|null)=>{
+      await db.prepare("UPDATE unknown_issue_requests SET state='repair',code=?,next_check=NULL WHERE "+match)
+        .bind(code,...ids,reserved).run();
+    };
+    let original:{seller:string;data:string},total:number;
+    try {
+      original=JSON.parse(await decryptCompanyBusinessData(key,workspace,
+        `f0401/${row.environment}/${row.device_id}/${row.record_id}`,row.payload));
+      total=Number(JSON.parse(original.data).TotalAmount);
+    } catch { await repair(null); continue; }
     let credentials;
-    const original=JSON.parse(await decryptCompanyBusinessData(key,workspace,
-      `f0401/${row.environment}/${row.device_id}/${row.record_id}`,row.payload));
     try {
       const company=await loadAmegoCompanySettingsForGateway(db,workspace,key);
       credentials=amegoCredentialsForEnvironment(company,row.environment);
@@ -108,17 +117,19 @@ export async function resumeUnknownIssues(db:D1Database, key:string, workspace:s
     try {
       query=await post("invoice_query",JSON.stringify({type:"order",order_id:row.order_id}),credentials,transport,clock());
     } catch { continue; }
-    if (accountError(query.code)) { await problem(query.code); continue; }
+    if ([10,18,21].includes(query.code)) continue;
     if (query.code===0) {
       const rows=Array.isArray(query.data)?query.data:[query.data];
       const invoice=rows[0];
       if (rows.length===1 && invoice?.invoice_number && invoice.order_id===row.order_id &&
-          Number(invoice.total_amount)===Number(JSON.parse(original.data).TotalAmount))
+          Number(invoice.total_amount)===total)
         await finish("opened",0,invoice.invoice_number);
+      else await repair(query.code);
       continue;
     }
+    if (query.code!==71) { await repair(query.code); continue; }
     const sent=clock();
-    if (query.code!==71 || row.query_only || sent-row.last_sent<120000) continue;
+    if (row.query_only || sent-row.last_sent<120000) continue;
     // Persist the send time before the network call, including when the response is lost.
     const send=await db.prepare("UPDATE unknown_issue_requests SET state='processing',last_sent=? WHERE "+match)
       .bind(sent,...ids,reserved).run();

@@ -250,7 +250,8 @@ public sealed class InvoiceRetentionService
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
                 throw new InvalidDataException("CYInvoice.db contains invalid invoice extra_json shape");
-            return IsTrue(root, "cyinvoice_void_pending") ||
+            return HasValue(root, PendingIssue.Key) ||
+                   IsTrue(root, "cyinvoice_void_pending") ||
                    IsTrue(root, "cyinvoice_allowance_pending") ||
                    HasValue(root, "cyinvoice_void_manual_review") ||
                    HasValue(root, "cyinvoice_allowance_manual_review") ||

@@ -1,8 +1,8 @@
 # CYInvoice Cloud Reference Backend
 
-V3.2.9 Build 2 配套 Cloud 0.9.20（未部署）。0025 新增 unknown_issue_requests 與 invoice_repair_issues。維護程序見 [交接](../docs/V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。
+V3.2.9 Build 3 配套 Cloud 0.9.20（未部署）。0025 新增 unknown_issue_requests 與 invoice_repair_issues。維護程序見 [交接](../docs/V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。
 
-runtime/sync 在 schema 25 及既有公司設定金鑰、折讓 API 啟用時處理 invoiceIssues。原機回報最多 100 個開立紀錄，收到接收確認後只帶識別與訂單編號。例外的原 f0401 以公司金鑰加密，結案移除。依工作區每輪最多 10 筆到期案件，60 秒後再查，帳號問題 300 秒。僅 71 且滿 120 秒可同號重送，3040171 改為只查詢。
+runtime/sync 在 schema 25 及既有公司設定金鑰、折讓 API 啟用時處理 invoiceIssues。原機回報最多 100 個開立紀錄，收到接收確認後只帶識別與訂單編號。例外的原 f0401 以公司金鑰加密，結案移除。依工作區每輪最多 10 筆到期案件，60 秒後再查，帳號問題 300 秒。僅 71 且滿 120 秒可同號重送，3040171 改為只查詢。查回內容不符、永久查詢錯誤、原請求無法解密或解析時，該筆進入 repair 並清空 next_check。各台會看到維修提示，維修者處理後移除該列。
 
 維修清單變動時，原機回報最多 100 筆並以單一 D1 batch 整份取代，空陣列清除，省略則不變。回傳同工作區與環境最多 200 筆待查與他機維修列，電腦名稱採用裝置登記名稱。schema 24 不讀寫新表。
 

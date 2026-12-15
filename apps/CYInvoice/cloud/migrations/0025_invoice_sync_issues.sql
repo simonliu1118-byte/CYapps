@@ -5,7 +5,7 @@ CREATE TABLE unknown_issue_requests (
   device_id TEXT NOT NULL REFERENCES devices(device_id),
   record_id TEXT NOT NULL,
   order_id TEXT NOT NULL,
-  state TEXT NOT NULL CHECK(state IN ('processing','problem','opened','failed')),
+  state TEXT NOT NULL CHECK(state IN ('processing','problem','repair','opened','failed')),
   payload TEXT,
   last_sent INTEGER,
   query_only INTEGER NOT NULL DEFAULT 0,
@@ -16,7 +16,7 @@ CREATE TABLE unknown_issue_requests (
   PRIMARY KEY(workspace_id,environment,device_id,record_id)
 );
 CREATE INDEX unknown_issue_due ON unknown_issue_requests(workspace_id,next_check) WHERE next_check IS NOT NULL;
-CREATE INDEX unknown_issue_open ON unknown_issue_requests(workspace_id,environment,device_id,record_id) WHERE next_check IS NOT NULL;
+CREATE INDEX unknown_issue_open ON unknown_issue_requests(workspace_id,environment,device_id,record_id) WHERE next_check IS NOT NULL OR state='repair';
 
 CREATE TABLE invoice_repair_issues (
   workspace_id TEXT NOT NULL,

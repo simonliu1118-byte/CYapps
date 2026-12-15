@@ -500,6 +500,7 @@ for(const scenario of ['success','unapproved-mode','missing-preparation','change
 
 // Run the actual CLI orchestration against synthetic Cloudflare HTTP responses.
 const deploymentConfig = JSON.parse(fs.readFileSync('wrangler.jsonc', 'utf8'));
+assert.equal(deploymentConfig.vars.SCHEMA_VERSION, '21', 'schema rollout must not advance the Wrangler template');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cyinvoice-deployment-test-'));
 const generatedPath = path.resolve('wrangler.deploy.generated.jsonc');
 const priorGenerated = fs.existsSync(generatedPath) ? fs.readFileSync(generatedPath) : null;
@@ -575,7 +576,7 @@ try {
   assert.equal(generated.d1_databases[0].database_id, currentDatabase);
   assert.equal(generated.vars.CYID_ENABLED, 'false');
   assert.equal(generated.vars.CUSTOM_POLICY, 'preserve-synthetic-policy');
-  assert.equal(generated.vars.SCHEMA_VERSION, '25');
+  assert.equal(generated.vars.SCHEMA_VERSION, deploymentConfig.vars.SCHEMA_VERSION);
   assert.equal(generated.services[1].entrypoint, 'ConsumerAuthoritySync');
   await assert.rejects(main('before',statePath,{...env,...preparation,CYINVOICE_DEPLOYMENT_MODE:'prepare-cyid'}),/MIGRATION_NOT_COMPLETE/);
   // POSIX mode bits are enforced on the deployment's Linux runner. Windows

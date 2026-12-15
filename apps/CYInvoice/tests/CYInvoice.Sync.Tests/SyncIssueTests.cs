@@ -18,6 +18,7 @@ internal static class SyncIssueTests
             ("query issue forces retry and resolves after success", QueryFailureForcesRetryAndResolvesAsync),
             ("invoice list issue resolves after later success", InvoiceListFailureResolvesAsync),
             ("ambiguous local match records issue and skips update", AmbiguousMatchIsRecordedAsync),
+            ("expired order query stops and retains the pending request", ExpiredOrderAsync),
             ("legacy unknown without original request only queries and creates no missing issue", UnknownNotFoundResolvesAfterConfirmationAsync),
             ("diagnostic lifecycle is redacted and persists resolution", DiagnosticLifecycleIsRedactedAsync),
             ("paper waits and technical errors use distinct queues", WaitingReviewClassificationAsync),
@@ -241,6 +242,28 @@ internal static class SyncIssueTests
 
         var issues = new InvoiceSyncIssueStore(repository.DataDirectory).Unresolved("prod|12345675");
         Equal(1, issues.Count(issue => issue.IssueType == InvoiceSyncIssueTypes.AmbiguousMatch));
+    }
+
+    private static async Task ExpiredOrderAsync()
+    {
+        using var temporary = new TemporaryDirectory();
+        var repository = TestRepository.Open(temporary.Path, new TestProtector());
+        ConfigureProduction(repository);
+        var record = Record("expired", "", "M20260101001", buyer: "合成買方");
+        record.InvoiceDate = "";
+        record.SentAt = "2026/01/01 09:00:00";
+        record.InvoiceState = InvoiceStates.Unknown;
+        record.ExtensionData = new() { ["pending_f0401"] = JsonSerializer.SerializeToElement(
+            new { Request = new { OrderId = record.OrderId } }) };
+        repository.Invoices.Append(record);
+        var gateway = new FakeGateway { QueryException = new AmegoApiException(51, "該發票超過查詢期限") };
+        await Sync(repository, gateway).SyncRecentAsync();
+        new InvoiceRetentionService(repository).Prune(new DateOnly(2026, 9, 18));
+        await Sync(repository, gateway).SyncRecentAsync();
+        Equal(1, gateway.QueryCalls);
+        var issue = new InvoiceSyncIssueStore(repository.DataDirectory).Unresolved("prod|12345675").Single();
+        Equal(InvoiceSyncIssueTypes.ReconciliationFailed, issue.IssueType);
+        True(repository.Invoices.LoadOrCreate().Single().ExtensionData!.ContainsKey("pending_f0401"));
     }
 
     private static async Task UnknownNotFoundResolvesAfterConfirmationAsync()

@@ -31,12 +31,13 @@ export async function testInvoiceIssues({fixture,bundle,baseConfig,admin,ws,devA
   const data=JSON.stringify({OrderId:order,TotalAmount:105,ProductItem:[{Description:"fixture"}]});
   const original={id:"first",orderId:order,data,seller:"12345678",sent:now-119000};
   const saved=globalThis.fetch;
-  let reply=21,found=false;
+  let reply=21,found=false,queryReply;
   globalThis.fetch=async(url,init)=>{
     const body=new URLSearchParams(init.body).get("data");
     if (url.endsWith("/invoice_query")) {
       queries++;
       assert.deepEqual(JSON.parse(body),{type:"order",order_id:order});
+      if (queryReply) return Response.json(queryReply);
       return Response.json(found?{code:0,data:[{invoice_number:number,order_id:order,total_amount:105}]}:{code:71});
     }
     assert.ok(url.endsWith("/f0401"));
@@ -79,6 +80,36 @@ export async function testInvoiceIssues({fixture,bundle,baseConfig,admin,ws,devA
       assert.equal(row(id).state,code===3040101?"failed":"opened");
       assert.equal(row(id).payload,null);
     }
+    // 1. A successful query with the wrong amount stops, but both devices see the repair.
+    const beforeSends=sends;
+    queryReply={code:0,data:{invoice_number:number,order_id:order,total_amount:104}};
+    await sync(rawA,{attempts:[{...original,id:"mismatch"}]});
+    assert.equal(row("mismatch").next_check,null);
+    for (const token of [rawA,rawB])
+      assert.equal((await sync(token)).rows[0].kind,"reconciliation_failed");
+
+    // 2. A permanent query error is not polled again.
+    queryReply={code:51};
+    await sync(rawA,{attempts:[{...original,id:"expired"}]});
+    const afterExpiry=queries;
+    now+=300000;await resume();
+    assert.equal(queries,afterExpiry);
+    assert.equal(row("expired").state,"repair");
+    assert.equal(row("expired").next_check,null);
+
+    // 3. An unreadable request does not abort the next due order.
+    const {syncInvoiceIssues}=await bundle("invoice-sync-issues.ts");
+    await syncInvoiceIssues(db,env.COMPANY_SETTINGS_KEY_HEX,ws,devA,"test",
+      {attempts:[{...original,id:"broken"},{...original,id:"valid"}]});
+    sql.prepare("UPDATE unknown_issue_requests SET payload='broken',next_check=-1 WHERE record_id='broken'").run();
+    queryReply=undefined;
+    await resume();
+    assert.equal(row("broken").state,"repair");
+    assert.equal(row("broken").next_check,null);
+    assert.equal(row("valid").state,"opened");
+    assert.equal(sends,beforeSends);
+    sql.prepare("DELETE FROM unknown_issue_requests WHERE state='repair'").run();
+
     await sync(rawA,{repairs});
     sql.prepare("UPDATE devices SET status='revoked' WHERE device_id=?").run(devA);
     assert.equal((await sync(rawB)).rows.length,0);

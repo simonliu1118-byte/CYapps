@@ -149,7 +149,8 @@ public sealed class InvoiceStore
             FROM invoices WHERE seller_invoice=$seller AND environment=$environment AND invoice_number=''
               AND invoice_state=$unknown AND CASE WHEN json_valid(extra_json)
                 THEN json_extract(extra_json,'$.pending_f0401.Request') IS NOT NULL
-                 AND json_extract(extra_json,'$.pending_f0401.CloudState') IS NOT 'opened' END
+                 AND json_extract(extra_json,'$.invoice_query_expired') IS NULL
+                 AND COALESCE(json_extract(extra_json,'$.pending_f0401.CloudState'),'') NOT IN ('opened','repair') END
             ORDER BY local_id LIMIT 100
             """;
         command.Parameters.AddWithValue("$seller", seller);

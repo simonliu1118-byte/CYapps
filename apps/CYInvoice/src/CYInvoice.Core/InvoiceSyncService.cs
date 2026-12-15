@@ -425,6 +425,7 @@ public sealed class InvoiceSyncService
                       account.Environment == Environments.Test && r.InvoiceState == InvoiceStates.Changing && IsInRange(r, startDate, endDate))))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (record.ExtensionData?.ContainsKey("invoice_query_expired") == true) continue;
             // Cloud owns the attempt through completion. Once opened, the normal verified
             // order query below fills in the local invoice without issuing another f0401.
             if (!localOnly && record.ExtensionData?.TryGetValue(PendingIssue.Key, out var pending) == true &&
@@ -446,6 +447,16 @@ public sealed class InvoiceSyncService
                 updated++;
                 changes.Add(record);
                 invalidations.Add(record.InvoiceNumber);
+            }
+            catch (AmegoApiException error) when (record.InvoiceState == InvoiceStates.Unknown && error.Code == 51)
+            {
+                (record.ExtensionData ??= new())["invoice_query_expired"] = JsonSerializer.SerializeToElement(true);
+                changes.Add(record);
+                updated++;
+                ResolveIssues(problems, accountKey, identity, InvoiceSyncIssueTypes.QueryFailed);
+                AddIssueProblem(problems, accountKey, identity.InvoiceNumber, order,
+                    InvoiceSyncIssueTypes.ReconciliationFailed, error.Message);
+                problems.Add($"{order}: 請回報程式維修，{error.Message}");
             }
             catch (AmegoApiException error) when (error.Code == 71)
             {

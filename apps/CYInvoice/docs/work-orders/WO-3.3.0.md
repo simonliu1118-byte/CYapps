@@ -1,6 +1,6 @@
 # WO-3.3.0 上傳問題分類與跨機顯示、結果不明由雲端查明重開、自動訂單編號撞號換號、狀態列「檢查更新」
 
-- 狀態：Build 1 已合併（[#702](https://github.com/simonliu1118-byte/CYapps/pull/702)）；Build 2（[#703](https://github.com/simonliu1118-byte/CYapps/pull/703)）**需修正**，修正後為 3.2.9 Build 3
+- 狀態：Build 1 已合併（[#702](https://github.com/simonliu1118-byte/CYapps/pull/702)）；Build 2（[#703](https://github.com/simonliu1118-byte/CYapps/pull/703)）審查修正已提交，V3.2.9 Build 3 待複審
 - 分支：`cyinvoice/v3.3.0-build2`，從 main 31eea54 開出。PR：[Build 2 #703](https://github.com/simonliu1118-byte/CYapps/pull/703)（Draft）。
 - 版本（使用者 2026-12-15 定案）：工程版一律為 `VERSION` **3.2.9**，`BUILD` 從 1 起、每次返修 +1；本單全部完成並經審查驗收後，才由審查者改為正式版 `VERSION` 3.3.0、`BUILD` 0 發行。執行者不得把工程包標成 3.3.0。Cloud 0.9.20、schema 25（migration `0025_*`，升級 marker `24:25`）
 - 依據：`apps/CYInvoice/PROJECT_RULES.md`（§4：光貿 API 行為一律以官方文件與錯誤代碼表為準）；光貿 [API 文件](https://invoice.amego.tw/api_doc/)、[錯誤代碼表](https://invoice.amego.tw/info_detail?mid=71)；[V3.2 計畫](../V3_2_IMPLEMENTATION_PLAN.md)（光貿回覆代碼為唯一權威、同號重送 120 秒規則、Cloud 直接送光貿的作廢流程）；[TODO V3.3](../TODO.md#v33)
@@ -192,6 +192,20 @@
 - 用量估算：5 台 × 每日 1,440 輪＝7,200 次既有同步，新增 Worker 請求 0。空閒輪次多一次跨機清單查詢、一次到期索引查詢，無待辦回傳 0 列，不寫入。正常少量未結案預估每日新增讀取低於 20,000 列、寫入低於 200 列，分別低於 [D1 Free](https://developers.cloudflare.com/d1/platform/pricing/) 每日 500 萬／10 萬列的 0.4%／0.2%，不含帳號其他服務。每工作區每輪最多處理 10 筆，正常每筆 60 秒、帳號問題 300 秒再查。持續未決或大清單時需依實際量重估。
 - 單次合成案例組（invoice-sync-issues.mjs）經 SQLite 介面實測新增功能 SELECT 回傳 38 列、異動 31 列（total_changes 差額），模擬 invoice_query 10 次、f0401 5 次。案例集中觸發重送與清單異動，數字為單組測試，未計索引與掃描成本，不能等同 D1 計費列數。實際正式 D1 讀寫、Worker 請求及光貿呼叫均為 0。
 - 文件限制：[光貿 API](https://invoice.amego.tw/api_doc/) 的訂單查詢以發票日期計限 180 天，[錯誤表](https://invoice.amego.tw/info_detail?mid=71) 列明查無 71 及重複 3040171。超出窗口的舊案無法單憑查無證明從未開立，請審查者確認長期離線情境。未自行改動 §2.2 定案的時間規則。
+
+### V3.2.9 Build 3（2026-12-16）
+
+沿用 [#703](https://github.com/simonliu1118-byte/CYapps/pull/703) 的 8c56096 審查稿。依第 9 節逐項修正，每項一個對應測試。Cloud 版本維持 0.9.20，調整尚未上線的 0025，不另增 migration。
+
+1. 查詢成功但不是單筆、發票號碼缺失、訂單或總額不符，轉為 repair，清除 next_check。未結案索引與清單仍包含維修列，沿用 reconciliation_failed 顯示「請回報程式維修」，維修後移除。測試以金額不符確認停排與 A、B 兩機顯示。
+2. 查詢 51、31～34 等永久錯誤停止排程。查詢 10、18、21 及網路或讀取失敗才等下輪，71 沿用同號處理規則。測試以 51 推進 300 秒，確認無重查。f0401 送出回覆分類不變。
+3. 解密、外層與內層 JSON 解析按筆處理。測試讓第一筆密文損壞，確認僅該筆列維修、下一筆照常查回結案，三種維修情境都沒有增加送出次數。
+4. 原機查回 51，移除先前的 query_failed，改列 reconciliation_failed 並持久記錄停查。保留期清除跳過 pending_f0401。單一 Sync 案例涵蓋跨期清理及再次同步，原請求仍在且只查詢一次。
+5. cloud/wrangler.jsonc 已還原到 main 的 21，部署前檢測試核對範本值。正式升級維持由 schema_upgrade=24:25 指定，已保留既有逐段驗證。
+
+本機 dotnet build CYInvoice.sln 0 錯誤，Sync 38/38 與附加案例通過。npm run check、npm test 通過。Windows 開窗、完整測試與封裝見 [PR 檢查](https://github.com/simonliu1118-byte/CYapps/pull/703/checks)，工程包見 [PR 說明](https://github.com/simonliu1118-byte/CYapps/pull/703)。
+
+用量估算沿用 Build 2 的正常少量案件情境（5 台每日 7,200 輪，新增請求 0，預估每日新增 D1 讀取低於 2 萬列、寫入低於 200 列）。停排案件仍顯示，光貿不再查詢或送出。單次合成案例組 SQLite SELECT 回傳 58 列、異動 43 列，模擬光貿查詢 13 次、送出 5 次，較 Build 2 增加 20 列讀回、12 列異動、3 次查詢，送出不變。包含新增測試資料，非 D1 計費量。正式 D1、Worker、真光貿操作均為 0。未合併、部署或發行。
 
 ## 9. 審查紀錄（審查者填）
 
