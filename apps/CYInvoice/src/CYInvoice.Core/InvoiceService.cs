@@ -88,7 +88,7 @@ public sealed class InvoiceService
         catch (AmegoApiException error) when (error.Code == 99)
         {
             CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
-            return string.Empty;
+            throw new InvalidOperationException("公司統編設定錯誤：統一編號格式錯誤（光貿 99）", error);
         }
         catch (Exception error)
         {
@@ -156,10 +156,14 @@ public sealed class InvoiceService
                     style.Code,
                     cancellationToken).ConfigureAwait(false);
             }
-            catch (AmegoApiException error) when (error.Code == 99)
-        {
-            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
-                throw new InvalidOperationException("光貿尚未提供這張發票的官方 PDF，請稍後再試", error);
+            catch (AmegoApiException error) when (error.Code is 51 or 52 or 53 or 55 or 71)
+            {
+                CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
+                throw new InvalidOperationException(
+                    error.Code == 52
+                        ? "光貿正在處理這張發票的異動，請稍後再試"
+                        : $"光貿回覆 {error.Code}：{error.ApiMessage}",
+                    error);
             }
             await InvoicePdfCache.WriteAsync(cachePath, bytes, cancellationToken).ConfigureAwait(false);
             return new(cachePath, stored.InvoiceNumber.Trim(), style, FromCache: false);
@@ -690,9 +694,8 @@ public sealed class InvoiceService
                 {
                     response = await gateway.IssueAsync(BuildIssueRequest(draft, options), cancellationToken).ConfigureAwait(false);
                     if (response.Code != 0) throw new AmegoApiException(response.Code, response.Message);
-                    RequireNewIssueResult(records, record, response.InvoiceNumber);
                 }
-                catch (Exception error) when (error is AmegoApiException or DuplicateIssueResultException)
+                catch (AmegoApiException error)
         {
             CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
                     PersistFailed(record, error);
@@ -708,10 +711,10 @@ public sealed class InvoiceService
                         using var recoveryTimeout = new CancellationTokenSource(RecoveryQueryTimeout);
                         query = await gateway.QueryByOrderIdAsync(apiOrderId, recoveryTimeout.Token).ConfigureAwait(false);
                         VerifyQueryResult(record, draft, query.Data, string.Empty);
-                        RequireNewIssueResult(records, record, query.Data.InvoiceNumber);
+                        RequireNotExistingInvoice(records, record, query.Data.InvoiceNumber);
                         queryError = null;
                     }
-                    catch (DuplicateIssueResultException error)
+                    catch (ExistingOrderInvoiceException error)
         {
             CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
                         PersistFailed(record, error);
@@ -818,10 +821,13 @@ public sealed class InvoiceService
         }
     }
 
-    private sealed class DuplicateIssueResultException()
-        : InvalidOperationException("訂單編號重複：光貿回覆的是既有發票，本次未新增發票");
+    // AMEGO f0401: OrderId must be unique (duplicate is rejected with 3040171). If the
+    // recovery query returns an invoice this machine already holds for the same OrderID,
+    // that invoice is the earlier one and this attempt was not issued.
+    private sealed class ExistingOrderInvoiceException()
+        : InvalidOperationException("訂單編號已用於既有發票（光貿不接受重複訂單編號），本次未開立");
 
-    private static void RequireNewIssueResult(
+    private static void RequireNotExistingInvoice(
         IEnumerable<InvoiceRecord> records, InvoiceRecord attempt, string invoiceNumber)
     {
         if (invoiceNumber.Trim().Length == 0) return;
@@ -830,7 +836,7 @@ public sealed class InvoiceService
                 record.InvoiceState is InvoiceStates.Opened or InvoiceStates.OpenedWaitingVoid or InvoiceStates.Voided &&
                 string.Equals(EffectiveRecordOrderId(record), attempt.ApiOrderId, StringComparison.Ordinal) &&
                 string.Equals(record.InvoiceNumber.Trim(), invoiceNumber.Trim(), StringComparison.OrdinalIgnoreCase)))
-            throw new DuplicateIssueResultException();
+            throw new ExistingOrderInvoiceException();
     }
 
     private void PersistFailed(InvoiceRecord record, Exception error)
@@ -894,7 +900,7 @@ public sealed class InvoiceService
         catch (AmegoApiException error) when (error.Code == 99)
         {
             CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
-            return new NameLookup(LookupSucceeded: true);
+            throw new InvalidOperationException("統一編號格式錯誤（光貿 99）", error);
         }
         catch (Exception error)
         {

@@ -93,7 +93,7 @@ export async function readOfficialInvoiceVoidView(input:OfficialInvoiceQueryInpu
     if(error instanceof OfficialInvoiceQueryError&&error.diagnostic.providerCode===71)return{state:"not_found"};
     throw error;
   }
-  const voidType=snapshot.invoiceType==="C0501";
+  const voidType=snapshot.invoiceType==="C0501"||snapshot.invoiceType==="A0501";
   if(snapshot.cancelDate>0||(voidType&&snapshot.uploadStatus===99))
     return{state:"voided",evidence:snapshot.snapshotSha256};
   if(snapshot.uploadStatus===91)return{state:"upload_failed"};

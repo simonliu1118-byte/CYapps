@@ -215,7 +215,7 @@ var tests = new (string Name, Action Run)[]
     ("negative discount line remains valid", TestNegativeDiscountLine),
     ("untaxed company totals use official one-twentieth tax", TestUntaxedCompanyTotals),
     ("opened order resends original ID and lets AMEGO reject duplicate", () => TestIssueOpensAndBlocksResendAsync().GetAwaiter().GetResult()),
-    ("recovery cannot count the previous invoice as a new successful attempt", () => TestRecoveryOfExistingInvoiceAsync().GetAwaiter().GetResult()),
+    ("f0401 duplicate OrderId: 3040171 fails; lost reply never adopts the earlier invoice", () => TestRecoveryOfExistingInvoiceAsync().GetAwaiter().GetResult()),
     ("unknown result retries only after query confirms not found", () => TestAmbiguousIssueAsync().GetAwaiter().GetResult()),
     ("unknown retry stops when preflight query is unavailable", () => TestUnknownRetryPreflightFailureAsync().GetAwaiter().GetResult()),
     ("ambiguous issue recovers only from strict order query", () => TestAmbiguousRecoveryAsync().GetAwaiter().GetResult()),
@@ -231,7 +231,7 @@ var tests = new (string Name, Action Run)[]
     ("refresh confirms unknown invoice before remembering name", () => TestRefreshUnknownAsync().GetAwaiter().GetResult()),
     ("refresh matches upload status by exact invoice number", () => TestUploadStatusMatchingAsync().GetAwaiter().GetResult()),
     ("refresh rejects unmatched upload status", () => TestUploadStatusMismatchAsync().GetAwaiter().GetResult()),
-    ("BAN code 99 is reachable with no matching name", () => TestBanCode99Async().GetAwaiter().GetResult()),
+    ("BAN empty name is lookup-only; code 99 is a format error", () => TestBanCode99Async().GetAwaiter().GetResult()),
     ("production health check returns the API company name", () => TestProductionHealthCompanyNameAsync().GetAwaiter().GetResult()),
     ("decimal issue fields serialize as JSON numbers", () => TestDecimalIssueNumbersAsync().GetAwaiter().GetResult()),
     ("success without invoice number is unknown", () => TestMissingInvoiceNumberAsync().GetAwaiter().GetResult()),
@@ -745,31 +745,31 @@ static async Task TestIssueOpensAndBlocksResendAsync()
 
 static async Task TestRecoveryOfExistingInvoiceAsync()
 {
-    foreach (var transportFailure in new[] { true, false })
+    using var temporary = new TemporaryDirectory();
+    var fake = new FakeGateway { IssueException = new AmegoApiException(3040171, "OrderId 重複") };
+    var (service, repository) = TestService(temporary.Path, fake);
+    var error = await ThrowsAsync<AmegoApiException>(() => service.IssueManualAsync(SafeDraft()));
+    Equal(3040171, error.Code);
+    var record = repository.Invoices.LoadOrCreate().Single();
+    Equal(InvoiceStates.Failed, record.InvoiceState);
+    Equal(true, record.ErrorMessage.Contains("3040171", StringComparison.Ordinal));
+
+    // Reply lost: the recovery query by the reused OrderID returns the earlier invoice,
+    // which AMEGO's unique OrderId rule says cannot be this attempt.
+    using var lost = new TemporaryDirectory();
+    var recovery = new FakeGateway
     {
-        using var temporary = new TemporaryDirectory();
-        var fake = new FakeGateway
-        {
-            IssueResponse = new IssueResponse(0, "", "AB12345678", 0, ""),
-            QueryResponse = ConfirmedQuery(TestApiOrderId("20260905001"), "AB12345678", 105, 0, 105, 1),
-        };
-        var (service, repository) = TestService(temporary.Path, fake);
-        var original = await service.IssueManualAsync(SafeDraft());
-        if (transportFailure) fake.IssueException = new IOException("decode API response");
-        var error = await ThrowsAsync<InvalidOperationException>(() => service.IssueManualAsync(SafeDraft()));
-        Equal(true, error.Message.Contains("訂單編號重複", StringComparison.Ordinal));
-        Equal(2, fake.IssueCalls); // AMEGO remains responsible for the issue decision.
-        var records = repository.Invoices.LoadOrCreate();
-        Equal(2, records.Count);
-        Equal(InvoiceStates.Opened, records.Single(record => record.Id == original.Record.Id).InvoiceState);
-        var failed = records.Single(record => record.Id != original.Record.Id);
-        Equal(InvoiceStates.Failed, failed.InvoiceState);
-        Equal(string.Empty, failed.InvoiceNumber);
-        Equal(0, failed.UploadStatus);
-        Equal(true, failed.ErrorMessage.Contains("訂單編號重複", StringComparison.Ordinal));
-        await service.RefreshAllAsync();
-        Equal(InvoiceStates.Failed, repository.Invoices.LoadOrCreate().Single(record => record.Id == failed.Id).InvoiceState);
-    }
+        IssueResponse = new IssueResponse(0, "", "AB12345678", 0, ""),
+        QueryResponse = ConfirmedQuery(TestApiOrderId("20260905001"), "AB12345678", 105, 0, 105, 1),
+    };
+    var (lostService, lostRepository) = TestService(lost.Path, recovery);
+    var original = await lostService.IssueManualAsync(SafeDraft());
+    recovery.IssueException = new IOException("decode API response");
+    var existing = await ThrowsAsync<InvalidOperationException>(() => lostService.IssueManualAsync(SafeDraft()));
+    Equal(true, existing.Message.Contains("訂單編號已用於既有發票", StringComparison.Ordinal));
+    var records = lostRepository.Invoices.LoadOrCreate();
+    Equal(InvoiceStates.Opened, records.Single(item => item.Id == original.Record.Id).InvoiceState);
+    Equal(InvoiceStates.Failed, records.Single(item => item.Id != original.Record.Id).InvoiceState);
 }
 
 static async Task TestAmbiguousIssueAsync()
@@ -1091,13 +1091,18 @@ static async Task TestUploadStatusMismatchAsync()
 static async Task TestBanCode99Async()
 {
     using var temporary = new TemporaryDirectory();
-    var fake = new FakeGateway { BanException = new AmegoApiException(99, "not found") };
-    var (service, _) = TestService(temporary.Path, fake);
-    var lookup = await service.LookupBuyerNameAsync("13871381");
+    var empty = new FakeGateway { BanResponse = new BanResponse(0, "", [new BanResult("13871381", "")]) };
+    var (emptyService, _) = TestService(temporary.Path, empty);
+    var lookup = await emptyService.LookupBuyerNameAsync("13871381");
     Equal(true, lookup.LookupSucceeded);
     Equal(string.Empty, lookup.Name);
-    Equal(string.Empty, await service.HealthCheckAsync());
-    Equal(2, fake.BanCalls);
+
+    using var other = new TemporaryDirectory();
+    var fake = new FakeGateway { BanException = new AmegoApiException(99, "format error") };
+    var (service, _) = TestService(other.Path, fake);
+    var error = await ThrowsAsync<InvalidOperationException>(() => service.LookupBuyerNameAsync("13871381"));
+    Equal(true, error.Message.Contains("光貿 99", StringComparison.Ordinal));
+    await ThrowsAsync<InvalidOperationException>(() => service.HealthCheckAsync());
 }
 
 static async Task TestProductionHealthCompanyNameAsync()
@@ -1607,8 +1612,7 @@ static async Task TestMissingCompanyNameAsync()
         var orderId = "MISSING-NAME-" + path;
         var fake = new FakeGateway
         {
-            BanException = path == "coupang" ? null : new AmegoApiException(99, "synthetic no matching name"),
-            BanResponse = new BanResponse(0, "", []),
+            BanResponse = new BanResponse(0, "", [new BanResult("12345675", "")]),
             IssueResponse = new IssueResponse(0, "", "MN12345678", 0, ""),
             QueryResponse = ConfirmedQuery(orderId, "MN12345678", 100, 5, 105, 1),
         };
@@ -1751,7 +1755,7 @@ static async Task TestAutoInputPdfAsync()
     record = repository.Invoices.LoadOrCreate().Single();
     record.UploadStatus = UploadStatuses.Pending;
     repository.Invoices.Save([record]);
-    fake.PdfException = new AmegoApiException(99, "PDF 尚未產生");
+    fake.PdfException = new AmegoApiException(52, "該發票有等待異動的排程");
     Equal("pending",(await exporter.ExportAsync(orderId,InvoiceSources.Mo,
         Environments.Test,folder,0)).Status);
     Equal(2,fake.PdfCalls);
@@ -1915,7 +1919,7 @@ static async Task TestInvoicePreviewCacheAsync()
 static async Task TestPendingUploadPdfAttemptAsync()
 {
     using var temporary = new TemporaryDirectory();
-    var fake = new FakeGateway { PdfException = new AmegoApiException(99, "尚未產生") };
+    var fake = new FakeGateway { PdfException = new AmegoApiException(52, "該發票有等待異動的排程") };
     var (service, repository) = TestService(temporary.Path, fake);
     var record = PdfReadyRecord("XY12345678");
     record.UploadStatus = UploadStatuses.Uploading;
@@ -1924,8 +1928,11 @@ static async Task TestPendingUploadPdfAttemptAsync()
 
     Equal(true, service.GetInvoicePdfEligibility(record).Allowed);
     var error = await ThrowsAsync<InvalidOperationException>(() => service.GetInvoicePdfAsync(record, 0));
-    Equal("光貿尚未提供這張發票的官方 PDF，請稍後再試", error.Message);
-    Equal(1, fake.PdfCalls);
+    Equal("光貿正在處理這張發票的異動，請稍後再試", error.Message);
+    fake.PdfException = new AmegoApiException(71, "查無資料");
+    var other = await ThrowsAsync<InvalidOperationException>(() => service.GetInvoicePdfAsync(record, 0));
+    Equal("光貿回覆 71：查無資料", other.Message);
+    Equal(2, fake.PdfCalls);
 }
 
 static void TestPdfEligibility()

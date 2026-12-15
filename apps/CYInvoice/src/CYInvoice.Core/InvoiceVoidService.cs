@@ -450,7 +450,8 @@ public sealed class InvoiceVoidService
     }
 
     private static bool IsVoidType(string value) =>
-        string.Equals(value.Trim(), "C0501", StringComparison.OrdinalIgnoreCase);
+        string.Equals(value.Trim(), "C0501", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(value.Trim(), "A0501", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsPendingStatus(int status) => status is
         UploadStatuses.Pending or UploadStatuses.Uploading or UploadStatuses.Uploaded or

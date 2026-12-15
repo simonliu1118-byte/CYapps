@@ -1647,7 +1647,7 @@ internal sealed class SyncIssuesForm : Form
         if(items is not {ValueKind:JsonValueKind.Array} lines)return "－";
         string Value(JsonElement item,string key)=>item.TryGetProperty(key,out var value)?value.ToString():"－";
         return string.Join("\n",lines.EnumerateArray().Select(i=>
-            $"{Value(i,"original_description")}　數量 {Value(i,"quantity")}　單價 {Value(i,"unit_price")}　未稅 {Value(i,"amount")}　稅 {Value(i,"tax")}"));
+            $"{(i.TryGetProperty("description",out _)?Value(i,"description"):Value(i,"original_description"))}　數量 {Value(i,"quantity")}　單價 {Value(i,"unit_price")}　未稅 {Value(i,"amount")}　稅 {Value(i,"tax")}"));
     }
 
     private (string, string) CloudInvoiceIdentity(InvoiceSyncIssue issue, InvoiceRecord? pending = null, IReadOnlyList<InvoiceRecord>? loadedRecords = null)

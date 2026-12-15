@@ -100,12 +100,14 @@ static class Cases
 
     public static async Task QueryDetectsPendingVoidAsync()
     {
-        using var http = new HttpClient(new StubHandler(_ => Task.FromResult(Fixtures.JsonResponse("""
-            {"code":0,"msg":"","data":{"invoice_number":"AA12345678","invoice_type":"A0401","invoice_status":99,"cancel_date":0,"order_id":"O1","wait":[{"invoice_type":"C0501","create_date":1789790000}]}}
-            """))));
-        var client = new AmegoClient("12345678", "test-key", http);
-        var response = await client.QueryByInvoiceNumberAsync("AA12345678");
-        AssertEx.Equal(true, response.Data.VoidPending);
+        foreach (var type in new[] { "C0501", "A0501" })
+        {
+            using var http = new HttpClient(new StubHandler(_ => Task.FromResult(Fixtures.JsonResponse(
+                "{\"code\":0,\"msg\":\"\",\"data\":{\"invoice_number\":\"AA12345678\",\"invoice_type\":\"A0401\",\"invoice_status\":99,\"cancel_date\":0,\"order_id\":\"O1\",\"wait\":[{\"invoice_type\":\"" + type + "\",\"create_date\":1789790000}]}}"))));
+            var client = new AmegoClient("12345678", "test-key", http);
+            var response = await client.QueryByInvoiceNumberAsync("AA12345678");
+            AssertEx.Equal(true, response.Data.VoidPending);
+        }
     }
 
     public static async Task QueryParsesAllowancesAsync()

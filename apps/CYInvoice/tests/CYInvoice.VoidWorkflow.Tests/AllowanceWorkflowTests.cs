@@ -680,7 +680,7 @@ internal static class AllowanceWorkflowTests
                 allowanceNumber,"D0401",99,saved.AllowanceDate,2,saved.BuyerIdentifier,saved.BuyerName,
                 saved.TaxAmount.ToString(System.Globalization.CultureInfo.InvariantCulture),saved.TotalAmount.ToString(System.Globalization.CultureInfo.InvariantCulture),0,
                 JsonSerializer.SerializeToElement(saved.ProductItem.Select(i=>new {original_invoice_number=i.OriginalInvoiceNumber,original_invoice_date=i.OriginalInvoiceDate,
-                    original_description=i.OriginalDescription,quantity=i.Quantity,unit_price=i.UnitPrice,amount=i.Amount,tax=i.Tax,tax_type=i.TaxType})))));
+                    description=i.OriginalDescription,quantity=i.Quantity,unit_price=i.UnitPrice,amount=i.Amount,tax=i.Tax,tax_type=i.TaxType})))));
             return Task.FromException<AllowanceQueryResponse>(
                 new HttpRequestException("synthetic official readback unavailable"));
         }

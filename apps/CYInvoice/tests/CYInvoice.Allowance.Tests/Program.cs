@@ -92,6 +92,12 @@ static async Task TestG0501TransportAsync()
         Equal(state.Item3,(await client.ReadAllowanceVoidStatusAsync("LEGACY-001")).OfficiallyVoided);
         Equal("[{\"AllowanceNumber\":\"LEGACY-001\"}]",ParseForm(handler.Requests[0].Body)["data"]);
     }
+    {
+        using var handler=new RecordingHttpHandler((_,_,_) => new HttpResponseMessage(HttpStatusCode.OK) {
+            Content=new StringContent("{\"code\":0,\"data\":[{\"allowance_number\":\"LEGACY-001\",\"type\":\"D0501\",\"status\":99}]}") });
+        var client=new AmegoClient(AmegoDefaults.TestInvoice,AmegoDefaults.TestAppKey,new HttpClient(handler));
+        Equal(true,(await client.ReadAllowanceVoidStatusAsync("LEGACY-001")).OfficiallyVoided);
+    }
     foreach (var reply in new[] { "{\"code\":0,\"data\":{\"OTHER\":{\"type\":\"D0501\",\"status\":99}}}",
         "{\"code\":0,\"data\":{\"LEGACY-001\":{\"type\":\"D0501\"}}}",
         "{\"code\":0,\"data\":{\"LEGACY-001\":{\"type\":\"D0501\",\"status\":null}}}" })

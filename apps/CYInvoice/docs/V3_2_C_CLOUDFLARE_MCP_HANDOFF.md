@@ -7,6 +7,10 @@
 
 以下歷史完成紀錄中的本機開窗測試是過往事實，不是後續部署的操作指令。
 
+## 待授權維護：Cloud 0.9.19（V3.2.1，無 schema 變更）
+
+V3.2.1 依光貿官方文件修正雲端兩處：發票作廢判斷補 B2B `A0501`（`amego-invoice-query.ts`、`amego-invoice-void.ts`）、折讓單號允許連字號。schema 仍 24，不需 migration；部署只需 `deploy`（`schema_upgrade=none`、`allowance_activation=none`）。部署、合併、發行只在使用者明確指示後進行。
+
 ## 已完成：Cloud 0.9.18＋schema 24／V3.2.0 正式發行（2026-12-11）
 
 依使用者當批指示「直接部署合併發行」，全部由 main 執行 `cyinvoice-cloud-dev-deploy.yml`（canonical before→deploy→after），未在使用者電腦開窗測試：

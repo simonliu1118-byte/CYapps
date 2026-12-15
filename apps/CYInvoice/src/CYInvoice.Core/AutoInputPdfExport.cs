@@ -63,9 +63,9 @@ public sealed class AutoInputPdfExport(LocalRepository repository, InvoiceServic
             pdf = await service.GetInvoicePdfAsync(record, effectiveStyle, cancellationToken).ConfigureAwait(false);
         }
         catch (InvalidOperationException error) when (
-            error.Message.Contains("尚未提供這張發票的官方 PDF", StringComparison.Ordinal))
+            error.Message.Contains("正在處理這張發票的異動", StringComparison.Ordinal))
         {
-            return info with { Message = "光貿尚未提供官方 PDF，稍後查詢" };
+            return info with { Message = "光貿正在處理這張發票的異動，稍後查詢" };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception)

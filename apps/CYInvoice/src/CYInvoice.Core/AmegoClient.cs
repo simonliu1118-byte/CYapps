@@ -517,7 +517,8 @@ public sealed partial class AmegoClient : IAmegoGateway, IAmegoAllowanceGateway,
         {
             if (item.ValueKind != JsonValueKind.Object) continue;
             var type = FirstText(item, "invoice_type", "type");
-            if (string.Equals(type, "C0501", StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.Equals(type, "C0501", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(type, "A0501", StringComparison.OrdinalIgnoreCase)) return true;
         }
         return false;
     }

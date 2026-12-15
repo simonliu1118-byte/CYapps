@@ -5,7 +5,7 @@ internal sealed class FakeAllowanceVoidApi : IAmegoAllowanceVoidGateway
 {
     public AllowanceQueryItem Official { get; set; }=new("ALW-001","D0401",99,"20260920",2,
         "0000000000","合成買方","5","95",0,JsonSerializer.SerializeToElement(
-            new[]{new {original_invoice_number="AA12345678",original_description="合成品項",quantity=1}}));
+            new[]{new {original_invoice_number="AA12345678",description="合成品項",quantity=1}}));
     public AllowanceVoidStatus Status { get; set; }=new("ALW-001","D0401",99);
     public int QueryCalls {get;private set;}
     public int PostCalls {get;private set;}

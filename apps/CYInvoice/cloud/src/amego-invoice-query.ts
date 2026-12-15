@@ -163,7 +163,7 @@ export function summarizeOfficialAllowanceHistory(value:unknown):
         taxAmount:null,uploadStatus:null,cancelDate:null,metadataComplete:false};
     const row=raw as Record<string,unknown>;
     const id=typeof row.allowance_number==="string" &&
-      /^[a-zA-Z0-9]{1,16}$/.test(row.allowance_number)?
+      /^[A-Za-z0-9-]{1,16}$/.test(row.allowance_number)?
       row.allowance_number:null;
     const allowanceDate=historyDate(row.allowance_date);
     const totalAmount=historyAmount(row.total_amount);
@@ -282,7 +282,7 @@ async function queryOfficialInvoice(
     if(!value||typeof value!=="object"||Array.isArray(value))return true;
     const item=value as Record<string,unknown>;
     const kind=str(item.invoice_type??item.type);
-    return !kind || kind.toUpperCase()==="C0501";
+    return !kind || ["C0501","A0501"].includes(kind.toUpperCase());
   });
   const voidPending=pendingFromWait||
     record.void_pending===true||record.void_pending===1||

@@ -51,7 +51,7 @@ internal static class AllowanceDetailPresentation
 
     public static BusinessDetailTable Official(AllowanceQueryItem item) => new("原折讓商品",
         ["品名","數量","未稅單價","稅別","未稅金額","稅額"],item.ProductItems.EnumerateArray().Select(row=>(IReadOnlyList<string>)new[] {
-            "original_description","quantity","unit_price","tax_type","amount","tax" }.Select(key=>row.TryGetProperty(key,out var value)?value.ToString():"－").ToArray()).ToArray());
+            row.TryGetProperty("description",out _)?"description":"original_description","quantity","unit_price","tax_type","amount","tax" }.Select(key=>row.TryGetProperty(key,out var value)?value.ToString():"－").ToArray()).ToArray());
 
     public static BusinessDetailTable Draft(IReadOnlyList<AllowanceProductItem> items) => new("本次折讓商品",
         ["品名","數量","未稅單價","稅別","未稅金額","稅額"],items.Select(item=>(IReadOnlyList<string>)new[] {
