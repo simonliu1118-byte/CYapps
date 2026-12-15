@@ -1,5 +1,9 @@
 # CYApps Governance Changelog
 
+## 2.3.77 — 2026/12/16
+
+- CYImageStudio `PROJECT_RULES.md` §2（使用者 2026-12-16）：畫布繪製與編輯改用 fabric.js 5.3.0（與舊版 GAS 相同的程式庫；固定版本、核對 SHA-256、同源提供），以解決 V0.2.0 自行排字造成的位置偏移；首圖、規格圖、商品藝廊圖的成品須與舊版一致，CI 以舊版輸出量得的元素位置比對，差距不得超過 1px；移除作品紀錄（做完都會下載留檔）。不變更 App 版本。CYID Consumer Impact: NONE。
+
 ## 2.3.76 — 2026/12/16
 
 - 新增 `apps/CYImageStudio/`（網路賣場商品圖自動套版工具新版，使用者 2026-12-15 命名並要求在 CYapps 開新專案）：最小 `PROJECT_RULES.md`、`VERSION` 0.1.0／`BUILD` 0、`CYID_CONSUMER_VERSION` 1.4.0，PR 驗證 workflow `cyimagestudio-check.yml` 與只能手動、只限 `main` 的部署 workflow `cyimagestudio-deploy.yml`。專案採用 CYID consumer standard（non-core，CY Web 單一登入），不使用 D1／KV；因 CYapps 是 Public，正式共用素材不進 Git，改放 Cloudflare R2 私有 bucket（binding `TEMPLATE_BUCKET`，Worker 唯讀，bucket 由人工建立與上傳），共用素材路徑 `/templates/*` 需登入才提供，bucket 沒有的檔案退回內建佔位檔；部署識別碼（含 R2 bucket 名稱）全部由 GitHub Environment secrets 注入（同 CYWatermark 做法，符合 `REPO_POLICY.md` §3），App 圖示採 CY Icon Family 的 `IMG`（使用者 2026-12-15 核准，AITeam PR #87 收錄）。未修改共用解析器。沒有新增其他永久架構或身分例外。CYID Consumer Impact: NONE。

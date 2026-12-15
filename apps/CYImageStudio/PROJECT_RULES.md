@@ -9,9 +9,10 @@
 
 ## 2. 技術架構
 
-- 後端採 Cloudflare Workers，靜態網站由 Workers Static Assets 提供；前端採瀏覽器原生 HTML／CSS／JavaScript。
-- 圖片在瀏覽器合成，`public/compose.js` 是唯一的合成實作，不建立第二套。
-- 不使用 D1、KV 等伺服器端資料庫（使用者 2026-12-15）；個人調整的排版與作品存在使用者瀏覽器，以匯出／匯入備份檔搬移。
+- 後端採 Cloudflare Workers，靜態網站由 Workers Static Assets 提供；前端採瀏覽器原生 HTML／CSS／JavaScript，不使用前端框架。
+- 圖片在瀏覽器合成，`public/compose.js` 是唯一的合成實作，不建立第二套。畫布繪製與編輯使用 fabric.js 5.3.0（MIT，與舊版 Google Apps Script 版相同的繪圖程式庫），以固定版本建置時下載、核對 byte size 與 SHA-256，由本站同源提供，不從外部 CDN 載入（使用者 2026-12-16）。
+- 首圖、規格圖、商品藝廊圖的成品須與舊版一致：物件的建立方式（字級、字重、顏色、原點、行高、橘框與警告圖示的尺寸）與預設座標照舊版程式碼，不得自行近似；以舊版輸出量得的元素位置為基準，CI 比對差距不得超過 1px（使用者 2026-12-16：「規格圖的文字都是算過位置的，不可以跑掉」）。
+- 不使用 D1、KV 等伺服器端資料庫（使用者 2026-12-15）；個人的排版存檔與背景存在使用者瀏覽器，以匯出／匯入備份檔搬移。不提供作品紀錄（使用者 2026-12-16：做完都會下載留檔）。
 - 正式共用素材（底圖、標章、Logo、預設版型與其 `manifest.json`）放在一個 Cloudflare R2 **私有** bucket，Worker 以 binding `TEMPLATE_BUCKET` 唯讀取用，所有人看到同一套，換素材只要上傳檔案、不用重新發布（使用者 2026-12-15：CYapps 是 Public，正式素材不得提交到 Git）。bucket 不得開 public access、r2.dev 網址或自訂網域；Worker 不寫入 bucket。bucket 與其中的檔案由人工建立與上傳，不由程式或 workflow 建立。
 - `public/templates/` 只放非公司素材的佔位檔，作為 bucket 沒有該檔時的退回內容。
 
