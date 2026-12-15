@@ -9,9 +9,21 @@ V3.2.9 Build 3 已完成工程實作，本批未接觸正式資源。
 
 以下歷史完成紀錄中的本機開窗測試是過往事實，不是後續部署的操作指令。
 
-## 待授權維護：Cloud 0.9.20＋schema 25
+## 已完成：Cloud 0.9.20＋schema 25（V3.2.9 Build 3，2026-12-15）
 
-本段為後續計畫，尚未執行。先確認授權、來源與 CI、共用額度、原 Worker 不可變版本與綁定、原業務 D1 0001～0024 及 marker 24，取得可還原的私有備份與回復證據。保留原 CYID、公司設定及 Secrets，不操作 CYID D1。不要讓 Build 1 與 Build 2 同時處理同一筆結果不明訂單。
+依使用者當批指示，全部由 main `53618f0` 執行部署流程：
+1. 前檢（Cloudflare MCP 唯讀）：d1_migrations 24 筆、最後 0024，新表不存在；裝置 5、折讓申請 4、發票作廢 0。
+2. `deploy`＋`allowance_activation=disable`：Cloud 0.9.19→0.9.20（storage 24）；Workspace 1、裝置 5、CYID 正常、外鍵乾淨，checkpoint 2026-12-15T17:23:13Z。
+3. 經 Cloudflare MCP 以單一請求套用 `0025_invoice_sync_issues.sql` 全文並登錄 `d1_migrations`（第 25 筆）；兩表兩索引的 SQL 長度與原始碼在本機 SQLite 建出的結果完全一致。
+4. `deploy`＋`schema_upgrade=24:25`：storage 25，checkpoint 17:43:35Z。
+5. `deploy`＋`allowance_activation=enable`：重新開啟折讓，checkpoint 17:45:13Z。
+6. 後檢：migration 25 筆、最後 0025；`unknown_issue_requests`、`invoice_repair_issues` 皆 0 筆；裝置 5、折讓申請 4、發票作廢 0 不變。三次部署 log 掃描 D1／Worker 識別碼與 workers.dev 皆 0 筆。
+
+剩餘：雙機真人驗收（工作單 §7）；通過後由審查者處理 V3.3.0 正式版。
+
+## 原部署計畫（已於 2026-12-15 執行，保留作為流程參考）：Cloud 0.9.20＋schema 25
+
+本段為當時計畫。先確認授權、來源與 CI、共用額度、原 Worker 不可變版本與綁定、原業務 D1 0001～0024 及 marker 24，取得可還原的私有備份與回復證據。保留原 CYID、公司設定及 Secrets，不操作 CYID D1。不要讓 Build 1 與 Build 2 同時處理同一筆結果不明訂單。
 
 1. 原部署 workflow 執行 deploy，allowance_activation=disable，schema_upgrade=none。回讀仍是 marker 24 且送出旗標皆關閉。
 2. 維護者透過本機 Cloudflare MCP 在原業務 D1 僅套用一次 0025_invoice_sync_issues.sql，核對 migration 紀錄、兩張表、到期與未結案索引及外鍵。

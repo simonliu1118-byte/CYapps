@@ -19,9 +19,9 @@ V3.2.9 Build 1 已合併，Build 3 已依 Build 2 審查修正，待複審。正
 
 ## V3.3
 
-工作單：[WO-3.3.0](work-orders/WO-3.3.0.md)。Build 1 已合併（#702），Build 3 等待 [#703](https://github.com/simonliu1118-byte/CYapps/pull/703) 複審。
+工作單：[WO-3.3.0](work-orders/WO-3.3.0.md)。Build 1（#702）與 Build 2／3（[#703](https://github.com/simonliu1118-byte/CYapps/pull/703)）已合併；Cloud 0.9.20／schema 25 已於 2026-12-15 部署。
 
-- 待授權後依 [MCP 交接](V3_2_C_CLOUDFLARE_MCP_HANDOFF.md) 維護 Cloud 0.9.20、schema 25。再驗收原機離線後由其他電腦同步帶動查明，以及維修項目的跨機顯示與清除。
+- 驗收原機離線後由其他電腦同步帶動查明，以及維修項目的跨機顯示與清除（工作單 §7）。
 - 兩階段驗收通過後由審查者處理 V3.3.0 正式版。
 
 ## 後續版本候選／保留需求
