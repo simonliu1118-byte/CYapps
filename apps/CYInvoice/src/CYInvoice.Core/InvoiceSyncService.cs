@@ -15,6 +15,11 @@ public sealed record InvoiceSyncResult(
 
 internal sealed class AllowanceSyncLimitExceededException(string message) : IOException(message);
 
+internal sealed record PendingIssue(IssueRequest Request, DateTimeOffset Sent, bool QueryOnly = false)
+{
+    internal const string Key = "pending_f0401";
+}
+
 public sealed class InvoiceSyncService
 {
     private readonly LocalRepository repository;
@@ -164,6 +169,7 @@ public sealed class InvoiceSyncService
         {
             CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceSyncService");
                 var absent=error is AmegoApiException{Code:71};
+                if (absent && account.Environment == Environments.Test) return;
                 var message=absent?"查無原發票（未建立本機紀錄）":"折讓原發票查回失敗："+error.Message;
                 AddIssueProblem(problems,key,number,string.Empty,absent?InvoiceSyncIssueTypes.RemoteNotFound:InvoiceSyncIssueTypes.QueryFailed,message,error);
                 problems.Add(number+": "+message);
@@ -275,6 +281,9 @@ public sealed class InvoiceSyncService
         }
         TryResolveAccountIssue(accountKey, InvoiceSyncIssueTypes.InvoiceListFailed);
 
+        if (account.Environment == Environments.Test)
+            TryResolveAccountIssue(accountKey, InvoiceSyncIssueTypes.RemoteNotFound);
+        TryResolveAccountIssue(accountKey, InvoiceSyncIssueTypes.UnknownRemoteNotFound);
         var allLocal = repository.Invoices.LoadOrCreate();
         var initialSnapshot = InvoiceSyncRepository.Snapshot(allLocal);
         var local = allLocal.Where(record => BelongsToAccount(record, account)).ToList();
@@ -311,6 +320,9 @@ public sealed class InvoiceSyncService
                     hasDuplicateRepair = true;
                 }
                 var record = Match(local, item, account);
+                // An order match in invoice_list is not proof of the original issue.
+                // Let the order query below verify the original payload before changing it.
+                if (record?.InvoiceState == InvoiceStates.Unknown) continue;
                 var isNew = record is null;
                 record ??= NewSyncedRecord(account, item);
                 processedLocalIds.Add(record.Id);
@@ -339,9 +351,13 @@ public sealed class InvoiceSyncService
                     catch (OperationCanceledException diagnosticError2) when (cancellationToken.IsCancellationRequested)
         {
             CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(diagnosticError2,"InvoiceSyncService"); throw; }
+                    catch (AmegoApiException error) when (account.Environment == Environments.Test && error.Code == 71)
+                    {
+                        successfulQueries.Add(identity);
+                    }
                     catch (Exception error)
-        {
-            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceSyncService");
+                    {
+                        IssueDiagnosticLog.RecordProblem(error, "InvoiceSyncService");
                         var issueType = error is AmegoApiException { Code: 71 }
                             ? InvoiceSyncIssueTypes.RemoteNotFound
                             : InvoiceSyncIssueTypes.QueryFailed;
@@ -403,71 +419,58 @@ public sealed class InvoiceSyncService
             }
         }
 
-        if (account.Environment == Environments.Test)
+        foreach (var record in local.Where(r => !processedLocalIds.Contains(r.Id) &&
+                     (r.InvoiceState == InvoiceStates.Unknown ||
+                      account.Environment == Environments.Test && r.InvoiceState == InvoiceStates.Changing && IsInRange(r, startDate, endDate))))
         {
-            foreach (var record in local.Where(record =>
-                         !processedLocalIds.Contains(record.Id) &&
-                         record.InvoiceState is InvoiceStates.Unknown or InvoiceStates.Changing &&
-                         IsInRange(record, startDate, endDate)))
+            cancellationToken.ThrowIfCancellationRequested();
+            var order = EffectiveOrderId(record);
+            var identity = new IssueIdentity(record.InvoiceNumber.Trim(), order);
+            try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                var before = Fingerprint(record);
-                var identity = new IssueIdentity(record.InvoiceNumber.Trim(), EffectiveOrderId(record));
-                try
+                queried++;
+                var query = record.InvoiceState == InvoiceStates.Unknown || identity.InvoiceNumber.Length == 0
+                    ? await gateway.QueryByOrderIdAsync(order, cancellationToken).ConfigureAwait(false)
+                    : await gateway.QueryByInvoiceNumberAsync(identity.InvoiceNumber, cancellationToken).ConfigureAwait(false);
+                if (record.ExtensionData?.ContainsKey(PendingIssue.Key) == true)
+                    InvoiceService.VerifyStoredQueryResult(record, query.Data);
+                ApplyQuery(record, query.Data, account);
+                identity = new IssueIdentity(record.InvoiceNumber, order);
+                successfulQueries.Add(identity);
+                successfulReconciliations.Add(identity);
+                updated++;
+                changes.Add(record);
+                invalidations.Add(record.InvoiceNumber);
+            }
+            catch (AmegoApiException error) when (error.Code == 71)
+            {
+                if (record.InvoiceState == InvoiceStates.Unknown)
                 {
-                    QueryResponse query;
-                    if (record.InvoiceNumber.Trim().Length != 0)
-                        query = await gateway.QueryByInvoiceNumberAsync(record.InvoiceNumber, cancellationToken).ConfigureAwait(false);
-                    else
-                    {
-                        var orderId = EffectiveOrderId(record);
-                        if (orderId.Length == 0) throw new InvalidDataException("本機測試紀錄缺少可回查的 OrderID");
-                        query = await gateway.QueryByOrderIdAsync(orderId, cancellationToken).ConfigureAwait(false);
-                    }
-                    queried++;
-                    ApplyQuery(record, query.Data, account);
-                    identity = new IssueIdentity(record.InvoiceNumber.Trim(), EffectiveOrderId(record));
-                    successfulQueries.Add(identity);
-                    successfulReconciliations.Add(identity);
-                    var after = Fingerprint(record);
-                    if (!string.Equals(before, after, StringComparison.Ordinal))
+                    ResolveIssues(problems, accountKey, identity, InvoiceSyncIssueTypes.QueryFailed);
+                    // Never reconstruct an old request from display fields. A listed invoice
+                    // with a conflicting query is also not a safe candidate for a resend.
+                    if (remote.Any(item => item.OrderId.Trim() == order)) continue;
+                    var outcome = await RetryMissingAsync(gateway, record, order, cancellationToken).ConfigureAwait(false);
+                    if (outcome == RetryOutcome.AccountError)
+                        AddIssueProblem(problems, accountKey, "", order, InvoiceSyncIssueTypes.AccountError, record.ErrorMessage);
+                    else if (outcome == RetryOutcome.Saved)
                     {
                         updated++;
-                        changes.Add(record);
-                        if (record.InvoiceNumber.Trim().Length != 0) invalidations.Add(record.InvoiceNumber);
-                    }
-                    else
-                    {
-                        unchanged++;
+                        successfulQueries.Add(identity);
+                        if (record.InvoiceState == InvoiceStates.Failed)
+                            problems.Add($"{order}：{record.ErrorMessage}");
                     }
                 }
-                catch (AmegoApiException error) when (error.Code == 71)
-        {
-            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceSyncService");
-                    var issueType = record.InvoiceState == InvoiceStates.Unknown
-                        ? InvoiceSyncIssueTypes.UnknownRemoteNotFound
-                        : InvoiceSyncIssueTypes.RemoteNotFound;
-                    AddIssueProblem(
-                        problems,
-                        accountKey,
-                        identity.InvoiceNumber,
-                        identity.OrderId,
-                        issueType,
-                        "光貿測試環境查無此筆，本機資料未刪除");
-                    problems.Add($"{EffectiveOrderId(record)}: 光貿測試環境查無此筆，本機資料未刪除");
-                }
-                catch (Exception error)
-        {
-            CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceSyncService");
-                    AddIssueProblem(
-                        problems,
-                        accountKey,
-                        identity.InvoiceNumber,
-                        identity.OrderId,
-                        InvoiceSyncIssueTypes.QueryFailed,
-                        error.Message);
-                    problems.Add($"{EffectiveOrderId(record)}: 測試資料回查失敗：{error.Message}");
-                }
+                else if (account.Environment == Environments.Production)
+                    AddIssueProblem(problems, accountKey, identity.InvoiceNumber, order,
+                        InvoiceSyncIssueTypes.RemoteNotFound, error.Message);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (Exception error)
+            {
+                var type = error is InvalidDataException ? InvoiceSyncIssueTypes.ReconciliationFailed : InvoiceSyncIssueTypes.QueryFailed;
+                AddIssueProblem(problems, accountKey, identity.InvoiceNumber, order, type, error.Message);
+                problems.Add($"{order}: 回查失敗：{error.Message}");
             }
         }
 
@@ -499,12 +502,78 @@ public sealed class InvoiceSyncService
                 identity,
                 InvoiceSyncIssueTypes.QueryFailed,
                 InvoiceSyncIssueTypes.RemoteNotFound,
-                InvoiceSyncIssueTypes.UnknownRemoteNotFound);
+                InvoiceSyncIssueTypes.UnknownRemoteNotFound,
+                InvoiceSyncIssueTypes.AccountError);
         }
 
         foreach (var number in invalidations)
             problems.AddRange(InvoiceCacheInvalidator.Invalidate(repository, account.Environment, number));
         return new InvoiceSyncResult(remote.Count, inserted, updated, unchanged, queried, problems);
+    }
+
+    private enum RetryOutcome { Pending, Saved, AccountError }
+
+    private async Task<RetryOutcome> RetryMissingAsync(IAmegoGateway gateway, InvoiceRecord record,
+        string order, CancellationToken cancellationToken)
+    {
+        var sent = now();
+        if (record.ExtensionData?.TryGetValue(PendingIssue.Key, out var saved) != true ||
+            saved.Deserialize<PendingIssue>() is not { QueryOnly: false } pending || pending.Request.OrderId != order ||
+            sent - pending.Sent < TimeSpan.FromSeconds(120) ||
+            !repository.Invoices.ReserveIssueRetry(record.Id, pending.Sent, sent))
+            return RetryOutcome.Pending;
+
+        IssueResponse response;
+        try
+        {
+            response = await gateway.IssueAsync(pending.Request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (AmegoApiException error)
+        {
+            response = new(error.Code, error.ApiMessage, "", 0, "");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception error)
+        {
+            IssueDiagnosticLog.RecordProblem(error, "InvoiceSyncService");
+            return RetryOutcome.Pending;
+        }
+
+        switch (response.Code)
+        {
+            case 0 when string.IsNullOrWhiteSpace(response.InvoiceNumber):
+            case 10 or 18 or 21:
+                return RetryOutcome.Pending;
+            case 0:
+                record.InvoiceNumber = response.InvoiceNumber.Trim();
+                record.InvoiceState = InvoiceStates.Opened;
+                record.ErrorMessage = "";
+                if (response.InvoiceTime > 0)
+                {
+                    var issued = DateTimeOffset.FromUnixTimeSeconds(response.InvoiceTime).ToLocalTime();
+                    record.InvoiceDate = issued.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture);
+                    record.InvoiceTime = issued.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+                }
+                break;
+            case 3040171:
+                // Keep the original evidence for a verified readback, never send this order again.
+                record.ExtensionData[PendingIssue.Key] = JsonSerializer.SerializeToElement(
+                    pending with { Sent = sent, QueryOnly = true });
+                record.ErrorMessage = "光貿已有原訂單編號，等待回查";
+                break;
+            case >= 11 and <= 16 or 19 or 22:
+                record.ErrorMessage = $"光貿帳號設定錯誤：{response.Code} {response.Message}";
+                return RetryOutcome.AccountError;
+            default:
+                record.InvoiceState = InvoiceStates.Failed;
+                record.ErrorMessage = $"光貿回覆 {response.Code}：{response.Message}";
+                break;
+        }
+        if (record.InvoiceState != InvoiceStates.Unknown) record.ExtensionData.Remove(PendingIssue.Key);
+        record.LastChecked = sent.ToString("yyyy/MM/dd HH:mm:ss", CultureInfo.InvariantCulture);
+        // Save each definitive reply before proceeding to another order.
+        syncRepository.UpsertMany([record]);
+        return RetryOutcome.Saved;
     }
 
     private async Task<IReadOnlyList<InvoiceListItem>> LoadAllPagesAsync(

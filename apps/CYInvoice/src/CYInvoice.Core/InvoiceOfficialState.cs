@@ -7,6 +7,7 @@ public static class InvoiceOfficialState
     public static void ApplyList(InvoiceRecord record, long cancelDate)
     {
         ArgumentNullException.ThrowIfNull(record);
+        record.ExtensionData?.Remove(PendingIssue.Key);
         if (cancelDate > 0)
         {
             ApplyVoided(record, cancelDate);
@@ -21,6 +22,7 @@ public static class InvoiceOfficialState
     {
         ArgumentNullException.ThrowIfNull(record);
         ArgumentNullException.ThrowIfNull(query);
+        record.ExtensionData?.Remove(PendingIssue.Key);
         InvoiceAllowanceMetadata.ApplyQuery(record, query.Allowances, query.AllowanceSummaryPresent);
         if (query.CancelDate > 0)
         {

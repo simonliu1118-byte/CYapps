@@ -27,7 +27,8 @@ public sealed record IssueResult(
     InvoiceRecord Record,
     bool Opened = false,
     bool Unknown = false,
-    Exception? LocalSaveError = null);
+    Exception? LocalSaveError = null,
+    string OrderNotice = "");
 
 public sealed class LocalPersistenceException(InvoiceRecord record, Exception innerException)
     : Exception(
@@ -214,15 +215,30 @@ public sealed class InvoiceService
         return await IssueManualWithLookupAsync(draft, lookup, cancellationToken).ConfigureAwait(false);
     }
 
-    public Task<IssueResult> IssueManualWithLookupAsync(
-        InvoiceDraft draft,
-        NameLookup lookup,
-        CancellationToken cancellationToken = default) =>
-        IssueAsync(
-            draft,
-            new IssueOptions(InvoiceSources.Manual, draft.OrderId, DeliveryPaper),
-            lookup,
-            cancellationToken);
+    public async Task<IssueResult> IssueManualWithLookupAsync(
+        InvoiceDraft draft, NameLookup lookup, CancellationToken cancellationToken = default,
+        bool automaticOrder = false)
+    {
+        var first = draft.OrderId;
+        var rejected = "";
+        while (true)
+        {
+            try
+            {
+                var result = await IssueAsync(draft,
+                    new IssueOptions(InvoiceSources.Manual, draft.OrderId, DeliveryPaper, AutomaticOrder: automaticOrder),
+                    lookup, cancellationToken).ConfigureAwait(false);
+                if (rejected.Length == 0) return result;
+                var range = rejected == first ? first : first + "～" + rejected[^3..];
+                return result with { OrderNotice = $"{range} 已被其他電腦使用，改用 {result.Record.OrderId} 開立" };
+            }
+            catch (AutomaticOrderRejectedException)
+            {
+                rejected = draft.OrderId;
+                draft.OrderId = ManualOrderId.Increment(rejected);
+            }
+        }
+    }
 
     public async Task<IssueResult> IssueMoAsync(MoOrder order, CancellationToken cancellationToken = default, bool replaySafe = false, string expectedEnvironment = "")
     {
@@ -456,7 +472,7 @@ public sealed class InvoiceService
                 record.LastChecked = FormatDateTime(now());
                 if (record.InvoiceState == InvoiceStates.Unknown && error is AmegoApiException { Code: 71 })
                 {
-                    record.ErrorMessage = "查無發票；原結果仍不明，未自動重送";
+                    record.ErrorMessage = "查無發票，待同步查明原開立結果";
                 }
                 try
                 {
@@ -582,7 +598,7 @@ public sealed class InvoiceService
             Delivery = options.Delivery.Length == 0 ? DeliveryPaper : options.Delivery,
         };
 
-        var (gateway, environment) = GetGateway();
+        var (gateway, environment) = GetGateway(out var seller);
         if (options.AutoInputReplaySafe && options.ExpectedEnvironment != environment)
             throw new InvalidOperationException("AutoInput 開立期間環境已切換，未送出");
         var createdAt = now();
@@ -632,8 +648,7 @@ public sealed class InvoiceService
                     catch (AmegoApiException error) when (error.Code == 71)
         {
             CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
-                        // AMEGO explicitly confirmed that the previous uncertain OrderID is not present.
-                        // It is therefore safe to let AMEGO decide the new issue request normally.
+                        throw new InvalidOperationException("上一筆開立結果不明，將由同步以原訂單編號與原內容查明，請勿重複開立", error);
                     }
                     catch (Exception error)
         {
@@ -665,6 +680,7 @@ public sealed class InvoiceService
                 var record = new InvoiceRecord
                 {
                     Id = NewRecordId(createdAt),
+                    SellerInvoice = seller,
                     Source = options.Source,
                     OriginalOrderId = options.OriginalOrderId,
                     OrderId = draft.OrderId,
@@ -686,19 +702,24 @@ public sealed class InvoiceService
                     DetailVat = DetailVat(draft),
                     BuyerNameNeedsMemory = rememberLocalCorrection || rememberMissingApiName,
                 };
-                repository.Invoices.Append(record);
-
                 options = options with { ApiOrderId = apiOrderId };
+                var request = BuildIssueRequest(draft, options);
+                record.ExtensionData = new() { [PendingIssue.Key] =
+                    JsonSerializer.SerializeToElement(new PendingIssue(request, now())) };
+                repository.Invoices.Append(record);
+                record.ExtensionData = null; // Only the persisted pending attempt needs the original request.
                 IssueResponse response;
                 try
                 {
-                    response = await gateway.IssueAsync(BuildIssueRequest(draft, options), cancellationToken).ConfigureAwait(false);
+                    response = await gateway.IssueAsync(request, cancellationToken).ConfigureAwait(false);
                     if (response.Code != 0) throw new AmegoApiException(response.Code, response.Message);
                 }
                 catch (AmegoApiException error)
         {
             CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(error,"InvoiceService");
                     PersistFailed(record, error);
+                    if (options.AutomaticOrder && error.Code == 3040171)
+                        throw new AutomaticOrderRejectedException(error);
                     throw;
                 }
                 catch (Exception issueError)
@@ -852,7 +873,9 @@ public sealed class InvoiceService
             CYInvoice.Core.Storage.IssueDiagnosticLog.RecordProblem(saveError,"InvoiceService"); throw new AggregateException(error, saveError); }
     }
 
-    private (IAmegoGateway Gateway, string Environment) GetGateway()
+    private (IAmegoGateway Gateway, string Environment) GetGateway() => GetGateway(out _);
+
+    private (IAmegoGateway Gateway, string Environment) GetGateway(out string seller)
     {
         var settings = repository.Settings.LoadOrCreate();
         var invoice = AmegoDefaults.TestInvoice;
@@ -875,6 +898,7 @@ public sealed class InvoiceService
             }
         }
 
+        seller = invoice;
         var cacheKey = settings.Environment + "\0" + invoice + "\0" + appKey;
         lock (gatewayGate)
         {
@@ -1062,7 +1086,7 @@ public sealed class InvoiceService
         record.LastChecked = FormatDateTime(now());
     }
 
-    private static void VerifyStoredQueryResult(InvoiceRecord record, QueryResult query)
+    internal static void VerifyStoredQueryResult(InvoiceRecord record, QueryResult query)
     {
         if (query.InvoiceNumber.Trim().Length == 0)
         {
@@ -1279,6 +1303,8 @@ public sealed class InvoiceService
             : value;
     }
 
+    private sealed class AutomaticOrderRejectedException(AmegoApiException cause) : Exception(cause.Message, cause);
+
     private sealed record IssueOptions(
         string Source = "",
         string OriginalOrderId = "",
@@ -1295,7 +1321,8 @@ public sealed class InvoiceService
         string ApiBuyerName = "",
         bool TestPrivacy = false,
         bool AutoInputReplaySafe = false,
-        string ExpectedEnvironment = "");
+        string ExpectedEnvironment = "",
+        bool AutomaticOrder = false);
 }
 
 public sealed class UnknownInvoiceResultException(InvoiceRecord record, Exception? innerException = null)

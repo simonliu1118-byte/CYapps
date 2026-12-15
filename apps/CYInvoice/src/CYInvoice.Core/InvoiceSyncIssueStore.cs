@@ -10,6 +10,8 @@ public static class InvoiceSyncIssueTypes
     public const string AllowanceLimitExceeded = "allowance_limit_exceeded";
     public const string QueryFailed = "query_failed";
     public const string RemoteNotFound = "remote_not_found";
+    public const string AccountError = "issue_account_error";
+    public static bool RequiresRepair(string type) => type is RemoteNotFound or ReconciliationFailed or AmbiguousMatch;
     public const string UnknownRemoteNotFound = "unknown_remote_not_found";
     public const string ReconciliationFailed = "reconciliation_failed";
     public const string AmbiguousMatch = "ambiguous_match";

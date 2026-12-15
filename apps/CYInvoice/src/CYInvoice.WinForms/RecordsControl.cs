@@ -12,6 +12,7 @@ internal sealed class RecordsControl : UserControl
 {
     private const string CopyHintText = "單擊發票號碼即可複製";
     private static readonly object PlaceholderRow = new();
+    internal event Action? SyncCompleted;
     private readonly LocalRepository repository;
     private readonly InvoiceService service;
     private readonly InvoiceSyncCoordinator syncCoordinator;
@@ -287,6 +288,7 @@ internal sealed class RecordsControl : UserControl
                     StartRefreshCooldown();
                     break;
                 case InvoiceSyncRunStatus.Completed:
+                    SyncCompleted?.Invoke();
                     ResetSort();
                     Reload();
                     var result = run.Result;

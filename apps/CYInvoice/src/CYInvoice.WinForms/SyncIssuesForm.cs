@@ -285,7 +285,7 @@ internal sealed class SyncIssuesForm : Form
                 var identity = cloudAllowance ? CloudInvoiceIdentity(issue, pendingRecords.GetValueOrDefault(issue.OrderId), invoiceRecords) : (issue.InvoiceNumber, issue.OrderId);
                 row.SubItems.Add(identity.Item1.Length == 0 ? "尚未取得" : identity.Item1);
                 row.SubItems.Add(identity.Item2.Length == 0 ? "尚未取得" : identity.Item2);
-                var summary = issue.Message;
+                var summary = InvoiceSyncIssueTypes.RequiresRepair(issue.IssueType) ? "請回報程式維修" : issue.Message;
                 if (processing && IsCloudInvoiceVoid(issue))
                 {
                     var projection = issueStore.CloudProjection(accountKey, issue.OrderId, "invoice_void");
@@ -778,7 +778,8 @@ internal sealed class SyncIssuesForm : Form
                         }
                     }
                 }
-                else if (!allowAdministrativeClose && !manual && !administrativeClosure.IsActiveWorkIssue(issue))
+                else if (!allowAdministrativeClose && !manual && !administrativeClosure.IsActiveWorkIssue(issue) &&
+                         !InvoiceSyncIssueTypes.RequiresRepair(issue.IssueType) && issue.IssueType != InvoiceSyncIssueTypes.AccountError)
                 {
                     primaryText = "標記已解決";
                 }
@@ -1673,6 +1674,13 @@ internal sealed class SyncIssuesForm : Form
         yield return new("發票號碼", identity.Item1.Length == 0 ? "尚未取得" : identity.Item1);
         yield return new("訂單編號", identity.Item2.Length == 0 ? "尚未取得" : identity.Item2);
         yield return new("待辦建立時間", issue.CreatedUtc.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss"));
+        if (InvoiceSyncIssueTypes.RequiresRepair(issue.IssueType))
+        {
+            yield return new("發生電腦", Environment.MachineName);
+            yield return new("原錯誤訊息", issue.Message);
+            yield return new("處理方式", "請回報程式維修，提供此畫面與發生的電腦名稱");
+            yield break;
+        }
         yield return new("目前訊息", issue.Message);
         var record = TryFindIssueRecord(issue);
         if (record is null) yield break;
@@ -1829,6 +1837,8 @@ internal sealed class SyncIssuesForm : Form
         }
         if (issue.ResolvedUtc is not null)
             return IsAllowanceManualReview(issue) || IsAllowanceVoidManualReview(issue) ? "已人工處理" : "已解決";
+        if (InvoiceSyncIssueTypes.RequiresRepair(issue.IssueType)) return "請回報程式維修";
+        if (issue.IssueType == InvoiceSyncIssueTypes.AccountError) return "請檢查帳號設定";
         if (processing && NeedsManagerApproval(issue)) return "待主管核准";
         if (processing && (IsCloudAllowance(issue) || IsAllowanceManualReview(issue) || IsAllowanceVoidManualReview(issue)))
             return "系統處理中";
@@ -2059,6 +2069,7 @@ internal sealed class SyncIssuesForm : Form
         InvoiceSyncIssueTypes.InvoiceListFailed => "發票清單查詢失敗",
         InvoiceSyncIssueTypes.AllowanceLimitExceeded => "折讓每日查詢超限",
         InvoiceSyncIssueTypes.QueryFailed => "發票回查失敗",
+        InvoiceSyncIssueTypes.AccountError => "光貿帳號設定錯誤",
         InvoiceSyncIssueTypes.RemoteNotFound => "光貿查無發票",
         InvoiceSyncIssueTypes.UnknownRemoteNotFound => "結果不明且光貿查無",
         InvoiceSyncIssueTypes.ReconciliationFailed => "同步比對失敗",

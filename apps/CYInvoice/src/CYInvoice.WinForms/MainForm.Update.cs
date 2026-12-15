@@ -10,6 +10,11 @@ internal sealed partial class MainForm
     private DateTime nextUpdateCheck = DateTime.Now.AddSeconds(20);
     private DateTime updateNotBefore = DateTime.MinValue;
     private (string Folder, Version Version)? updateReady;
+    private readonly AppUpdater updater = new();
+    private readonly LinkLabel checkUpdateLink = new()
+    {
+        Text = "檢查更新", Anchor = AnchorStyles.Left, AutoSize = true, Margin = new Padding(6, 0, 0, 0),
+    };
     private bool checkingUpdate;
     private bool updateChecksStarted;
     private bool applyingUpdate;
@@ -18,7 +23,6 @@ internal sealed partial class MainForm
     {
         if (updateChecksStarted) return;
         updateChecksStarted = true;
-        var updater = new AppUpdater();
         Controls.Add(updateBanner);
         updateBanner.BringToFront();
         if (updater.TakeOutcome() is { } outcome)
@@ -60,13 +64,21 @@ internal sealed partial class MainForm
         return Application.OpenForms.Cast<Form>().Count(form => form.Visible) == allowedWindows;
     }
 
-    private async Task CheckForUpdateAsync(AppUpdater updater)
+    private async Task CheckForUpdateAsync(AppUpdater updater, bool manual = false)
     {
         if (checkingUpdate || applyingUpdate || shuttingDown || IsDisposed) return;
+        if (manual && updateReady is { } downloaded)
+        {
+            updateBanner.Show(UpdateBannerKind.Progress, $"已下載新版 V{downloaded.Version.ToString(3)}，程式閒置時會自動更新", TimeSpan.FromSeconds(8));
+            return;
+        }
         if (updateReady is null)
         {
-            if (DateTime.Now < nextUpdateCheck) return;
-            nextUpdateCheck = DateTime.Now.AddHours(4);
+            if (!manual)
+            {
+                if (DateTime.Now < nextUpdateCheck) return;
+                nextUpdateCheck = DateTime.Now.AddHours(4);
+            }
             checkingUpdate = true;
             try
             {
@@ -80,6 +92,8 @@ internal sealed partial class MainForm
                                     $"發現 CYInvoice 新版 V{offer.Version.ToString(3)}，正在下載及核對 SHA-256…");
                         }));
                 });
+                if (manual && ready is null && !IsDisposed && !updateLifetime.IsCancellationRequested)
+                    updateBanner.Show(UpdateBannerKind.Success, $"目前已是最新版 V{ApplicationVersion.ReadDisplay()}", TimeSpan.FromSeconds(8));
                 if (ready is { } found && !updateLifetime.IsCancellationRequested && !IsDisposed)
                 {
                     updateReady = (found.Folder, found.Offer.Version);
@@ -93,7 +107,7 @@ internal sealed partial class MainForm
                 IssueDiagnosticLog.RecordProblem(error, "CYInvoiceAutoUpdate");
                 if (!IsDisposed)
                     updateBanner.Show(UpdateBannerKind.Failure,
-                        "CYInvoice 自動更新檢查失敗；目前版本不受影響，稍後會重新檢查。",
+                        manual ? "檢查更新失敗：" + error.Message : "CYInvoice 自動更新檢查失敗；目前版本不受影響，稍後會重新檢查。",
                         TimeSpan.FromSeconds(12));
             }
             finally { checkingUpdate = false; }

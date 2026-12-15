@@ -1,7 +1,7 @@
 # WO-3.3.0 上傳問題分類與跨機顯示、結果不明由雲端查明重開、自動訂單編號撞號換號、狀態列「檢查更新」
 
-- 狀態：待執行
-- 分支：`cyinvoice/v3.3.0`（執行者建立，從含 V3.2.1 光貿文件對齊修正的 `main` 開出）　PR：#（執行者填）
+- 狀態：3.2.9 Build 1 審查通過（待合併），Build 2 尚未開始
+- 分支：`cyinvoice/v3.3.0`（執行者建立，從含 V3.2.1 光貿文件對齊修正的 `main` 開出）　PR：[Build 1 #702](https://github.com/simonliu1118-byte/CYapps/pull/702)（Draft）
 - 版本（使用者 2026-12-15 定案）：工程版一律為 `VERSION` **3.2.9**，`BUILD` 從 1 起、每次返修 +1；本單全部完成並經審查驗收後，才由審查者改為正式版 `VERSION` 3.3.0、`BUILD` 0 發行。執行者不得把工程包標成 3.3.0。Cloud 0.9.20、schema 25（migration `0025_*`，升級 marker `24:25`）
 - 依據：`apps/CYInvoice/PROJECT_RULES.md`（§4：光貿 API 行為一律以官方文件與錯誤代碼表為準）；光貿 [API 文件](https://invoice.amego.tw/api_doc/)、[錯誤代碼表](https://invoice.amego.tw/info_detail?mid=71)；[V3.2 計畫](../V3_2_IMPLEMENTATION_PLAN.md)（光貿回覆代碼為唯一權威、同號重送 120 秒規則、Cloud 直接送光貿的作廢流程）；[TODO V3.3](../TODO.md#v33)
 
@@ -168,10 +168,28 @@
 
 ## 8. 完成報告（執行者填）
 
-- 驗收清單逐項結果：
-- 與工作單不同之處與原因：
-- 驗證指令輸出摘要、CI 連結、測試包連結：
-- 實測讀寫量、光貿呼叫次數與估算差異：
+### V3.2.9 Build 1（2026-12-15）
+
+- 基準 main d3f3685（#701），工作單與原分支 eacb004 的檔案相同。按 §3.0 分階段，未改 Worker、schema 或部署流程。
+- §2.1 桌面分類完成。測試環境 71 不新增問題，正式環境列維修並於成功同步後消除。三種維修問題共用唯讀詳情，顯示來源電腦、首次時間與錯誤，不需主管驗證。
+- §2.2 兩種模式共用原機同步。手動、匯入與 AutoInput 都從開立流程保存實際送出的 IssueRequest（含測試前綴與去識別化），存於原 SQLite 發票 extra_json，結案移除。只在原公司、環境、實際 OrderId 相同，查詢回 71 且滿 120 秒時重用原請求，先條件更新送出時間再發送。3040171 後持久化只查詢狀態。歷史紀錄缺少原內容時只查不送；清單已有同號但查詢查無時等待下輪確認。
+- §2.4 自動預覽隨排程、啟動及手動同步更新。首次開立收到 3040171 才遞增並顯示換號範圍。合成測試涵蓋拒絕一、兩次、其他錯誤與自訂不換號。
+- §2.5 原本版本只在標題列，於底部版權列左側加入版本與「檢查更新」。沿用原檢查、下載與閒置流程，不移動排程。連結與忙碌時不重入列入 Windows 啟動自測。
+- §2.2 雲端接手、§2.3、0025 與 24→25 部署檢測依 §3.0 留待 Build 2。版本、變更紀錄、使用說明、README、TODO 與維護交接已同步。
+- 本機 dotnet build CYInvoice.sln 0 錯誤（WindowsBase 參考版本警告）；Core 87/87、Sync 38/38 及同步問題附加測試通過。程式提交 c1e07f4 的 [Windows Build](https://github.com/simonliu1118-byte/CYapps/actions/runs/49497218160)（含兩次啟動、所有桌面測試、封裝與公開安全掃描）、[Cloud Check](https://github.com/simonliu1118-byte/CYapps/actions/runs/49497218183)、[部署模擬](https://github.com/simonliu1118-byte/CYapps/actions/runs/49497218093)及[治理](https://github.com/simonliu1118-byte/CYapps/actions/runs/49497218185)均通過。
+- [Windows 工程包 run 1178](https://github.com/simonliu1118-byte/CYapps/actions/runs/49497218160/artifacts/16859360768)，Actions 保留三天。ZIP SHA-256 為 `20445b1e03033c407226c48c6cd172e5bcca290de86a92d76b89ffd3076425c5`。
+- 用量：預估與實際正式 D1 讀寫、Worker 請求及真光貿交易均 0。合成測試單次核心套件中，119 秒／120 秒、21、3040171、查回的連續案例共 7 查 3 送（含首次與手動攔截回查），成功與確定失敗各 2 查 2 送。新自動號撞一次、兩次分別 2、3 送；其他拒絕及自訂各 1 送。日常每筆未決每同步輪至多 1 次按單查詢，距前次送出至少 120 秒，單輪最多重送 1 次。新開自動號最多試至當日 999。
+- 未做真人發票交易或本機開窗。§7 實機項目待使用者驗收。
 
 ## 9. 審查紀錄（審查者填）
+
+### V3.2.9 Build 1（2026-12-15，Claude）
+
+- 結論：**通過**。對照 §2.1、§2.2（第一階段：原機同步處理）、§2.4、§2.5 與 §3.0 第一階段範圍逐項審查差異；本機 Core 87/87、Sync 38/38、Void 20/20、Allowance 32/32、VoidWorkflow 56/56、SyncCoordinator 15/15、SqliteMigration 14/14、Cloud client 全過；PR head 3b387f9 的 Windows Build（含啟動自測）、Cloud Check、部署模擬、Governance 通過。未改 Worker、schema 或部署流程。
+- 確認的重點：
+  - 同號重送只用開立當下保存的原 f0401 請求（extra_json `pending_f0401`），以條件更新先佔送出時間，兩次送出至少 120 秒；3040171 後只查不送；結案（含清單／查詢對回）即移除保存內容。缺原請求的歷史紀錄只查不送。
+  - 自動編號只在 `automaticOrder` 且 3040171 時以被拒號碼 +1；自訂編號與其他代碼不換號；被拒的嘗試記為失敗紀錄，同步比對排除失敗紀錄，不會誤對他機發票。
+  - 結果不明的訂單再次開立改為擋下並提示由同步查明，不再於開立當下另送。
+  - 「請回報程式維修」與「光貿帳號設定錯誤」不顯示「標記已解決」。
+- 審查者直接修正的小項目：§6 要求的「同步後預覽更新」WinForms 啟動自測未加，審查者補上 `InvoiceEntryControl.VerifySmokeAutomaticOrderRefresh`（加入一筆同號紀錄後重新整理，預覽須跳到下一號，結束後刪除該筆），由 `MainForm` 啟動自測呼叫。
 

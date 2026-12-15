@@ -139,6 +139,25 @@ public sealed class InvoiceStore
         }
     }
 
+    // Reserve the send time before I/O so overlapping syncs and restarts share the same cooldown.
+    internal bool ReserveIssueRetry(string id, DateTimeOffset previous, DateTimeOffset sent)
+    {
+        using var connection = Open(SqliteOpenMode.ReadWrite);
+        ConfigureWritableConnection(connection);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE invoices SET extra_json = json_set(extra_json, '$.pending_f0401.Sent', $sent)
+            WHERE record_id = $id AND invoice_state = $unknown
+              AND json_extract(extra_json, '$.pending_f0401.QueryOnly') = 0
+              AND json_extract(extra_json, '$.pending_f0401.Sent') = $previous;
+            """;
+        command.Parameters.AddWithValue("$id", id);
+        command.Parameters.AddWithValue("$unknown", InvoiceStates.Unknown);
+        command.Parameters.AddWithValue("$sent", JsonSerializer.SerializeToElement(sent).GetString());
+        command.Parameters.AddWithValue("$previous", JsonSerializer.SerializeToElement(previous).GetString());
+        return command.ExecuteNonQuery() == 1;
+    }
+
     public void UpdateStatus(string id, StatusUpdate update)
     {
         lock (gate)
@@ -157,9 +176,12 @@ public sealed class InvoiceStore
                     error_message = $error_message,
                     invoice_date = $invoice_date,
                     invoice_time = $invoice_time,
-                    last_checked = $last_checked
+                    last_checked = $last_checked,
+                    extra_json = CASE WHEN $closed AND json_valid(extra_json)
+                        THEN json_remove(extra_json, '$.pending_f0401') ELSE extra_json END
                 WHERE record_id = $id;
                 """;
+            command.Parameters.AddWithValue("$closed", update.InvoiceState is not (InvoiceStates.Unknown or InvoiceStates.Changing));
             command.Parameters.AddWithValue("$invoice_number", update.InvoiceNumber);
             command.Parameters.AddWithValue("$invoice_state", update.InvoiceState);
             command.Parameters.AddWithValue("$upload_status", update.UploadStatus);
