@@ -545,6 +545,7 @@ internal sealed partial class MainForm : Form
         }
         finally { checkingUpdate = false; }
         invoicePage.VerifySmokeLayout();
+        invoicePage.VerifySmokeAutomaticOrderRefresh();
         if (ExcelComRows.AutomationLcid != 1033)
             throw new InvalidOperationException("Excel COM 未使用相容的 en-US LCID 1033");
         tabs.SelectedTab = recordsTab;

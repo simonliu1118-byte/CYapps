@@ -870,6 +870,35 @@ internal sealed class InvoiceEntryControl : UserControl
         return row;
     }
 
+    // WO-3.3.0 §2.4: after a sync brings in another machine's automatic order, the preview moves on.
+    internal void VerifySmokeAutomaticOrderRefresh()
+    {
+        automaticOrder.Checked = true;
+        RefreshAutomaticOrder();
+        var before = orderId.Text;
+        if (before.Length == 0) return; // Day already at 999; nothing to preview.
+        var synced = new InvoiceRecord
+        {
+            Id = "smoke-order-" + Guid.NewGuid().ToString("N"),
+            Environment = repository.Settings.LoadOrCreate().Environment,
+            OrderId = before, OriginalOrderId = before,
+            Source = InvoiceSources.Manual, InvoiceState = InvoiceStates.Failed,
+            SentAt = DateTimeOffset.Now.ToString("yyyy/MM/dd HH:mm:ss", CultureInfo.InvariantCulture),
+        };
+        repository.Invoices.Append(synced);
+        try
+        {
+            RefreshAutomaticOrder();
+            if (orderId.Text != ManualOrderId.Increment(before))
+                throw new InvalidOperationException("同步後自動訂單編號預覽未跳到下一號");
+        }
+        finally
+        {
+            new FailedInvoiceRecordStore(repository.DataDirectory).Delete([synced]);
+            RefreshAutomaticOrder();
+        }
+    }
+
     internal void VerifySmokeLayout()
     {
         if (consumerBuyer.Parent is null || companyBuyer.Parent is null || buyerBan.Parent is null || buyerNameField.Parent is null || !ReferenceEquals(buyerName, buyerNameField))
