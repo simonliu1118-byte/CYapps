@@ -1,0 +1,116 @@
+name: CYImageStudio Deploy
+
+# Manual only, from main. Publishes the current remote main to Cloudflare (Worker + static assets). There is no
+# database, so there are no migrations. The private R2 bucket with the company artwork is only bound here: it is
+# created and filled by hand (apps/CYImageStudio/README.md), never by this workflow.
+#
+# This repository and its Actions logs are public. The runner prints each step's `env` block in clear text, and
+# only secrets are masked there, so every deployment identifier is a secret of the GitHub Environment
+# `cyimagestudio-production` (REPO_POLICY §3, same pattern as CYWatermark): Worker and Identity service names, CYID
+# application and workspace IDs, the CY Web portal URL and the R2 bucket name. The site's public hostname is written below (it is
+# public anyway). The account's workers.dev subdomain, which `wrangler deploy` prints, is looked up and masked before
+# wrangler runs, and wrangler's binding table is printed with names only. Never echo these values.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: cyimagestudio-production
+    concurrency:
+      group: cyimagestudio-production
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: apps/CYImageStudio
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CF_CYIMAGESTUDIO_CUSTOM_DOMAIN: img.chihyuancm.com
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Verify deployed commit is the current remote main
+        shell: bash
+        run: |
+          set -euo pipefail
+          remote="$(git ls-remote --exit-code origin refs/heads/main | cut -f1)"
+          if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ] || [ "$remote" != "$GITHUB_SHA" ]; then
+            echo "The deployment commit and checkout must both match current main." >&2
+            exit 1
+          fi
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Mask the account workers.dev subdomain
+        shell: bash
+        run: |
+          set -euo pipefail
+          subdomain="$(curl --fail --silent --show-error --max-time 30 \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
+            | node --input-type=module -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const v=JSON.parse(s).result?.subdomain??"";if(!/^[a-z0-9-]{1,63}$/i.test(v))throw new Error("WORKERS_SUBDOMAIN_UNAVAILABLE");process.stdout.write(v)})')"
+          echo "::add-mask::$subdomain"
+
+      - name: Run tests
+        run: node --test tests/*.test.js
+
+      - name: Render production Cloudflare config
+        env:
+          CF_WORKER_NAME: ${{ secrets.CF_WORKER_NAME }}
+          CF_IDENTITY_SERVICE: ${{ secrets.CF_IDENTITY_SERVICE }}
+          CF_CYID_APPLICATION_ID: ${{ secrets.CF_CYID_APPLICATION_ID }}
+          CF_CYID_WORKSPACE_ID: ${{ secrets.CF_CYID_WORKSPACE_ID }}
+          CF_CYWEB_PORTAL_URL: ${{ secrets.CF_CYWEB_PORTAL_URL }}
+          CF_TEMPLATE_BUCKET: ${{ secrets.CF_TEMPLATE_BUCKET }}
+        run: node scripts/render-wrangler.mjs --output wrangler.deploy.jsonc
+
+      - name: Write public release metadata
+        run: |
+          node --input-type=module <<'NODE'
+          import {readFileSync, writeFileSync} from 'node:fs';
+          const version = readFileSync('VERSION', 'utf8').trim();
+          const build = Number(readFileSync('BUILD', 'utf8').trim());
+          writeFileSync('public/release.json', JSON.stringify({version, build, commit: process.env.GITHUB_SHA}) + '\n', {flag: 'wx'});
+          NODE
+
+      - name: Deploy Worker and static assets
+        shell: bash
+        # wrangler lists every binding with its value cut to about 40 characters; a cut value no longer matches the
+        # secret, so masking misses it. Print only the binding names.
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4 deploy --config wrangler.deploy.jsonc 2>&1 \
+            | sed -E 's/^([[:space:]]*env\.[A-Za-z0-9_]+)[[:space:]]*\(.*\)/\1 (value hidden)/'
+
+      - name: Verify live release
+        shell: bash
+        run: |
+          set -euo pipefail
+          release_file="$(mktemp)"
+          trap 'rm -f "$release_file"' EXIT
+          for attempt in 1 2 3 4 5; do
+            if curl --silent --show-error --fail --max-time 10 \
+              "https://$CF_CYIMAGESTUDIO_CUSTOM_DOMAIN/release.json?commit=$GITHUB_SHA" -o "$release_file" \
+              && cmp -s public/release.json "$release_file"; then
+              cat "$release_file"
+              exit 0
+            fi
+            if [ "$attempt" != 5 ]; then sleep 3; fi
+          done
+          echo "The public release manifest did not match the deployed commit." >&2
+          exit 1
+
+      - name: Remove production generated files
+        if: always()
+        run: rm -f wrangler.deploy.jsonc public/release.json

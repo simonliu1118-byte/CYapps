@@ -1,0 +1,67 @@
+# CYImageStudio（商品圖套版工具）
+
+網路賣場商品圖自動套版工具的新版，取代 Google Apps Script 版。中文名稱「商品圖套版工具」是暫定名稱。
+
+- 網址（預定）：`https://img.chihyuancm.com/`
+- 版本：見 `VERSION`／`BUILD`
+- 永久規則：`PROJECT_RULES.md`；待辦：`TODO.md`
+
+## 架構
+
+- 一支 Cloudflare Worker：檢查 CY Web 登入、提供網頁與共用素材。沒有資料庫（不用 D1／KV），不連 CYWEB 商品資料。
+- 圖片在瀏覽器合成（`public/compose.js`），網頁接線在 `public/app.js`。
+- 共用底圖、標章與預設版型放在 **Cloudflare R2 私有 bucket**（Worker binding `TEMPLATE_BUCKET`，只讀），網址路徑 `/templates/<key>` 對應 bucket 裡的 `<key>`，清單是 bucket 裡的 `manifest.json`。Worker 先檢查登入才讀 bucket；bucket 裡沒有的檔案退回 `public/templates/` 的佔位檔（所以還沒上傳素材時，佔位版型照樣能用）。其他網頁檔案（程式外殼、樣式、圖示、`release.json`）不含公司素材，直接提供。
+- 登入照價格觀測室：未登入時導向 CY Web `/sso`，回到 `/auth/sso/callback` 以交換碼經 private `IDENTITY` binding 兌換成本 App 自己的 Session（cookie `cyis_session`）。
+
+## 目前狀態（V0.1.0 骨架）
+
+- 已有：登入閘門、登出、`/api/me`、受登入保護的素材路徑、一個佔位版型（非正式素材）與兩個平台尺寸（蝦皮 1080×1080、MO店+ 1000×1000）、簡單的預覽與 PNG 下載。
+- 還沒有：正式素材與版型、編輯器、批次、本機儲存與備份。等 Apps Script 原始碼後依設計文件第一期做。
+
+## 正式素材放哪裡
+
+CYapps 是 **Public** repository，放進 Git 的檔案任何人都能在 GitHub 上看到與下載，網站的登入檢查擋不到 GitHub。所以正式公司素材（志遠獨家、志遠嚴選、金牌／銀牌標章、Logo 等）**一律不提交到這裡**，只上傳到 R2 私有 bucket；`public/templates/` 只放佔位檔。
+
+bucket 裡的檔案配置（key 就是 `/templates/` 後面的路徑）：
+
+```
+manifest.json            ← 版型與平台清單，格式同 public/templates/manifest.json；上傳後取代內建的佔位清單
+backgrounds/<名稱>.png    ← 底圖（manifest 裡寫 "/templates/backgrounds/<名稱>.png"）
+badges/<名稱>.png         ← 標章、Logo
+```
+
+資料夾名稱可自訂，只要 `manifest.json` 裡寫的路徑對得上。換素材只要重新上傳檔案，不用重新部署（已登入的瀏覽器最多快取 1 小時）。
+
+## 上線前要做的設定
+
+1. **CY Web 登記 App**（Super Admin，在 CY Web 的 App 登記）：Application ID 例如 `CYIMAGESTUDIO`，英文名稱 `CYImageStudio`，中文名稱（暫定「商品圖套版工具」），回跳網址 `https://img.chihyuancm.com/auth/sso/callback`；再開放給要用的員工（Application Access）。
+2. **GitHub Environment** `cyimagestudio-production`（CYapps → Settings → Environments），建立以下 secrets：
+   - `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`（可與價格觀測室使用相同權限範圍的 token：Workers 編輯與自訂網域）
+   - `CF_WORKER_NAME`（新 Worker 名稱）
+   - `CF_IDENTITY_SERVICE`（CYID 正式 Worker 名稱，與價格觀測室相同）
+   - `CF_CYID_APPLICATION_ID`（第 1 步登記的 ID）
+   - `CF_CYID_WORKSPACE_ID`（與價格觀測室相同）
+   - `CF_CYWEB_PORTAL_URL`（CY Web 網址，例如 `https://<CY Web 網域>/`）
+   - `CF_TEMPLATE_BUCKET`（第 3 步建立的 R2 bucket 名稱）
+3. **建立 R2 私有 bucket**（Cloudflare 主控台 → R2 → Create bucket，要在第一次部署前建好，部署不會自動建立）：
+   - 名稱自訂，例如 `cyimagestudio-templates`（3–63 個小寫英數字或 `-`），填進第 2 步的 `CF_TEMPLATE_BUCKET`。
+   - 建好後在 bucket 的 Settings 確認 **Public access 關閉**：不要開 `r2.dev` 網址、不要接自訂網域，素材只經 Worker 登入後提供。
+   - `CLOUDFLARE_API_TOKEN` 若部署時回報沒有 R2 權限，在 token 權限加上 Account → Workers R2 Storage（Read 即可，部署只做綁定，不寫入）。
+4. **上傳素材**（任何時候都可以，不需重新部署）：
+   - 主控台：R2 → 該 bucket → Upload，依上面的檔案配置上傳（可整個資料夾拖進去）。
+   - 或命令列：`npx wrangler r2 object put <bucket 名稱>/badges/gold.png --file gold.png --remote`（每個檔案一次；`manifest.json` 加 `--content-type application/json`）。
+   - 上傳後登入網站，選版型確認底圖與標章有出現。
+5. **Cloudflare 自訂網域**：第一次部署時 wrangler 會依設定把 `img.chihyuancm.com` 綁到新 Worker，不需另外先建立。
+6. **第一次部署**：合併後從 Actions 手動執行 `CYImageStudio Deploy`（只能在 `main`）。依 `REPO_POLICY.md` §3，第一次部署後要下載完整 log，用實際值比對確認沒有外洩識別碼。
+
+## 圖示
+
+`public/icon.svg`（網站 favicon、標題列、登入頁）與 `public/icon-256.png`（`apple-touch-icon`）依 AITeam `shared/cy-visual/icon-family` 的家族母版製作：識別字 `IMG`（Inter Black 轉外框）、下方相框＋山與太陽、玫瑰色 `#C7247A`。使用者 2026-12-15 核准，canonical source 是 AITeam `shared/cy-visual/icon-family/apps/image-studio/`（AITeam PR #87），本專案只複製 `IMG.svg` 與 `png/256.png`。CY Web 側欄要顯示此圖示，需在 chihyuan-web 的程式目錄加入本站網址（另開 PR）。
+
+## 開發
+
+```
+node --test tests/*.test.js
+```
+
+測試不需要安裝套件。部署設定由 `scripts/render-wrangler.mjs` 從環境變數產生，原始碼只有 `wrangler.template.jsonc` 的佔位值。

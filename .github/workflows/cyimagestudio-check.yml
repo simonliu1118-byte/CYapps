@@ -1,0 +1,60 @@
+name: CYImageStudio Check
+
+# Worker tests need no npm packages (node:test + hand-written fakes), so there is no npm ci or cache.
+# wrangler runs only for the bundle dry-run, through `npx --yes wrangler@4` (no package-lock.json).
+
+on:
+  pull_request:
+    paths:
+      - "apps/CYImageStudio/**"
+      - ".github/workflows/cyimagestudio-check.yml"
+      - ".github/workflows/cyimagestudio-deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cyimagestudio-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: apps/CYImageStudio
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Verify source version
+        run: |
+          node --input-type=module -e "import fs from 'node:fs';const p=JSON.parse(fs.readFileSync('package.json','utf8'));if(p.version!==fs.readFileSync('VERSION','utf8').trim()||!/^\d+$/.test(fs.readFileSync('BUILD','utf8').trim()))process.exit(1)"
+      - name: Run tests
+        run: node --test tests/*.test.js
+      - name: Check JavaScript syntax
+        shell: bash
+        run: |
+          for f in src/*.js public/*.js scripts/*.mjs; do node --check "$f"; done
+      - name: Build static package
+        run: node scripts/build.mjs
+      - name: Validate public static package
+        run: python3 ../../.github/scripts/scan-public-package.py dist
+      - name: Render CI-only Cloudflare config
+        env:
+          CF_WORKER_NAME: cyimagestudio-ci
+          CF_IDENTITY_SERVICE: cyidentity-ci-placeholder
+          CF_CYID_APPLICATION_ID: CYIMAGESTUDIO_CI
+          CF_CYID_WORKSPACE_ID: workspace-ci-placeholder
+          CF_CYWEB_PORTAL_URL: https://portal.example.test/
+          CF_CYIMAGESTUDIO_CUSTOM_DOMAIN: images.example.com
+          CF_TEMPLATE_BUCKET: cyimagestudio-ci-templates
+        run: node scripts/render-wrangler.mjs --output wrangler.ci.generated.jsonc
+      - name: Validate Worker bundle
+        run: npx --yes wrangler@4 deploy --dry-run --config wrangler.ci.generated.jsonc
+      - name: Remove CI-only generated files
+        if: always()
+        run: rm -rf wrangler.ci.generated.jsonc dist
