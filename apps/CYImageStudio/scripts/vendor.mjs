@@ -1,0 +1,17 @@
+// Only pinned public dependencies. Run before Wrangler collects static assets.
+import {mkdir,writeFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+const fonts = 'https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/notosanstc/';
+const zip = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/';
+await mkdir('public/vendor',{recursive:true});
+for (const [name,url] of Object.entries({
+  'tc.ttf':fonts+'NotoSansTC%5Bwght%5D.ttf', 'OFL.txt':fonts+'OFL.txt',
+  'jszip.min.js':zip+'dist/jszip.min.js', 'JSZip-LICENSE.txt':zip+'LICENSE.markdown'
+})) {
+  const res = await fetch(url);
+  if (!res.ok) throw Error(name+' download failed');
+  const bytes = Buffer.from(await res.arrayBuffer());
+  if (name.endsWith('.js') && createHash('sha256').update(bytes).digest('hex') !==
+    'acc7e41455a80765b5fd9c7ee1b8078a6d160bbbca455aeae854de65c947d59e') throw Error('JSZip checksum');
+  await writeFile('public/vendor/'+name,bytes);
+}

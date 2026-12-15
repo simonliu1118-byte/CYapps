@@ -2,13 +2,14 @@
 import argparse
 import base64
 import json
+import csv
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED
 
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 from PIL import Image
 
 MODES = ["layout_1", "layout_1_exclusive", "layout_2_bs", "layout_2_sb", "layout_1_select",
@@ -59,7 +60,7 @@ def migrate(book, output):
                 chunks = [c.value for c in book["設定"][row][1:] if c.value]
                 if not chunks:
                     continue
-                payload = "".join(chunks).partition(",")[-1]
+                payload = "".join(chunks).split(",", 1)[-1]
                 with Image.open(BytesIO(base64.b64decode("".join(payload.split()), validate=True))) as src:
                     image = src.convert("RGBA")
                 if key in BADGES:
@@ -94,9 +95,27 @@ def migrate(book, output):
         root.rename(output)
 
 
+def read_source(path):
+    # GAS stores 45,000 characters per cell, beyond Excel's 32,767 limit.
+    # Write CSV values directly to the worksheet adapter without Excel serialization.
+    path = Path(path)
+    if not path.is_dir():
+        return load_workbook(path, data_only=True)
+    book = Workbook()
+    for title in ("設定", "預設排版", "儲存排版"):
+        sheet = book.create_sheet(title)
+        with (path / (title + ".csv")).open(encoding="utf-8-sig", newline="") as src:
+            for i, row in enumerate(csv.reader(src), 1):
+                for j, value in enumerate(row, 1):
+                    if value:
+                        # openpyxl's public cell setter truncates at the XLSX limit.
+                        sheet.cell(i, j)._value = value
+    return book
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("xlsx")
+    parser.add_argument("source")
     parser.add_argument("output")
     args = parser.parse_args()
-    migrate(load_workbook(args.xlsx, data_only=True), args.output)
+    migrate(read_source(args.source), args.output)

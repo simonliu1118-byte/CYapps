@@ -126,7 +126,7 @@ function withSecurityHeaders(response, cacheControl) {
 
 const noCache = response => withSecurityHeaders(response, 'no-store');
 // Signed-in browsers may keep shared artwork for a while; shared caches (CDN, proxies) must not.
-const privateAsset = response => withSecurityHeaders(response, response.ok ? 'private, max-age=3600' : 'no-store');
+const privateAsset = response => withSecurityHeaders(response, 'no-store');
 
 function redirect(location, extraHeaders = {}) {
   return new Response(null, {

@@ -61,7 +61,7 @@ test('已登入才拿得到共用素材，且不允許共用快取', async () =>
   const cookie = t.identity.cookieFor();
   const manifest = await t.call('GET', '/templates/manifest.json', {cookie});
   assert.equal(manifest.status, 200);
-  assert.equal(manifest.headers.get('cache-control'), 'private, max-age=3600');
+  assert.equal(manifest.headers.get('cache-control'), 'no-store');
   const background = await t.call('GET', '/templates/placeholder/background.svg', {cookie});
   assert.equal(background.status, 200);
   assert.equal((await t.call('POST', '/templates/manifest.json', {cookie})).status, 405);
@@ -107,7 +107,7 @@ test('私有 R2：登入後優先讀 bucket，沒有的檔案退回內建佔位�
   const manifest = await t.call('GET', '/templates/manifest.json', {cookie});
   assert.equal(manifest.status, 200);
   assert.deepEqual((await manifest.json()).templates, [{id: 'real'}]);
-  assert.equal(manifest.headers.get('cache-control'), 'private, max-age=3600');
+  assert.equal(manifest.headers.get('cache-control'), 'no-store');
 
   const badge = await t.call('GET', '/templates/badges/gold.png', {cookie});
   assert.equal(badge.status, 200);

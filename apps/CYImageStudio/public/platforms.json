@@ -1,0 +1,38 @@
+[
+  {
+    "id": "shopee",
+    "name": "蝦皮",
+    "width": 1080,
+    "height": 1080
+  },
+  {
+    "id": "momo",
+    "name": "MO店+",
+    "width": 1000,
+    "height": 1000
+  },
+  {
+    "id": "coupang",
+    "name": "酷澎",
+    "width": null,
+    "height": null
+  },
+  {
+    "id": "ruten",
+    "name": "露天",
+    "width": null,
+    "height": null
+  },
+  {
+    "id": "iopen",
+    "name": "iOPEN",
+    "width": null,
+    "height": null
+  },
+  {
+    "id": "fami",
+    "name": "好賣+",
+    "width": null,
+    "height": null
+  }
+]

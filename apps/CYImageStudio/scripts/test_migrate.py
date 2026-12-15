@@ -1,5 +1,6 @@
 import base64
 import json
+import csv
 import unittest
 from io import BytesIO
 from pathlib import Path
@@ -9,10 +10,17 @@ from zipfile import ZipFile
 from openpyxl import Workbook
 from PIL import Image
 
-from migrate import migrate
+from migrate import migrate, read_source
 
 
 class MigrationTest(unittest.TestCase):
+    def test_long_csv(self):
+        with TemporaryDirectory() as tmp:
+            for name in ("設定", "預設排版", "儲存排版"):
+                with (Path(tmp) / (name + ".csv")).open("w", encoding="utf8", newline="") as f:
+                    csv.writer(f).writerow(["名稱", "x" * 45000, "tail"])
+            self.assertEqual(len(read_source(tmp)["設定"]["B1"].value), 45000)
+
     def test_split_images_and_slots(self):
         book = Workbook()
         settings = book.create_sheet("設定")

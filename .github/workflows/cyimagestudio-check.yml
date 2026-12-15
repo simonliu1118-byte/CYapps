@@ -1,7 +1,6 @@
 name: CYImageStudio Check
 
-# Worker tests need no npm packages (node:test + hand-written fakes), so there is no npm ci or cache.
-# wrangler runs only for the bundle dry-run, through `npx --yes wrangler@4` (no package-lock.json).
+# Browser checks use only generated fixtures and a mock CY ID response.
 
 on:
   pull_request:
@@ -43,6 +42,21 @@ jobs:
         run: node scripts/build.mjs
       - name: Validate public static package
         run: python3 ../../.github/scripts/scan-public-package.py dist
+      - name: Check migration, browser interactions and output sizes
+        run: |
+          python3 -m pip install --disable-pip-version-check openpyxl Pillow
+          python3 -m unittest discover -s scripts -v
+          python3 scripts/fixtures.py
+          npm install --ignore-scripts --no-save --package-lock=false --no-audit --no-fund playwright@1.56.1
+          node scripts/smoke.cjs
+          python3 scripts/fixtures.py check
+      - name: Attach placeholder UI screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: CYImageStudio-preview
+          path: apps/CYImageStudio/artifacts/*.png
+          retention-days: 3
+          if-no-files-found: error
       - name: Render CI-only Cloudflare config
         env:
           CF_WORKER_NAME: cyimagestudio-ci
@@ -54,7 +68,12 @@ jobs:
           CF_TEMPLATE_BUCKET: cyimagestudio-ci-templates
         run: node scripts/render-wrangler.mjs --output wrangler.ci.generated.jsonc
       - name: Validate Worker bundle
-        run: npx --yes wrangler@4 deploy --dry-run --config wrangler.ci.generated.jsonc
+        run: |
+          if ! npx --yes wrangler@4 deploy --dry-run --config wrangler.ci.generated.jsonc > "$RUNNER_TEMP/studio-dry-run.log" 2>&1; then
+            echo "Worker dry-run failed"
+            exit 1
+          fi
+          echo "Worker dry-run passed"
       - name: Remove CI-only generated files
         if: always()
         run: rm -rf wrangler.ci.generated.jsonc dist

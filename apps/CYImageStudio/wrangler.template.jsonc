@@ -5,6 +5,7 @@
   // by hand (README), never by this config.
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "__CF_WORKER_NAME__",
+  "build": {"command": "node scripts/vendor.mjs"},
   "main": "src/index.js",
   "compatibility_date": "2026-09-22",
   "workers_dev": false,

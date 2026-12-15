@@ -1,22 +1,12 @@
 # CYImageStudio TODO
 
-## 要人工做的事
+## V0.2.0 第一期
 
-- 人工建立 R2 私有 bucket、設定 `CF_TEMPLATE_BUCKET` secret、上傳正式素材（步驟見 README「上線前要做的設定」）。
+[工作單及驗收紀錄](docs/work-orders/WO-0.2.0.md) · [素材轉檔](scripts/MIGRATION.md)
 
-## 等使用者決定
-
-- 子網址是否用 `img.chihyuancm.com`、中文顯示名稱。
-- 誰可以用（CY ID 開放給哪些帳號）。
-- 設計文件第十一節其餘決定：規格圖／藝廊圖、平台尺寸、Excel 欄位、去背、GAS 版並行多久。
-
-## 第一期（已取得 Apps Script 原始碼）
-
-- 從 GAS 版轉入素材與 13 種預設版型（首圖 4 模式含 5 套預設值，轉檔見 [操作說明](scripts/MIGRATION.md)）：素材與 `manifest.json` 上傳到 R2 bucket，不進 Git。
-- 編輯器基本功能（拖曳、縮放、旋轉、圖層、復原）。
-- 多平台尺寸輸出、文字自動縮放。
-- 本機儲存（IndexedDB）與備份匯出／匯入。
-
+- 等 Claude Code 審查與 Simon 核准。現階段不合併、不部署。
+- 正式驗收須在私有環境以完整素材及舊版成品做像素比對。未設定的四個平台保持停用。
+- 舊版共用背景與個人存檔需要先確認歸屬再匯入，不自動散發。
 ## 未來改 D1
 
 - layouts、works、assets 三表以 (owner, id) 作主鍵，保留 version、createdAt、updatedAt、payload，assets 另存私有物件鍵與雜湊。圖片位元組留在私有物件儲存。

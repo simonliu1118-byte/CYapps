@@ -18,3 +18,5 @@ wrangler.deploy.jsonc
 *.xlsx
 *.xls
 public/release.json
+
+public/vendor/
