@@ -92,3 +92,15 @@ python scripts/fixtures.py check
 - 只改上列 1–7 項，`BUILD` 改 1，`CHANGELOG.md` 記 V0.2.0 Build 1。
 - 在本工作單「審查紀錄」之前新增「## 完成報告 · V0.2.0 Build 1」一節，逐項說明修改位置與驗證結果；推送到同一分支，PR #705 CI 通過後交 Claude 複審。
 - 仍然不合併、不部署、不動 R2。
+
+### V0.2.0 Build 1（2026-12-15，Claude）
+
+- 結論：**通過**（待 Simon 同意合併）。審查 `67833209..e218d7b5` 的差異，只動了上次列出的 1–7 項；PR head `e218d7b5` 的 CYImageStudio Check（含 smoke 的 CDP 組字段）與 Governance Check 通過；本機 Node 16/16 通過。
+- 逐項確認：
+  1. 中文輸入：`oninput`（非組字）與 `compositionend` 共用 `commitText`，限寬一併套用。以上次重現問題的同一支腳本（先打 `a`，CDP 組字輸入「商品」，切換分頁再切回）實測，修正前只剩「a」，修正後保留「a商品」。Firefox 在 `compositionend` 後另送一次非組字 `input`，兩次寫入結果相同，不影響。
+  2. 上線順序：README 第 4 步與 `MIGRATION.md` 一致，「轉檔 → 先圖片後 `studio/manifest.json` → 才部署」，並註明根目錄舊檔確認後可自行刪除。
+  3. 字型：審查者自行下載固定 commit 的 `NotoSansTC[wght].ttf`，11,941,968 bytes、SHA-256 `864727d2…46bd44f`，與 `vendor.mjs` 一致。
+  4. 部署輸出：改回 sed 遮蔽 `env.X` 值並加 `pipefail`，失敗時看得到原因。另查 2026-12-15 V0.1.0 正式部署日誌，`workers_dev: false` 下 wrangler 不輸出 workers.dev 網址，拿掉子網域遮蔽步驟不會外洩；主機名稱改為 secret 後也會被遮蔽。
+  5–7：README 網址、TODO「等使用者決定」、舊佔位檔與對應測試均已處理。
+- 小地方（不需返修）：`tests/worker.test.js` 的 fake bucket 第一行多一個空白縮排；測試名稱仍寫「退回內建佔位檔」。
+- 合併後上線前提醒：先依 README 第 4 步把 `studio/` 上傳到 R2，並新增 Environment secret `CF_CYIMAGESTUDIO_CUSTOM_DOMAIN`，兩者完成後才部署。`BUILD` 為 1，正式發布前依 `REPOSITORY_RULES.md` §6 由 Simon 決定版本身分。
