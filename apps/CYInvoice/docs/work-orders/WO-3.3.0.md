@@ -1,6 +1,6 @@
 # WO-3.3.0 上傳問題分類與跨機顯示、結果不明由雲端查明重開、自動訂單編號撞號換號、狀態列「檢查更新」
 
-- 狀態：Build 1 已合併（[#702](https://github.com/simonliu1118-byte/CYapps/pull/702)），Build 2 執行中
+- 狀態：Build 1 已合併（[#702](https://github.com/simonliu1118-byte/CYapps/pull/702)）；Build 2（[#703](https://github.com/simonliu1118-byte/CYapps/pull/703)）**需修正**，修正後為 3.2.9 Build 3
 - 分支：`cyinvoice/v3.3.0-build2`，從 main 31eea54 開出。PR：[Build 2 #703](https://github.com/simonliu1118-byte/CYapps/pull/703)（Draft）。
 - 版本（使用者 2026-12-15 定案）：工程版一律為 `VERSION` **3.2.9**，`BUILD` 從 1 起、每次返修 +1；本單全部完成並經審查驗收後，才由審查者改為正式版 `VERSION` 3.3.0、`BUILD` 0 發行。執行者不得把工程包標成 3.3.0。Cloud 0.9.20、schema 25（migration `0025_*`，升級 marker `24:25`）
 - 依據：`apps/CYInvoice/PROJECT_RULES.md`（§4：光貿 API 行為一律以官方文件與錯誤代碼表為準）；光貿 [API 文件](https://invoice.amego.tw/api_doc/)、[錯誤代碼表](https://invoice.amego.tw/info_detail?mid=71)；[V3.2 計畫](../V3_2_IMPLEMENTATION_PLAN.md)（光貿回覆代碼為唯一權威、同號重送 120 秒規則、Cloud 直接送光貿的作廢流程）；[TODO V3.3](../TODO.md#v33)
@@ -204,4 +204,19 @@
   - 結果不明的訂單再次開立改為擋下並提示由同步查明，不再於開立當下另送。
   - 「請回報程式維修」與「光貿帳號設定錯誤」不顯示「標記已解決」。
 - 審查者直接修正的小項目：§6 要求的「同步後預覽更新」WinForms 啟動自測未加，審查者補上 `InvoiceEntryControl.VerifySmokeAutomaticOrderRefresh`（加入一筆同號紀錄後重新整理，預覽須跳到下一號，結束後刪除該筆），由 `MainForm` 啟動自測呼叫。
+
+### V3.2.9 Build 2（2026-12-15，Claude）
+
+- 結論：**需修正**（修正版為 `BUILD` 3，沿用 #703 或新分支皆可）。PR head 5051694 的 Windows Build、Cloud Check、部署模擬、Governance 通過；本機 Cloud `tsc`／`npm test`、Core 87/87、Sync 38/38、VoidWorkflow 56/56、Cloud client 通過。範圍、加密保存原請求、整份取代程式維修清單、claim 防重複、3040171 只查不送等設計正確。
+- 依據（光貿官方文件）：`invoice_query` 參數說明「以發票日期為主，只能查詢 180 天內的發票」，錯誤代碼 51「該發票超過查詢期限」；31～34 為參數錯誤。V2 起本程式以「只同步與保留本期＋上一期」（`InvoiceAutomaticSyncService.TwoPeriodRangeStart`、`InvoiceRetentionService.Prune`）確保不查超過 180 天的發票，新流程須遵守同一界線。
+
+必修（依嚴重度）：
+
+1. **雲端查到發票但內容不符會無限輪詢**（`cloud/src/invoice-sync-issues.ts` `resumeUnknownIssues`）：`query.code===0` 但不是單筆、訂單編號或 `TotalAmount` 不符時只 `continue`，每 60 秒再查光貿一次且永不結案。改為停止排程（`next_check` 設為 NULL）、狀態列為程式維修（各台顯示「請回報程式維修」），不再查詢或送出；由維修者處理後移除該列。
+2. **雲端遇永久性查詢代碼會無限輪詢**（同檔）：`invoice_query` 回 51（超過 180 天查詢期限）或 31～34（參數錯誤）時目前 `continue`，每 60 秒重查。比照第 1 點停止並列程式維修。只有 10、18、21（暫時性）與網路／讀不出回覆才下輪再查。
+3. **解密或解析原請求失敗會中斷整輪**（同檔）：`decryptCompanyBusinessData`／`JSON.parse` 在 `try` 之外，例外會讓同輪其餘列都不處理，且該列每 60 秒重複。移入錯誤處理，失敗時比照第 1 點列程式維修。
+4. **桌面原機查詢也要遵守 180 天界線**（`src/CYInvoice.Core/InvoiceSyncService.cs` 結果不明迴圈，Build 1 起）：結果不明紀錄查詢回 51 時目前落入一般錯誤，記成 `query_failed`；該問題又讓紀錄不被保留期清除，之後每次同步都再查。改為：51 列「請回報程式維修」（`reconciliation_failed`），且不再查詢該筆。另外把 `pending_f0401` 納入 `InvoiceRetentionService.HasActiveWorkMetadata`，未結案的結果不明紀錄不會在兩期保留期清除時遺失原請求。
+5. **說明或還原 `cloud/wrangler.jsonc` 的 `SCHEMA_VERSION` 21→25**：不在本單範圍；正式部署的 schema 由部署流程的 `schema_upgrade` 決定。若非必要請還原；若必要，在完成報告說明原因。
+
+每項只補 1 個對應測試（雲端 1～3 可共用一個測試案例組；桌面 4 一個 Sync 測試）。不加其他防護或開關。
 
