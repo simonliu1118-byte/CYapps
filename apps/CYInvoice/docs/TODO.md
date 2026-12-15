@@ -1,12 +1,12 @@
 # CYInvoice 待辦與驗證
 
-更新日期：2026-12-15（Asia/Taipei）。正式版 **V3.2.0**（2026-12-11 發行，[正式 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v3.2.0)）；原 Worker **Cloud 0.9.18**，正式 D1 schema 24（migration 0001～0024 已全部套用）。V3.0 起只支援 Local／CYID Cloud；本公司已使用 CYID，舊帳號已退役。版本歷史見 [CHANGELOG](../CHANGELOG.md)，部署與維護證據見 [MCP 交接](V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)，流程契約見 [V3.2 計畫](V3_2_IMPLEMENTATION_PLAN.md)。
+更新日期：2026-12-16（Asia/Taipei）。正式版 **V3.2.0**（2026-12-11 發行，[正式 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v3.2.0)）；原 Worker **Cloud 0.9.18**，正式 D1 schema 24（migration 0001～0024 已全部套用）。V3.0 起只支援 Local／CYID Cloud；本公司已使用 CYID，舊帳號已退役。版本歷史見 [CHANGELOG](../CHANGELOG.md)，部署與維護證據見 [MCP 交接](V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)，流程契約見 [V3.2 計畫](V3_2_IMPLEMENTATION_PLAN.md)。
 
 本檔只列尚未完成的事；已完成項目不留在此，歷史由 CHANGELOG 與 git 保存。
 
 ## 現行待辦
 
-V3.2.9 Build 1 已完成桌面端實作，待審查。正式版與線上環境維持原狀。
+V3.2.9 Build 1 已合併，Build 3 已依 Build 2 審查修正，待複審。正式版與線上環境維持原狀。
 
 - 維運核對：先前為部署建立的 temporary Workers Admin 權限是否已回收（需使用者在 Cloudflare 帳號確認）。
 
@@ -19,9 +19,9 @@ V3.2.9 Build 1 已完成桌面端實作，待審查。正式版與線上環境�
 
 ## V3.3
 
-工作單：[WO-3.3.0](work-orders/WO-3.3.0.md)。Build 1 待驗收原機查明、維修分類、自動編號及手動檢查更新。審查合併後才開始 Build 2。
+工作單：[WO-3.3.0](work-orders/WO-3.3.0.md)。Build 1 已合併（#702），Build 3 等待 [#703](https://github.com/simonliu1118-byte/CYapps/pull/703) 複審。
 
-- Build 2 處理雲端模式的結果不明移交、原機離線後由 Cloud 查明、未結案及維修問題跨機顯示。Cloud 0.9.20、schema 25 及維護流程均留到該階段。
+- 待授權後依 [MCP 交接](V3_2_C_CLOUDFLARE_MCP_HANDOFF.md) 維護 Cloud 0.9.20、schema 25。再驗收原機離線後由其他電腦同步帶動查明，以及維修項目的跨機顯示與清除。
 - 兩階段驗收通過後由審查者處理 V3.3.0 正式版。
 
 ## 後續版本候選／保留需求

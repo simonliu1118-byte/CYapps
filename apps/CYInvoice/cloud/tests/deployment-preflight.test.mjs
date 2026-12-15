@@ -12,7 +12,7 @@ assert.ok(Number(/LIMIT (\d+)$/.exec(migrationHistorySql)[1]) > fs.readdirSync('
 const sourceVersion=JSON.parse(fs.readFileSync('package.json','utf8')).version;
 const activeId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const workflow = fs.readFileSync('../../../.github/workflows/cyinvoice-cloud-dev-deploy.yml','utf8');
-assert.ok(workflow.includes("options: ['none', '18:19', '19:20', '20:21', '21:22', '22:23', '23:24']"));
+assert.ok(workflow.includes("options: ['none', '18:19', '19:20', '20:21', '21:22', '22:23', '23:24', '24:25']"));
 // Staged schema rollout: pause allowances, apply the reviewed SQL, raise the marker, re-enable.
 assert.ok(workflow.includes("options: ['none', 'disable', 'enable']"));
 assert.ok(workflow.includes("CYINVOICE_ALLOWANCE_ACTIVATION: ${{ github.event_name == 'workflow_dispatch' && inputs.allowance_activation != 'none' && inputs.allowance_activation || '' }}"));
@@ -500,6 +500,7 @@ for(const scenario of ['success','unapproved-mode','missing-preparation','change
 
 // Run the actual CLI orchestration against synthetic Cloudflare HTTP responses.
 const deploymentConfig = JSON.parse(fs.readFileSync('wrangler.jsonc', 'utf8'));
+assert.equal(deploymentConfig.vars.SCHEMA_VERSION, '21', 'schema rollout must not advance the Wrangler template');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cyinvoice-deployment-test-'));
 const generatedPath = path.resolve('wrangler.deploy.generated.jsonc');
 const priorGenerated = fs.existsSync(generatedPath) ? fs.readFileSync(generatedPath) : null;
@@ -575,7 +576,7 @@ try {
   assert.equal(generated.d1_databases[0].database_id, currentDatabase);
   assert.equal(generated.vars.CYID_ENABLED, 'false');
   assert.equal(generated.vars.CUSTOM_POLICY, 'preserve-synthetic-policy');
-  assert.equal(generated.vars.SCHEMA_VERSION, '21');
+  assert.equal(generated.vars.SCHEMA_VERSION, deploymentConfig.vars.SCHEMA_VERSION);
   assert.equal(generated.services[1].entrypoint, 'ConsumerAuthoritySync');
   await assert.rejects(main('before',statePath,{...env,...preparation,CYINVOICE_DEPLOYMENT_MODE:'prepare-cyid'}),/MIGRATION_NOT_COMPLETE/);
   // POSIX mode bits are enforced on the deployment's Linux runner. Windows
@@ -840,7 +841,7 @@ assert.throws(()=>resolveSchemaUpgrade(withdrawalSettings,withdrawalCanonical,wi
  assert.equal(applyAllowanceActivation({},old,'enable').vars.ALLOWANCE_MANUAL_REVIEW_ENABLED,'false');
 }
 
-assert.equal(withdrawalCanonical.length,24);
+assert.equal(withdrawalCanonical.length,25);
 assert.equal(withdrawalCanonical[23],'0024_allowance_approved_outcomes.sql');
 assert.deepEqual(resolveSchemaUpgrade(withdrawalSettings,withdrawalCanonical,withdrawalCanonical.slice(0,23),'deploy','22:23'),{from:'22',to:'23',migration:'0023_allowance_return_decision.sql'});
 assert.throws(()=>resolveSchemaUpgrade(withdrawalSettings,withdrawalCanonical,withdrawalCanonical.slice(0,22),'deploy','22:23'),/MIGRATION_NOT_COMPLETE/);
@@ -848,21 +849,26 @@ assert.throws(()=>resolveSchemaUpgrade(withdrawalSettings,withdrawalCanonical,wi
 {
  const s23=structuredClone(withdrawalSettings);
  s23.bindings.find(b=>b.name==='SCHEMA_VERSION').text='23';
- assert.deepEqual(resolveSchemaUpgrade(s23,withdrawalCanonical,withdrawalCanonical,'deploy','23:24'),{from:'23',to:'24',migration:'0024_allowance_approved_outcomes.sql'});
+ assert.deepEqual(resolveSchemaUpgrade(s23,withdrawalCanonical,withdrawalCanonical.slice(0,24),'deploy','23:24'),{from:'23',to:'24',migration:'0024_allowance_approved_outcomes.sql'});
  assert.throws(()=>resolveSchemaUpgrade(s23,withdrawalCanonical,withdrawalCanonical.slice(0,23),'deploy','23:24'),/MIGRATION_NOT_COMPLETE/);
  assert.throws(()=>resolveSchemaUpgrade(withdrawalSettings,withdrawalCanonical,withdrawalCanonical,'deploy','23:24'),/SCHEMA_UPGRADE_SOURCE_INVALID/);
  assert.throws(()=>resolveSchemaUpgrade(s23,withdrawalCanonical,withdrawalCanonical,'deploy','22:23'),/SCHEMA_UPGRADE_SOURCE_INVALID/);
  const flagOn=structuredClone(s23);flagOn.bindings.push({name:'ALLOWANCE_API_ENABLED',type:'plain_text',text:'true'});
- assert.throws(()=>resolveSchemaUpgrade(flagOn,withdrawalCanonical,withdrawalCanonical,'deploy','23:24'),/ALLOWANCE_FLAGS_MUST_BE_OFF/);
- // 0024 is a reviewed pending suffix only at the canonical tail.
- assert.deepEqual(checkMigrations(withdrawalCanonical.slice(0,23),withdrawalCanonical),['0024_allowance_approved_outcomes.sql']);
+ assert.throws(()=>resolveSchemaUpgrade(flagOn,withdrawalCanonical,withdrawalCanonical.slice(0,24),'deploy','23:24'),/ALLOWANCE_FLAGS_MUST_BE_OFF/);
+ const s24=structuredClone(s23);
+ s24.bindings.find(b=>b.name==='SCHEMA_VERSION').text='24';
+ assert.deepEqual(resolveSchemaUpgrade(s24,withdrawalCanonical,withdrawalCanonical,'deploy','24:25'),{from:'24',to:'25',migration:'0025_invoice_sync_issues.sql'});
+ assert.throws(()=>resolveSchemaUpgrade(s24,withdrawalCanonical,withdrawalCanonical.slice(0,24),'deploy','24:25'),/MIGRATION_NOT_COMPLETE/);
+ assert.throws(()=>resolveSchemaUpgrade(s23,withdrawalCanonical,withdrawalCanonical,'deploy','24:25'),/SCHEMA_UPGRADE_SOURCE_INVALID/);
+ assert.deepEqual(checkMigrations(withdrawalCanonical.slice(0,24),withdrawalCanonical),['0025_invoice_sync_issues.sql']);
+ assert.deepEqual(checkMigrations(withdrawalCanonical.slice(0,23),withdrawalCanonical),['0024_allowance_approved_outcomes.sql','0025_invoice_sync_issues.sql']);
  assert.deepEqual(checkMigrations(withdrawalCanonical,withdrawalCanonical,true),[]);
 }
 
 // Pause uses only the current exact prefix; restoring after schema23 preserves all other bindings.
 {
  const canonical=fs.readdirSync('migrations').filter(n=>/^\d{4}_.*\.sql$/.test(n)).sort();
- for(const schema of ['22','23','24']) {
+ for(const schema of ['22','23','24','25']) {
   const settings={bindings:[{name:'CYID_ENABLED',type:'plain_text',text:'true'},
    {name:'SCHEMA_VERSION',type:'plain_text',text:schema},{name:'COMPANY_SETTINGS_ENABLED',type:'plain_text',text:'true'},
    {name:'COMPANY_SETTINGS_KEY_HEX',type:'secret_text'},{name:'CUSTOM_POLICY',type:'plain_text',text:'keep'},

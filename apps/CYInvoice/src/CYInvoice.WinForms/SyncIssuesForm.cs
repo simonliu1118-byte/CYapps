@@ -285,7 +285,8 @@ internal sealed class SyncIssuesForm : Form
                 var identity = cloudAllowance ? CloudInvoiceIdentity(issue, pendingRecords.GetValueOrDefault(issue.OrderId), invoiceRecords) : (issue.InvoiceNumber, issue.OrderId);
                 row.SubItems.Add(identity.Item1.Length == 0 ? "尚未取得" : identity.Item1);
                 row.SubItems.Add(identity.Item2.Length == 0 ? "尚未取得" : identity.Item2);
-                var summary = InvoiceSyncIssueTypes.RequiresRepair(issue.IssueType) ? "請回報程式維修" : issue.Message;
+                var summary = issue.SourceComputer ?? (InvoiceSyncIssueTypes.RequiresRepair(issue.IssueType)
+                    ? Environment.MachineName : issue.Message);
                 if (processing && IsCloudInvoiceVoid(issue))
                 {
                     var projection = issueStore.CloudProjection(accountKey, issue.OrderId, "invoice_void");
@@ -641,6 +642,21 @@ internal sealed class SyncIssuesForm : Form
             return;
         }
         if (SelectedIssue() is not { } issue) return;
+        if (issue.SourceComputer is { } computer)
+        {
+            var fields = new List<KeyValuePair<string,string>>
+            {
+                new("問題類型", DisplayType(issue.IssueType)), new("發生電腦", computer),
+                new("發票號碼", issue.InvoiceNumber), new("訂單編號", issue.OrderId),
+                new("時間", issue.CreatedUtc.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss")),
+                new("處理狀態", issue.Message),
+            };
+            if (InvoiceSyncIssueTypes.RequiresRepair(issue.IssueType))
+                fields.Add(new("處理方式", "請回報程式維修，提供此畫面與發生的電腦名稱"));
+            using var shared = new ManualReviewDetailForm("上傳問題", fields);
+            shared.ShowDialog(this);
+            return;
+        }
         if (IsCloudInvoiceVoid(issue)) { await ShowCloudInvoiceVoidAsync(issue); return; }
         var needsManager = NeedsManagerApproval(issue) || IssueState(issue) is "人工確認" or "等待確認" or "可結案";
         if(RequiresReturnAcknowledgement(issue)) { await ShowReturnAcknowledgementAsync(issue); return; }
@@ -1837,6 +1853,7 @@ internal sealed class SyncIssuesForm : Form
         }
         if (issue.ResolvedUtc is not null)
             return IsAllowanceManualReview(issue) || IsAllowanceVoidManualReview(issue) ? "已人工處理" : "已解決";
+        if (issue.SourceComputer is not null) return issue.Message;
         if (InvoiceSyncIssueTypes.RequiresRepair(issue.IssueType)) return "請回報程式維修";
         if (issue.IssueType == InvoiceSyncIssueTypes.AccountError) return "請檢查帳號設定";
         if (processing && NeedsManagerApproval(issue)) return "待主管核准";
@@ -2069,6 +2086,7 @@ internal sealed class SyncIssuesForm : Form
         InvoiceSyncIssueTypes.InvoiceListFailed => "發票清單查詢失敗",
         InvoiceSyncIssueTypes.AllowanceLimitExceeded => "折讓每日查詢超限",
         InvoiceSyncIssueTypes.QueryFailed => "發票回查失敗",
+        "unknown_issue" => "開立結果不明",
         InvoiceSyncIssueTypes.AccountError => "光貿帳號設定錯誤",
         InvoiceSyncIssueTypes.RemoteNotFound => "光貿查無發票",
         InvoiceSyncIssueTypes.UnknownRemoteNotFound => "結果不明且光貿查無",

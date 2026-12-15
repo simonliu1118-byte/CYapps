@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using CYInvoice.Core.Amego;
 using Microsoft.Data.Sqlite;
 
@@ -139,6 +140,68 @@ public sealed class InvoiceStore
         }
     }
 
+    internal JsonArray UnknownReports(string environment, string seller)
+    {
+        using var db = Open(SqliteOpenMode.ReadOnly);
+        using var command = db.CreateCommand();
+        command.CommandText = """
+            SELECT record_id, api_order_id, json_extract(extra_json, '$.pending_f0401')
+            FROM invoices WHERE seller_invoice=$seller AND environment=$environment AND invoice_number=''
+              AND invoice_state=$unknown AND CASE WHEN json_valid(extra_json)
+                THEN json_extract(extra_json,'$.pending_f0401.Request') IS NOT NULL
+                 AND json_extract(extra_json,'$.invoice_query_expired') IS NULL
+                 AND COALESCE(json_extract(extra_json,'$.pending_f0401.CloudState'),'') NOT IN ('opened','repair') END
+            ORDER BY local_id LIMIT 100
+            """;
+        command.Parameters.AddWithValue("$seller", seller);
+        command.Parameters.AddWithValue("$environment", environment);
+        command.Parameters.AddWithValue("$unknown", InvoiceStates.Unknown);
+        using var rows = command.ExecuteReader();
+        var attempts = new JsonArray();
+        while (rows.Read())
+        {
+            using var doc = JsonDocument.Parse(rows.GetString(2));
+            var pending = doc.RootElement;
+            var report = new JsonObject { ["id"] = rows.GetString(0), ["orderId"] = rows.GetString(1) };
+            if (!pending.TryGetProperty("CloudState", out _))
+            {
+                report["seller"] = seller;
+                report["sent"] = pending.GetProperty("Sent").GetDateTimeOffset().ToUnixTimeMilliseconds();
+                report["queryOnly"] = pending.GetProperty("QueryOnly").GetBoolean();
+                report["data"] = pending.GetProperty("Request").GetRawText();
+            }
+            attempts.Add(report);
+        }
+        return attempts;
+    }
+
+    internal void ApplyUnknownOutcome(string environment, string seller, JsonElement item)
+    {
+        var state = item.GetProperty("state").GetString();
+        using var db = Open(SqliteOpenMode.ReadWrite);
+        using var command = db.CreateCommand();
+        command.CommandText = """
+            UPDATE invoices SET
+              invoice_state=CASE WHEN $state='failed' THEN $failed ELSE invoice_state END,
+              error_message=CASE WHEN $state='failed' THEN $message ELSE error_message END,
+              extra_json=CASE WHEN $state='failed' THEN json_remove(extra_json,'$.pending_f0401')
+                ELSE json_set(extra_json,'$.pending_f0401.CloudState',$state) END
+            WHERE seller_invoice=$seller AND environment=$environment AND invoice_number=''
+              AND record_id=$id AND api_order_id=$order AND invoice_state=$unknown
+              AND json_extract(extra_json,'$.pending_f0401.CloudState') IS NOT $state
+            """;
+        command.Parameters.AddWithValue("$id", item.GetProperty("id").GetString());
+        command.Parameters.AddWithValue("$order", item.GetProperty("orderId").GetString());
+        command.Parameters.AddWithValue("$seller", seller);
+        command.Parameters.AddWithValue("$environment", environment);
+        command.Parameters.AddWithValue("$unknown", InvoiceStates.Unknown);
+        command.Parameters.AddWithValue("$failed", InvoiceStates.Failed);
+        command.Parameters.AddWithValue("$state", state);
+        command.Parameters.AddWithValue("$message", state == "failed"
+            ? $"光貿回覆 {item.GetProperty("code")}：{item.GetProperty("reason")}" : "");
+        command.ExecuteNonQuery();
+    }
+
     // Reserve the send time before I/O so overlapping syncs and restarts share the same cooldown.
     internal bool ReserveIssueRetry(string id, DateTimeOffset previous, DateTimeOffset sent)
     {
@@ -148,6 +211,7 @@ public sealed class InvoiceStore
         command.CommandText = """
             UPDATE invoices SET extra_json = json_set(extra_json, '$.pending_f0401.Sent', $sent)
             WHERE record_id = $id AND invoice_state = $unknown
+              AND json_extract(extra_json, '$.pending_f0401.CloudState') IS NULL
               AND json_extract(extra_json, '$.pending_f0401.QueryOnly') = 0
               AND json_extract(extra_json, '$.pending_f0401.Sent') = $previous;
             """;

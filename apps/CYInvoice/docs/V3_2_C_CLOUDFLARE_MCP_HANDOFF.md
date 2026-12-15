@@ -1,6 +1,6 @@
 # 本機部署交接：介面測試執行位置（2026-11-25使用者指示）
 
-V3.2.9 Build 1 僅更新桌面端，由原開票電腦查明結果，不需部署或 migration。Cloud 0.9.20 與 schema 25 尚未實作，留待 WO-3.3.0 Build 2。
+V3.2.9 Build 3 已完成工程實作，本批未接觸正式資源。
 
 - 後續部署及發行，不得在使用者電腦執行會反覆開啟／關閉視窗的自動測試，包括 WinForms `--startup-smoke-test`、封裝後啟動測試，以及會開啟主畫面、折讓詳情、設定、登入或預覽視窗的測試；不能因修改版號或最後驗證而再於本機重跑。
 - 上述測試交由 GitHub Actions 的 Windows runner 執行，沿既有 Windows Build／Stable Release workflow 保留必要檢查；不能為避免本機閃窗而刪除、略過測試，或把未執行寫成通過。
@@ -9,7 +9,18 @@ V3.2.9 Build 1 僅更新桌面端，由原開票電腦查明結果，不需部�
 
 以下歷史完成紀錄中的本機開窗測試是過往事實，不是後續部署的操作指令。
 
-## 待授權維護：Cloud 0.9.19（V3.2.1，無 schema 變更）
+## 待授權維護：Cloud 0.9.20＋schema 25
+
+本段為後續計畫，尚未執行。先確認授權、來源與 CI、共用額度、原 Worker 不可變版本與綁定、原業務 D1 0001～0024 及 marker 24，取得可還原的私有備份與回復證據。保留原 CYID、公司設定及 Secrets，不操作 CYID D1。不要讓 Build 1 與 Build 2 同時處理同一筆結果不明訂單。
+
+1. 原部署 workflow 執行 deploy，allowance_activation=disable，schema_upgrade=none。回讀仍是 marker 24 且送出旗標皆關閉。
+2. 維護者透過本機 Cloudflare MCP 在原業務 D1 僅套用一次 0025_invoice_sync_issues.sql，核對 migration 紀錄、兩張表、到期與未結案索引及外鍵。
+3. DB 後驗通過才 deploy，schema_upgrade=24:25，allowance_activation=none。確認 Cloud 0.9.20、marker 25、原綁定與關閉狀態。
+4. deploy，allowance_activation=enable，schema_upgrade=none。核對正常三旗標開啟、舊人工旗標關閉、原公司設定與綁定未變。前後驗不發真交易。
+
+若有差異即停止，保留關閉狀態及復原證據。回退前先盤點未結案雲端案件，避免舊桌面重送。以下 0.9.19 為前版歷史，勿作為本批操作步驟。
+
+## 歷史計畫：Cloud 0.9.19（V3.2.1，無 schema 變更）
 
 V3.2.1 依光貿官方文件修正雲端兩處：發票作廢判斷補 B2B `A0501`（`amego-invoice-query.ts`、`amego-invoice-void.ts`）、折讓單號允許連字號。schema 仍 24，不需 migration；部署只需 `deploy`（`schema_upgrade=none`、`allowance_activation=none`）。部署、合併、發行只在使用者明確指示後進行。
 
