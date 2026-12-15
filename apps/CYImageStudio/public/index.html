@@ -8,28 +8,49 @@
   <title>商品圖套版工具</title>
   <link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="apple-touch-icon" href="/icon-256.png">
   <link rel="stylesheet" href="/styles.css">
+  <script src="/vendor/jszip.min.js" defer></script>
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand"><img src="/icon.svg" alt=""><span>商品圖套版工具</span></div>
-    <div class="account">
-      <span id="who"></span>
-      <form method="post" action="/api/auth/logout"><button type="submit" class="link">登出</button></form>
+<div class="app-shell">
+  <aside class="nav">
+    <div class="brand"><img class="brand-mark" src="/icon.svg" alt=""><div><strong class="brand-name">商品圖套版工具</strong><span class="brand-sub">CYImageStudio</span></div></div>
+    <nav id="tabs" class="nav-group" aria-label="圖片類型"></nav>
+    <div class="nav-group"><span class="nav-label">個人工作區</span>
+      <button class="nav-item" id="slots">排版存檔</button><button class="nav-item" id="works">作品紀錄</button>
+      <button class="nav-item" id="batch">批次出圖</button><button class="nav-item" id="backup">備份與還原</button>
     </div>
-  </header>
-  <main class="workbench">
-    <section class="panel controls" aria-label="設定">
-      <label>版型<select id="template"></select></label>
-      <label>平台尺寸<select id="platform"></select></label>
-      <label>主標題<input id="title" type="text" maxlength="40" placeholder="例如：綠薰舒用"></label>
-      <label>副標題<input id="subtitle" type="text" maxlength="60"></label>
-      <button id="download" type="button" class="primary">下載 PNG</button>
-      <p id="status" class="status" role="status"></p>
-    </section>
-    <section class="panel preview" aria-label="預覽">
-      <canvas id="canvas" width="1080" height="1080"></canvas>
-    </section>
+    <small>個人資料儲存在此瀏覽器</small>
+  </aside>
+  <main class="workspace">
+    <header class="topbar"><h1 id="heading">首圖</h1><span class="topbar-end" id="who"></span>
+      <form method="post" action="/api/auth/logout"><button class="btn quiet">登出</button></form>
+    </header>
+    <div id="status" role="status">正在載入素材及字型…</div>
+    <div class="editor" id="editor" hidden>
+      <section class="panel controls">
+        <div class="row"><h2>版面設定</h2><button class="btn small" id="reset">重置預設排版</button></div>
+        <div id="modes" class="grid"></div><div id="options" class="row"></div>
+        <div class="grid">
+          <button class="btn" id="bg">選擇背景</button>
+          <label class="btn">加入商品照<input id="photo" type="file" accept="image/png,image/jpeg" multiple hidden></label>
+        </div>
+        <h2>圖文內容</h2><div id="fields"></div>
+      </section>
+      <section class="panel preview">
+        <div class="row"><h2>畫布預覽</h2>
+          <button class="btn small" id="undo">復原</button><button class="btn small" id="redo">重做</button>
+          <button class="btn small" id="lock">鎖定排版</button>
+          <button class="btn" id="save">儲存作品</button><button class="btn primary" id="export">下載圖片</button>
+        </div>
+        <div class="stage" id="stage"><canvas id="canvas" width="1080" height="1080" tabindex="0" aria-label="可拖曳調整物件或放入商品照片"></canvas></div>
+        <div class="row"><small id="hint">拖入商品照，選取物件後可拖曳、用方向鍵微調或按住 Alt 暫停吸附。</small>
+          <label>預覽尺寸 <select id="platform"></select></label><label>檢視 <select id="zoom"><option value="1">符合畫面</option><option value="1.5">150%</option><option value="2">200%</option></select></label></div>
+        <div class="row"><label>圖層 <select id="layers"></select></label><div id="actions" class="row"></div></div>
+        <div class="row" id="tools"></div>
+      </section>
+    </div>
   </main>
-</body>
-</html>
+</div>
+<dialog id="modal"><div class="row"><h2 id="modalTitle"></h2><button class="btn" id="close">關閉</button></div><div id="body"></div></dialog>
+</body></html>

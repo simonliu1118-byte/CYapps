@@ -5,17 +5,9 @@ import path from 'node:path';
 import {PUBLIC_DIR} from './support/env.js';
 import {fitFontSize} from '../public/compose.js';
 
-test('版型清單：每個版型的底圖都在 public/templates 底下且存在', () => {
-  const manifest = JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, 'templates/manifest.json'), 'utf8'));
-  assert(manifest.platforms.length > 0);
-  for (const platform of manifest.platforms) assert(platform.width > 0 && platform.height > 0, platform.id);
-  const ids = new Set();
-  for (const template of manifest.templates) {
-    assert(!ids.has(template.id), `duplicate ${template.id}`);
-    ids.add(template.id);
-    assert(template.background.startsWith('/templates/'), template.id);
-    assert(fs.existsSync(path.join(PUBLIC_DIR, template.background)), template.background);
-  }
+test('新版內建清單只提供空白版型與素材集合', () => {
+  const pathName=path.join(PUBLIC_DIR, 'templates/studio/manifest.json');
+  assert.deepEqual(JSON.parse(fs.readFileSync(pathName, 'utf8')), {version:1,assets:[],layouts:[]});
 });
 
 test('文字自動縮小到放得進寬度', () => {

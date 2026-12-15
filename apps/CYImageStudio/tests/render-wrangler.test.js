@@ -5,11 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {renderWrangler} from '../scripts/render-wrangler.mjs';
 
-const VALID = {
-  CF_WORKER_NAME: 'cyimagestudio-ci', CF_IDENTITY_SERVICE: 'cyidentity-ci', CF_CYID_APPLICATION_ID: 'CYIMAGESTUDIO_CI',
-  CF_CYID_WORKSPACE_ID: 'workspace-ci', CF_CYWEB_PORTAL_URL: 'https://portal.example.test/',
-  CF_CYIMAGESTUDIO_CUSTOM_DOMAIN: 'images.example.com', CF_TEMPLATE_BUCKET: 'cyimagestudio-ci-templates'
-};
+import {VALID} from './support/ci-config.js';
 
 test('部署設定：替換所有佔位值，只有素材用的 R2 bucket（沒有 D1／KV），素材路徑由 Worker 先檢查登入', () => {
   const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cyis-')), 'wrangler.jsonc');
