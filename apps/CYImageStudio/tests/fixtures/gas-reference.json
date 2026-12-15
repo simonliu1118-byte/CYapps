@@ -1,0 +1,745 @@
+{
+ "about": "舊版（Google Apps Script 版）各圖類預設版面的元素位置，作為 V0.3.0 成品比對基準。由審查者 2026-12-16 以使用者提供的舊版 script.html 繪製函式（createInitialElements、createOrangeBoxGroup、createOrangeBoxGroupNoTail、createWarningNotesGroup、createSpecElements、createGalleryElements、createGalleryContentGroup、applyHardcodedLayout、applyGalleryHardcodedLayout）＋ fabric.js 5.3.0 在 Chromium 量得。",
+ "fabric": "5.3.0",
+ "font": "Noto Sans TC 可變字型（public/vendor/tc.ttf，11,941,968 bytes，SHA-256 864727d210d54f2537bbe23b3a839436c3992af72de9322af5270897246bd44f）",
+ "canvas": {
+  "width": 1080,
+  "height": 1080
+ },
+ "texts": "各欄位用舊版的預設輸入值（V0.3.0 的 placeholder）：首圖 主標題1／主標題2／這行文字最多15個字含標點符號／第三賣點｜第四賣點｜第二賣點｜第一賣點；規格圖 規格名稱／長XXcm x 寬XXcm x 高XXcm／適用於XXXX，如果沒有就是最重要參數／蝦皮店到店/超商取貨最多X包；藝廊圖 主標題第一行／主標題第二行／副標題第一行／副標題第二行／標題文字＋內文第一～三行（靠左）／備註文字。",
+ "fields": {
+  "object": "fabric getBoundingRect(true, true)：物件外框（含縮放、原點）",
+  "ink": "單獨畫該元素時 alpha>127 的像素範圍（含 right／bottom 像素）"
+ },
+ "tolerance_px": 1,
+ "elements": {
+  "layout_1": {
+   "title1": {
+    "object": {
+     "left": 83.84,
+     "top": 94.1,
+     "width": 667.17,
+     "height": 208.72
+    },
+    "ink": {
+     "left": 93,
+     "top": 98,
+     "right": 738,
+     "bottom": 273
+    }
+   },
+   "subTitle": {
+    "object": {
+     "left": 93.61,
+     "top": 330.89,
+     "width": 892.78,
+     "height": 114.7
+    },
+    "ink": {
+     "left": 94,
+     "top": 331,
+     "right": 985,
+     "bottom": 443
+    }
+   },
+   "features": {
+    "object": {
+     "left": 53.72,
+     "top": 981.2,
+     "width": 972.56,
+     "height": 59.74
+    },
+    "ink": {
+     "left": 57,
+     "top": 982,
+     "right": 1023,
+     "bottom": 1032
+    }
+   }
+  },
+  "layout_1+avoidAdStrip": {
+   "title1": {
+    "object": {
+     "left": 83.84,
+     "top": 94.1,
+     "width": 667.17,
+     "height": 208.72
+    },
+    "ink": {
+     "left": 93,
+     "top": 98,
+     "right": 738,
+     "bottom": 273
+    }
+   },
+   "subTitle": {
+    "object": {
+     "left": 93.61,
+     "top": 330.89,
+     "width": 892.78,
+     "height": 114.7
+    },
+    "ink": {
+     "left": 94,
+     "top": 331,
+     "right": 985,
+     "bottom": 443
+    }
+   },
+   "features": {
+    "object": {
+     "left": 53.72,
+     "top": 869.13,
+     "width": 972.56,
+     "height": 59.74
+    },
+    "ink": {
+     "left": 57,
+     "top": 870,
+     "right": 1023,
+     "bottom": 920
+    }
+   }
+  },
+  "layout_1_exclusive": {
+   "title1": {
+    "object": {
+     "left": 89.93,
+     "top": 181.89,
+     "width": 457.92,
+     "height": 139.32
+    },
+    "ink": {
+     "left": 96,
+     "top": 184,
+     "right": 539,
+     "bottom": 301
+    }
+   },
+   "subTitle": {
+    "object": {
+     "left": 93.61,
+     "top": 330.4,
+     "width": 892.78,
+     "height": 114.7
+    },
+    "ink": {
+     "left": 94,
+     "top": 331,
+     "right": 985,
+     "bottom": 443
+    }
+   },
+   "features": {
+    "object": {
+     "left": 53.72,
+     "top": 981.2,
+     "width": 972.56,
+     "height": 59.74
+    },
+    "ink": {
+     "left": 57,
+     "top": 982,
+     "right": 1023,
+     "bottom": 1032
+    }
+   }
+  },
+  "layout_1_exclusive+avoidAdStrip": {
+   "title1": {
+    "object": {
+     "left": 89.93,
+     "top": 181.89,
+     "width": 457.92,
+     "height": 139.32
+    },
+    "ink": {
+     "left": 96,
+     "top": 184,
+     "right": 539,
+     "bottom": 301
+    }
+   },
+   "subTitle": {
+    "object": {
+     "left": 93.61,
+     "top": 330.4,
+     "width": 892.78,
+     "height": 114.7
+    },
+    "ink": {
+     "left": 94,
+     "top": 331,
+     "right": 985,
+     "bottom": 443
+    }
+   },
+   "features": {
+    "object": {
+     "left": 53.72,
+     "top": 869.13,
+     "width": 972.56,
+     "height": 59.74
+    },
+    "ink": {
+     "left": 57,
+     "top": 870,
+     "right": 1023,
+     "bottom": 920
+    }
+   }
+  },
+  "layout_1_select": {
+   "title1": {
+    "object": {
+     "left": 89.93,
+     "top": 181.89,
+     "width": 457.92,
+     "height": 139.32
+    },
+    "ink": {
+     "left": 96,
+     "top": 184,
+     "right": 539,
+     "bottom": 301
+    }
+   },
+   "subTitle": {
+    "object": {
+     "left": 93.61,
+     "top": 330.4,
+     "width": 892.78,
+     "height": 114.7
+    },
+    "ink": {
+     "left": 94,
+     "top": 331,
+     "right": 985,
+     "bottom": 443
+    }
+   },
+   "features": {
+    "object": {
+     "left": 53.72,
+     "top": 981.2,
+     "width": 972.56,
+     "height": 59.74
+    },
+    "ink": {
+     "left": 57,
+     "top": 982,
+     "right": 1023,
+     "bottom": 1032
+    }
+   }
+  },
+  "layout_1_select+avoidAdStrip": {
+   "title1": {
+    "object": {
+     "left": 89.93,
+     "top": 181.89,
+     "width": 457.92,
+     "height": 139.32
+    },
+    "ink": {
+     "left": 96,
+     "top": 184,
+     "right": 539,
+     "bottom": 301
+    }
+   },
+   "subTitle": {
+    "object": {
+     "left": 93.61,
+     "top": 330.4,
+     "width": 892.78,
+     "height": 114.7
+    },
+    "ink": {
+     "left": 94,
+     "top": 331,
+     "right": 985,
+     "bottom": 443
+    }
+   },
+   "features": {
+    "object": {
+     "left": 53.72,
+     "top": 869.13,
+     "width": 972.56,
+     "height": 59.74
+    },
+    "ink": {
+     "left": 57,
+     "top": 870,
+     "right": 1023,
+     "bottom": 920
+    }
+   }
+  },
+  "layout_2_bs": {
+   "title1": {
+    "object": {
+     "left": 78.34,
+     "top": 58.88,
+     "width": 451.85,
+     "height": 140.63
+    },
+    "ink": {
+     "left": 85,
+     "top": 62,
+     "right": 521,
+     "bottom": 179
+    }
+   },
+   "title2": {
+    "object": {
+     "left": 90.31,
+     "top": 205.66,
+     "width": 358.73,
+     "height": 112.73
+    },
+    "ink": {
+     "left": 96,
+     "top": 208,
+     "right": 443,
+     "bottom": 301
+    }
+   },
+   "subTitle": {
+    "object": {
+     "left": 93.61,
+     "top": 330.4,
+     "width": 892.78,
+     "height": 114.7
+    },
+    "ink": {
+     "left": 94,
+     "top": 331,
+     "right": 985,
+     "bottom": 443
+    }
+   },
+   "features": {
+    "object": {
+     "left": 53.72,
+     "top": 981.2,
+     "width": 972.56,
+     "height": 59.74
+    },
+    "ink": {
+     "left": 57,
+     "top": 982,
+     "right": 1023,
+     "bottom": 1032
+    }
+   }
+  },
+  "layout_2_bs+avoidAdStrip": {
+   "title1": {
+    "object": {
+     "left": 78.34,
+     "top": 58.88,
+     "width": 451.85,
+     "height": 140.63
+    },
+    "ink": {
+     "left": 85,
+     "top": 62,
+     "right": 521,
+     "bottom": 179
+    }
+   },
+   "title2": {
+    "object": {
+     "left": 90.31,
+     "top": 205.66,
+     "width": 358.73,
+     "height": 112.73
+    },
+    "ink": {
+     "left": 96,
+     "top": 208,
+     "right": 443,
+     "bottom": 301
+    }
+   },
+   "subTitle": {
+    "object": {
+     "left": 93.61,
+     "top": 330.4,
+     "width": 892.78,
+     "height": 114.7
+    },
+    "ink": {
+     "left": 94,
+     "top": 331,
+     "right": 985,
+     "bottom": 443
+    }
+   },
+   "features": {
+    "object": {
+     "left": 53.72,
+     "top": 869.13,
+     "width": 972.56,
+     "height": 59.74
+    },
+    "ink": {
+     "left": 57,
+     "top": 870,
+     "right": 1023,
+     "bottom": 920
+    }
+   }
+  },
+  "layout_2_sb": {
+   "title1": {
+    "object": {
+     "left": 93.66,
+     "top": 60.61,
+     "width": 340.5,
+     "height": 107
+    },
+    "ink": {
+     "left": 99,
+     "top": 63,
+     "right": 427,
+     "bottom": 152
+    }
+   },
+   "title2": {
+    "object": {
+     "left": 88.32,
+     "top": 181.66,
+     "width": 451.85,
+     "height": 140.63
+    },
+    "ink": {
+     "left": 95,
+     "top": 185,
+     "right": 533,
+     "bottom": 302
+    }
+   },
+   "subTitle": {
+    "object": {
+     "left": 93.61,
+     "top": 330.4,
+     "width": 892.78,
+     "height": 114.7
+    },
+    "ink": {
+     "left": 94,
+     "top": 331,
+     "right": 985,
+     "bottom": 443
+    }
+   },
+   "features": {
+    "object": {
+     "left": 53.72,
+     "top": 981.2,
+     "width": 972.56,
+     "height": 59.74
+    },
+    "ink": {
+     "left": 57,
+     "top": 982,
+     "right": 1023,
+     "bottom": 1032
+    }
+   }
+  },
+  "layout_2_sb+avoidAdStrip": {
+   "title1": {
+    "object": {
+     "left": 93.66,
+     "top": 60.61,
+     "width": 340.5,
+     "height": 107
+    },
+    "ink": {
+     "left": 99,
+     "top": 63,
+     "right": 427,
+     "bottom": 152
+    }
+   },
+   "title2": {
+    "object": {
+     "left": 88.32,
+     "top": 181.66,
+     "width": 451.85,
+     "height": 140.63
+    },
+    "ink": {
+     "left": 95,
+     "top": 185,
+     "right": 533,
+     "bottom": 302
+    }
+   },
+   "subTitle": {
+    "object": {
+     "left": 93.61,
+     "top": 330.4,
+     "width": 892.78,
+     "height": 114.7
+    },
+    "ink": {
+     "left": 94,
+     "top": 331,
+     "right": 985,
+     "bottom": 443
+    }
+   },
+   "features": {
+    "object": {
+     "left": 53.72,
+     "top": 869.13,
+     "width": 972.56,
+     "height": 59.74
+    },
+    "ink": {
+     "left": 57,
+     "top": 870,
+     "right": 1023,
+     "bottom": 920
+    }
+   }
+  },
+  "spec_layout_1": {
+   "specTitle": {
+    "object": {
+     "left": 360.42,
+     "top": 721.17,
+     "width": 359.17,
+     "height": 102.25
+    },
+    "ink": {
+     "left": 364,
+     "top": 724,
+     "right": 716,
+     "bottom": 807
+    }
+   },
+   "specSizeDesc": {
+    "object": {
+     "left": 220.13,
+     "top": 829.61,
+     "width": 639.74,
+     "height": 55.75
+    },
+    "ink": {
+     "left": 223,
+     "top": 831,
+     "right": 855,
+     "bottom": 876
+    }
+   },
+   "specSubTitle": {
+    "object": {
+     "left": 101.64,
+     "top": 904.08,
+     "width": 876.72,
+     "height": 73.76
+    },
+    "ink": {
+     "left": 102,
+     "top": 905,
+     "right": 977,
+     "bottom": 976
+    }
+   },
+   "specNotes": {
+    "object": {
+     "left": 274.59,
+     "top": 1005.81,
+     "width": 530.82,
+     "height": 41.39
+    },
+    "ink": {
+     "left": 284,
+     "top": 1008,
+     "right": 803,
+     "bottom": 1043
+    }
+   }
+  },
+  "gallery": {
+   "galleryTitle1": {
+    "object": {
+     "left": 25,
+     "top": 20,
+     "width": 571,
+     "height": 108.35
+    },
+    "ink": {
+     "left": 30,
+     "top": 23,
+     "right": 591,
+     "bottom": 111
+    }
+   },
+   "galleryTitle2": {
+    "object": {
+     "left": 25,
+     "top": 125,
+     "width": 571,
+     "height": 108.35
+    },
+    "ink": {
+     "left": 30,
+     "top": 128,
+     "right": 591,
+     "bottom": 216
+    }
+   },
+   "gallerySubTitle": {
+    "object": {
+     "left": 25,
+     "top": 252,
+     "width": 277,
+     "height": 52.98
+    },
+    "ink": {
+     "left": 28,
+     "top": 254,
+     "right": 299,
+     "bottom": 296
+    }
+   },
+   "gallerySubTitle2": {
+    "object": {
+     "left": 25,
+     "top": 308,
+     "width": 277,
+     "height": 52.98
+    },
+    "ink": {
+     "left": 28,
+     "top": 310,
+     "right": 299,
+     "bottom": 352
+    }
+   },
+   "galleryContent1": {
+    "object": {
+     "left": 60,
+     "top": 700,
+     "width": 201,
+     "height": 207.16
+    },
+    "ink": {
+     "left": 60,
+     "top": 700,
+     "right": 259,
+     "bottom": 901
+    }
+   },
+   "galleryContent2": {
+    "object": {
+     "left": 400,
+     "top": 700,
+     "width": 201,
+     "height": 207.16
+    },
+    "ink": {
+     "left": 400,
+     "top": 700,
+     "right": 599,
+     "bottom": 901
+    }
+   },
+   "galleryContent3": {
+    "object": {
+     "left": 740,
+     "top": 700,
+     "width": 201,
+     "height": 207.16
+    },
+    "ink": {
+     "left": 740,
+     "top": 700,
+     "right": 939,
+     "bottom": 901
+    }
+   },
+   "galleryNotes": {
+    "object": {
+     "left": 60,
+     "top": 930,
+     "width": 129,
+     "height": 37.16
+    },
+    "ink": {
+     "left": 61,
+     "top": 932,
+     "right": 185,
+     "bottom": 961
+    }
+   }
+  }
+ },
+ "images": {
+  "_note": "圖片物件以舊版 actualWidth/actualHeight 決定大小（與素材原始尺寸無關）：left/top 為左上角。",
+  "logo": {
+   "left": 878.8936341942727,
+   "top": 35.495384615384665,
+   "width": 150.99813503649636,
+   "height": 289.1453649635037
+  },
+  "logo+avoidDiscountTag": {
+   "left": 916,
+   "top": 105,
+   "width": 114,
+   "height": 219,
+   "note": "V0.3.0 新增：避開右上折扣標時，等比縮小、底部不變（使用者 2026-12-16 設計稿第 10 節）"
+  },
+  "exclusive": {
+   "left": 82.32,
+   "top": 42.52,
+   "width": 368.7704615384616,
+   "height": 125.98478444632293
+  },
+  "select": {
+   "left": 66.32,
+   "top": 62.52,
+   "width": 368.7704615384616,
+   "height": 125.98478444632292
+  },
+  "galleryBadge": {
+   "left": 799.7139792847668,
+   "top": 44.95575176426928,
+   "width": 232.2932830651183,
+   "height": 228.99500115547158
+  }
+ },
+ "specWarningIcon": {
+  "path": "public/spec-warning.png",
+  "bytes": 4361,
+  "sha256": "28344c874223762a5d9eb6894b9ac0a9dec5245430da887f679fb713fce8bae8",
+  "size": [
+   114,
+   84
+  ],
+  "source": "舊版 SPEC_WARNING_ICON（Base64）解碼"
+ },
+ "zones": {
+  "adStrip": {
+   "left": 0,
+   "top": 940,
+   "right": 1000,
+   "bottom": 1080,
+   "note": "避開蝦皮下方廣告條（首圖）"
+  },
+  "discountTag": {
+   "left": 860,
+   "top": 0,
+   "right": 1080,
+   "bottom": 100,
+   "note": "避開右上折扣標（首圖）"
+  }
+ }
+}
