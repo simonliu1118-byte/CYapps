@@ -61,10 +61,9 @@ jobs:
         run: node scripts/render-ci.mjs
       - name: Validate Worker bundle
         run: |
-          if ! npx --yes wrangler@4 deploy --dry-run --config wrangler.ci.generated.jsonc > /dev/null 2>&1; then
-            echo "Worker dry-run failed"
-            exit 1
-          fi
+          set -o pipefail
+          npx --yes wrangler@4 deploy --dry-run --config wrangler.ci.generated.jsonc 2>&1 \
+            | sed -E 's/^([[:space:]]*env\.[A-Za-z0-9_]+)[[:space:]]*\(.*\)/\1 (value hidden)/'
           echo "Worker dry-run passed"
       - name: Remove CI-only generated files
         if: always()

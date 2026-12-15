@@ -7,7 +7,7 @@ name: CYImageStudio Deploy
 # This repository and its Actions logs are public. The runner prints each step's `env` block in clear text, and
 # only secrets are masked there, so every deployment identifier is a secret of the GitHub Environment
 # `cyimagestudio-production` (REPO_POLICY §3, same pattern as CYWatermark): Worker and Identity service names, CYID
-# application and workspace IDs, custom domain, portal URL and R2 bucket. Do not stream CLI output.
+# application and workspace IDs, custom domain, portal URL and R2 bucket. Redact binding values before printing CLI output.
 
 on:
   workflow_dispatch:
@@ -76,10 +76,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if ! npx --yes wrangler@4 deploy --config wrangler.deploy.jsonc >/dev/null 2>&1; then
-            echo "Worker deployment failed"
-            exit 1
-          fi
+          set -o pipefail
+          npx --yes wrangler@4 deploy --config wrangler.deploy.jsonc 2>&1 \
+            | sed -E 's/^([[:space:]]*env\.[A-Za-z0-9_]+)[[:space:]]*\(.*\)/\1 (value hidden)/'
 
       - name: Verify live release
         shell: bash

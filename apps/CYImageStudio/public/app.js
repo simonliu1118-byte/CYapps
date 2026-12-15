@@ -136,8 +136,7 @@ function render() {
       let checkpoint=false;
       f.onfocus=()=>{active=l.id;tools();preview()};
       f.onblur=()=>checkpoint=false;
-      f.oninput=e=>{
-        if(e.isComposing) return;
+      const commitText=()=>{
         if(!checkpoint){session.checkpoint();checkpoint=true}
         const limit=l.kind==='features'?5:l.kind==='bubble'?15:0;
         if(limit) {
@@ -148,6 +147,8 @@ function render() {
         } else l.values[i]=f.value;
         preview();
       };
+      f.oninput=e=>{if(!e.isComposing) commitText()};
+      f.addEventListener('compositionend',commitText);
       group.append(label(key,f));
     });
     if(group.childElementCount) $('fields').append(group);

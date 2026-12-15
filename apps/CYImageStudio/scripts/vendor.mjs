@@ -11,6 +11,10 @@ for (const [name,url] of Object.entries({
   const res = await fetch(url);
   if (!res.ok) throw Error(name+' download failed');
   const bytes = Buffer.from(await res.arrayBuffer());
+  if (name==='tc.ttf') {
+    if (bytes.length!==11941968) throw Error('Noto Sans TC byte size mismatch');
+    console.log('Noto Sans TC',bytes.length,createHash('sha256').update(bytes).digest('hex'));
+  }
   if (name.endsWith('.js') && createHash('sha256').update(bytes).digest('hex') !==
     'acc7e41455a80765b5fd9c7ee1b8078a6d160bbbca455aeae854de65c947d59e') throw Error('JSZip checksum');
   await writeFile('public/vendor/'+name,bytes);
