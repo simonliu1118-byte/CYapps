@@ -7,9 +7,7 @@ name: CYImageStudio Deploy
 # This repository and its Actions logs are public. The runner prints each step's `env` block in clear text, and
 # only secrets are masked there, so every deployment identifier is a secret of the GitHub Environment
 # `cyimagestudio-production` (REPO_POLICY §3, same pattern as CYWatermark): Worker and Identity service names, CYID
-# application and workspace IDs, the CY Web portal URL and the R2 bucket name. The site's public hostname is written below (it is
-# public anyway). The account's workers.dev subdomain, which `wrangler deploy` prints, is looked up and masked before
-# wrangler runs, and wrangler's binding table is printed with names only. Never echo these values.
+# application and workspace IDs, custom domain, portal URL and R2 bucket. Do not stream CLI output.
 
 on:
   workflow_dispatch:
@@ -32,7 +30,7 @@ jobs:
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      CF_CYIMAGESTUDIO_CUSTOM_DOMAIN: img.chihyuancm.com
+      CF_CYIMAGESTUDIO_CUSTOM_DOMAIN: ${{ secrets.CF_CYIMAGESTUDIO_CUSTOM_DOMAIN }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
@@ -51,16 +49,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "24"
-
-      - name: Mask the account workers.dev subdomain
-        shell: bash
-        run: |
-          set -euo pipefail
-          subdomain="$(curl --fail --silent --show-error --max-time 30 \
-            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
-            | node --input-type=module -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const v=JSON.parse(s).result?.subdomain??"";if(!/^[a-z0-9-]{1,63}$/i.test(v))throw new Error("WORKERS_SUBDOMAIN_UNAVAILABLE");process.stdout.write(v)})')"
-          echo "::add-mask::$subdomain"
 
       - name: Run tests
         run: node --test tests/*.test.js
@@ -86,12 +74,12 @@ jobs:
 
       - name: Deploy Worker and static assets
         shell: bash
-        # wrangler lists every binding with its value cut to about 40 characters; a cut value no longer matches the
-        # secret, so masking misses it. Print only the binding names.
         run: |
           set -euo pipefail
-          npx --yes wrangler@4 deploy --config wrangler.deploy.jsonc 2>&1 \
-            | sed -E 's/^([[:space:]]*env\.[A-Za-z0-9_]+)[[:space:]]*\(.*\)/\1 (value hidden)/'
+          if ! npx --yes wrangler@4 deploy --config wrangler.deploy.jsonc >/dev/null 2>&1; then
+            echo "Worker deployment failed"
+            exit 1
+          fi
 
       - name: Verify live release
         shell: bash
@@ -100,7 +88,7 @@ jobs:
           release_file="$(mktemp)"
           trap 'rm -f "$release_file"' EXIT
           for attempt in 1 2 3 4 5; do
-            if curl --silent --show-error --fail --max-time 10 \
+            if curl --silent --fail --max-time 10 \
               "https://$CF_CYIMAGESTUDIO_CUSTOM_DOMAIN/release.json?commit=$GITHUB_SHA" -o "$release_file" \
               && cmp -s public/release.json "$release_file"; then
               cat "$release_file"

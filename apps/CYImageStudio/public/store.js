@@ -23,6 +23,7 @@ export async function openStudio(owner) {
   function table(t) {
     return {
       list:()=>transact(t,false,get=>get(t).getAll()),
+      ids:()=>transact(t,false,get=>get(t).getAllKeys()),
       get:id=>transact(t,false,get=>get(t).get(id)),
       remove:id=>transact(t,true,get=>get(t).delete(id)),
       async save(data) {

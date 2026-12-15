@@ -1,4 +1,4 @@
-import {tabs,modes,labels,badges,backgroundIds,groupOf,copy,shadow,layer,content,scene,history,bounds,hit,snap,applyPreset} from './model.js';
+import {tabs,modes,labels,backgroundIds,groupOf,copy,shadow,layer,content,scene,history,bounds,hit,snap,applyPreset} from './model.js';
 import {draw,canvasFor,encode,trim} from './compose.js';
 import {openStudio,backup,restore} from './store.js';
 import {excel,products,parseRows,templateColumns} from './batch.js';
@@ -178,9 +178,13 @@ function tools() {
   });
   if(l.kind==='content') for(const [name,align] of [['靠左','left'],['置中','center'],['靠右','right']])
     action(name,()=>l.align=align);
+  if(l.fields.length) action('重設位置',()=>{
+    const base=scene(doc().mode,defaults).layers.find(x=>x.id===l.id);
+    if(base) Object.assign(l,base,{values:l.values});else l.values=[...l.fields];
+  });
   if(l.fields.length) action('重設文字',()=>{
     const base=scene(doc().mode,defaults).layers.find(x=>x.id===l.id);
-    if(base) Object.assign(l,base);else l.values=[...l.fields];
+    l.values=base?.values||[...l.fields];
   });
   action('刪除',()=>{doc().layers.splice(doc().layers.indexOf(l),1);active=null});
   function number(name,value,fn,min,max,step='any') {
@@ -386,7 +390,14 @@ $('works').onclick=async function listWorks(){
   if(!works.length) body.append(el('p','尚無作品，請先在畫布上方儲存作品。'));
   for(const r of works.sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt))) {
     const card=cardFor(r);
-    card.append(button('開啟',()=>{openDoc(r.doc,r.id);modal.close()}),
+    card.append(button('開啟',async()=>{
+      for(const l of r.doc.layers) if(l.kind==='photo'&&!images.has(l.asset)) {
+        const asset=await store.assets.get(l.asset);
+        if(!asset) throw Error('作品缺少商品圖，請先匯入完整備份');
+        images.set(l.asset,await createImageBitmap(asset.blob));
+      }
+      openDoc(r.doc,r.id);modal.close();
+    }),
       button('刪除',async()=>{if(confirm('刪除此作品？')){await store.works.remove(r.id);listWorks()}}));
     body.append(card);
   }
@@ -439,13 +450,14 @@ function finishEdit() {
   ({session,workId}=returnSession);active=null;render();batchDialog();
 }
 const base=name=>name.toLowerCase().replace(/\.(png|jpe?g)$/i,'');
-const filesByName=new Map();
+const filesByName=new Map(),batchPhotos=new WeakMap();
 async function match() {
   for(const item of items) {
     const file=filesByName.get(base(item.filename));
     if(!file||item.file===file) continue;
     const original=item.doc.layers.find(l=>l.kind==='photo');
-    const l=await photo(file);
+    if(!batchPhotos.has(file)) batchPhotos.set(file,await photo(file));
+    const l=copy(batchPhotos.get(file));
     const position=original||item.position;
     if(position){
       l.x=position.x;l.y=position.y;l.rotation=position.rotation;
@@ -516,8 +528,9 @@ async function start() {
     const bitmap=await createImageBitmap(await res.blob());
     company.set(a.id,bitmap);images.set(a.id,bitmap);
   }));
-  for(const r of await store.assets.list()){
-    images.set(r.id,await createImageBitmap(r.blob));
+  for(const id of await store.assets.ids()) if(editableBackgrounds.includes(id)) {
+    const r=await store.assets.get(id);
+    images.set(id,await createImageBitmap(r.blob));
   }
   openDoc(scene('layout_1',defaults));$('editor').hidden=false;
   notify(manifest.assets.length?'拖曳移動，Shift 拖曳縮放，Ctrl 拖曳旋轉。':'目前使用佔位素材。Shift 拖曳縮放，Ctrl 拖曳旋轉。');

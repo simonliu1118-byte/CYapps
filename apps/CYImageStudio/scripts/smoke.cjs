@@ -57,7 +57,8 @@ await p.locator('#body input[type=checkbox]').nth(1).check();
 await click('產生圖片');const archive=p.waitForEvent('download');await click('全部下載 ZIP');await (await archive).saveAs(out+'out.zip');
 await close();await click('備份與還原');
 await Promise.all([p.waitForEvent('load'),p.setInputFiles('#body input',out+'backup.zip')]);
-await p.waitForSelector('#editor');await click('作品紀錄');await click('開啟');await p.waitForSelector('#layers');
+await p.waitForSelector('#editor');await click('作品紀錄');await click('開啟');await p.waitForSelector('dialog',{state:'hidden'});
+await p.waitForFunction(()=>document.querySelector('#layers').options.length===4);
 assert.deepEqual(errors,[]);console.log('PASS')
 }finally{await b.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

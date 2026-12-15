@@ -5,6 +5,7 @@
 [工作單及驗收紀錄](docs/work-orders/WO-0.2.0.md) · [素材轉檔](scripts/MIGRATION.md)
 
 - 等 Claude Code 審查與 Simon 核准。現階段不合併、不部署。
+- 發布前須補上 Environment secret `CF_CYIMAGESTUDIO_CUSTOM_DOMAIN`。不可改用 Variables。
 - 正式驗收須在私有環境以完整素材及舊版成品做像素比對。未設定的四個平台保持停用。
 - 舊版共用背景與個人存檔需要先確認歸屬再匯入，不自動散發。
 ## 未來改 D1
