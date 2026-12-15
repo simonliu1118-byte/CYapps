@@ -56,7 +56,7 @@ badges/<名稱>.png         ← 標章、Logo
 
 ## 圖示
 
-`public/icon.svg`（網站 favicon、標題列、登入頁）與 `public/icon-256.png`（`apple-touch-icon`，由 SVG 以 cairosvg 輸出 256×256）依 AITeam `shared/cy-visual/icon-family` 的家族母版製作：識別字 `IMG`（Inter Black 轉外框）、下方相框＋山與太陽、玫瑰色 `#C7247A`。目前是候選，待使用者確認後收錄進 AITeam 家族清單。CY Web 側欄要顯示此圖示，需在 chihyuan-web 的程式目錄加入本站網址（另開 PR）。
+`public/icon.svg`（網站 favicon、標題列、登入頁）與 `public/icon-256.png`（`apple-touch-icon`）依 AITeam `shared/cy-visual/icon-family` 的家族母版製作：識別字 `IMG`（Inter Black 轉外框）、下方相框＋山與太陽、玫瑰色 `#C7247A`。使用者 2026-12-15 核准，canonical source 是 AITeam `shared/cy-visual/icon-family/apps/image-studio/`（AITeam PR #87），本專案只複製 `IMG.svg` 與 `png/256.png`。CY Web 側欄要顯示此圖示，需在 chihyuan-web 的程式目錄加入本站網址（另開 PR）。
 
 ## 開發
 

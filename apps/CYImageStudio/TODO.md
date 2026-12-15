@@ -6,7 +6,6 @@
 
 ## 等使用者決定
 
-- App 圖示 `IMG`（玫瑰色，相框＋山與太陽）是否採用；採用後由 AITeam `shared/cy-visual/icon-family` 收錄為家族成員並產生 PNG／ICO 全套。
 - 子網址是否用 `img.chihyuancm.com`、中文顯示名稱。
 - 誰可以用（CY ID 開放給哪些帳號）。
 - 設計文件第十一節其餘決定：規格圖／藝廊圖、平台尺寸、Excel 欄位、去背、GAS 版並行多久。

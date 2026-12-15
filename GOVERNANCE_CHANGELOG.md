@@ -2,7 +2,7 @@
 
 ## 2.3.76 — 2026/12/16
 
-- 新增 `apps/CYImageStudio/`（網路賣場商品圖自動套版工具新版，使用者 2026-12-15 命名並要求在 CYapps 開新專案）：最小 `PROJECT_RULES.md`、`VERSION` 0.1.0／`BUILD` 0、`CYID_CONSUMER_VERSION` 1.4.0，PR 驗證 workflow `cyimagestudio-check.yml` 與只能手動、只限 `main` 的部署 workflow `cyimagestudio-deploy.yml`。專案採用 CYID consumer standard（non-core，CY Web 單一登入），不使用 D1／KV；因 CYapps 是 Public，正式共用素材不進 Git，改放 Cloudflare R2 私有 bucket（binding `TEMPLATE_BUCKET`，Worker 唯讀，bucket 由人工建立與上傳），共用素材路徑 `/templates/*` 需登入才提供，bucket 沒有的檔案退回內建佔位檔；部署識別碼（含 R2 bucket 名稱）全部由 GitHub Environment secrets 注入（同 CYWatermark 做法，符合 `REPO_POLICY.md` §3），App 圖示採 AITeam CY Icon Family 母版製作的 `IMG` 候選圖示（待使用者確認後收錄進 AITeam）。未修改共用解析器。沒有新增其他永久架構或身分例外。CYID Consumer Impact: NONE。
+- 新增 `apps/CYImageStudio/`（網路賣場商品圖自動套版工具新版，使用者 2026-12-15 命名並要求在 CYapps 開新專案）：最小 `PROJECT_RULES.md`、`VERSION` 0.1.0／`BUILD` 0、`CYID_CONSUMER_VERSION` 1.4.0，PR 驗證 workflow `cyimagestudio-check.yml` 與只能手動、只限 `main` 的部署 workflow `cyimagestudio-deploy.yml`。專案採用 CYID consumer standard（non-core，CY Web 單一登入），不使用 D1／KV；因 CYapps 是 Public，正式共用素材不進 Git，改放 Cloudflare R2 私有 bucket（binding `TEMPLATE_BUCKET`，Worker 唯讀，bucket 由人工建立與上傳），共用素材路徑 `/templates/*` 需登入才提供，bucket 沒有的檔案退回內建佔位檔；部署識別碼（含 R2 bucket 名稱）全部由 GitHub Environment secrets 注入（同 CYWatermark 做法，符合 `REPO_POLICY.md` §3），App 圖示採 CY Icon Family 的 `IMG`（使用者 2026-12-15 核准，AITeam PR #87 收錄）。未修改共用解析器。沒有新增其他永久架構或身分例外。CYID Consumer Impact: NONE。
 
 ## 2.3.75 — 2026/12/14
 
