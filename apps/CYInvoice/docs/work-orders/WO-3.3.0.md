@@ -1,6 +1,6 @@
 # WO-3.3.0 上傳問題分類與跨機顯示、結果不明由雲端查明重開、自動訂單編號撞號換號、狀態列「檢查更新」
 
-- 狀態：3.2.9 Build 1 待審查，Build 2 尚未開始
+- 狀態：3.2.9 Build 1 審查通過（待合併），Build 2 尚未開始
 - 分支：`cyinvoice/v3.3.0`（執行者建立，從含 V3.2.1 光貿文件對齊修正的 `main` 開出）　PR：[Build 1 #702](https://github.com/simonliu1118-byte/CYapps/pull/702)（Draft）
 - 版本（使用者 2026-12-15 定案）：工程版一律為 `VERSION` **3.2.9**，`BUILD` 從 1 起、每次返修 +1；本單全部完成並經審查驗收後，才由審查者改為正式版 `VERSION` 3.3.0、`BUILD` 0 發行。執行者不得把工程包標成 3.3.0。Cloud 0.9.20、schema 25（migration `0025_*`，升級 marker `24:25`）
 - 依據：`apps/CYInvoice/PROJECT_RULES.md`（§4：光貿 API 行為一律以官方文件與錯誤代碼表為準）；光貿 [API 文件](https://invoice.amego.tw/api_doc/)、[錯誤代碼表](https://invoice.amego.tw/info_detail?mid=71)；[V3.2 計畫](../V3_2_IMPLEMENTATION_PLAN.md)（光貿回覆代碼為唯一權威、同號重送 120 秒規則、Cloud 直接送光貿的作廢流程）；[TODO V3.3](../TODO.md#v33)
@@ -182,4 +182,15 @@
 - 未做真人發票交易或本機開窗。§7 實機項目待使用者驗收。
 
 ## 9. 審查紀錄（審查者填）
+
+### V3.2.9 Build 1（2026-12-15，Claude）
+
+- 結論：**通過**。對照 §2.1、§2.2（第一階段：原機同步處理）、§2.4、§2.5 與 §3.0 第一階段範圍逐項審查差異；本機 Core 87/87、Sync 38/38、Void 20/20、Allowance 32/32、VoidWorkflow 56/56、SyncCoordinator 15/15、SqliteMigration 14/14、Cloud client 全過；PR head 3b387f9 的 Windows Build（含啟動自測）、Cloud Check、部署模擬、Governance 通過。未改 Worker、schema 或部署流程。
+- 確認的重點：
+  - 同號重送只用開立當下保存的原 f0401 請求（extra_json `pending_f0401`），以條件更新先佔送出時間，兩次送出至少 120 秒；3040171 後只查不送；結案（含清單／查詢對回）即移除保存內容。缺原請求的歷史紀錄只查不送。
+  - 自動編號只在 `automaticOrder` 且 3040171 時以被拒號碼 +1；自訂編號與其他代碼不換號；被拒的嘗試記為失敗紀錄，同步比對排除失敗紀錄，不會誤對他機發票。
+  - 結果不明的訂單再次開立改為擋下並提示由同步查明，不再於開立當下另送。
+  - 「請回報程式維修」與「光貿帳號設定錯誤」不顯示「標記已解決」。
+- 非阻擋意見（不需返修）：§6 要求的「同步後預覽更新」WinForms smoke 未加，邏輯已由同步完成事件接線；Build 2 若動到開票畫面再補。
+- 審查者未修改程式。
 
