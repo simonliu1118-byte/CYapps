@@ -1,5 +1,5 @@
 CYInvoice 使用說明
-適用版本：V3.2.9（Cloud0.9.20／schema25配套已部署；正式發行結果以GitHub Release為準）
+適用版本：V3.2.10（Cloud0.9.20／schema25配套已部署；正式發行結果以GitHub Release為準）
 
 Copyright © 2026 C.C. Liu, Chihyuan Co. All Rights Reserved.
 本程式與原始碼之使用、修改與散布權利以 repository 根目錄 LICENSE 為準。
