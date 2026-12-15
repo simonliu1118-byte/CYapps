@@ -1,7 +1,7 @@
 # WO-3.3.0 上傳問題分類與跨機顯示、結果不明由雲端查明重開、自動訂單編號撞號換號、狀態列「檢查更新」
 
 - 狀態：3.2.9 Build 1 待審查，Build 2 尚未開始
-- 分支：`cyinvoice/v3.3.0`（執行者建立，從含 V3.2.1 光貿文件對齊修正的 `main` 開出）　PR：#（執行者填）
+- 分支：`cyinvoice/v3.3.0`（執行者建立，從含 V3.2.1 光貿文件對齊修正的 `main` 開出）　PR：[Build 1 #702](https://github.com/simonliu1118-byte/CYapps/pull/702)（Draft）
 - 版本（使用者 2026-12-15 定案）：工程版一律為 `VERSION` **3.2.9**，`BUILD` 從 1 起、每次返修 +1；本單全部完成並經審查驗收後，才由審查者改為正式版 `VERSION` 3.3.0、`BUILD` 0 發行。執行者不得把工程包標成 3.3.0。Cloud 0.9.20、schema 25（migration `0025_*`，升級 marker `24:25`）
 - 依據：`apps/CYInvoice/PROJECT_RULES.md`（§4：光貿 API 行為一律以官方文件與錯誤代碼表為準）；光貿 [API 文件](https://invoice.amego.tw/api_doc/)、[錯誤代碼表](https://invoice.amego.tw/info_detail?mid=71)；[V3.2 計畫](../V3_2_IMPLEMENTATION_PLAN.md)（光貿回覆代碼為唯一權威、同號重送 120 秒規則、Cloud 直接送光貿的作廢流程）；[TODO V3.3](../TODO.md#v33)
 
@@ -176,7 +176,8 @@
 - §2.4 自動預覽隨排程、啟動及手動同步更新。首次開立收到 3040171 才遞增並顯示換號範圍。合成測試涵蓋拒絕一、兩次、其他錯誤與自訂不換號。
 - §2.5 原本版本只在標題列，於底部版權列左側加入版本與「檢查更新」。沿用原檢查、下載與閒置流程，不移動排程。連結與忙碌時不重入列入 Windows 啟動自測。
 - §2.2 雲端接手、§2.3、0025 與 24→25 部署檢測依 §3.0 留待 Build 2。版本、變更紀錄、使用說明、README、TODO 與維護交接已同步。
-- 本機 dotnet build CYInvoice.sln 0 錯誤（WindowsBase 參考版本警告）；Core 87/87、Sync 38/38 及同步問題附加測試通過。Windows 全套、Cloud Check、治理與測試包見本 PR。
+- 本機 dotnet build CYInvoice.sln 0 錯誤（WindowsBase 參考版本警告）；Core 87/87、Sync 38/38 及同步問題附加測試通過。程式提交 c1e07f4 的 [Windows Build](https://github.com/simonliu1118-byte/CYapps/actions/runs/49497218160)（含兩次啟動、所有桌面測試、封裝與公開安全掃描）、[Cloud Check](https://github.com/simonliu1118-byte/CYapps/actions/runs/49497218183)、[部署模擬](https://github.com/simonliu1118-byte/CYapps/actions/runs/49497218093)及[治理](https://github.com/simonliu1118-byte/CYapps/actions/runs/49497218185)均通過。
+- [Windows 工程包 run 1178](https://github.com/simonliu1118-byte/CYapps/actions/runs/49497218160/artifacts/16859360768)，Actions 保留三天。ZIP SHA-256 為 `20445b1e03033c407226c48c6cd172e5bcca290de86a92d76b89ffd3076425c5`。
 - 用量：預估與實際正式 D1 讀寫、Worker 請求及真光貿交易均 0。合成測試單次核心套件中，119 秒／120 秒、21、3040171、查回的連續案例共 7 查 3 送（含首次與手動攔截回查），成功與確定失敗各 2 查 2 送。新自動號撞一次、兩次分別 2、3 送；其他拒絕及自訂各 1 送。日常每筆未決每同步輪至多 1 次按單查詢，距前次送出至少 120 秒，單輪最多重送 1 次。新開自動號最多試至當日 999。
 - 未做真人發票交易或本機開窗。§7 實機項目待使用者驗收。
 
