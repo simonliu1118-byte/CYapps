@@ -188,3 +188,11 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .app{grid-template-rows:100%}
 .workspace{min-height:0}
 .art{max-height:100%;width:auto;height:min(100%,600px)}
+
+.bgdot{width:16px;height:16px;border-radius:4px;border:1px solid var(--border-strong);background:linear-gradient(135deg,#f8f1e2,#efe2c6)}
+.pthumb{width:32px;height:32px;border-radius:6px;border:1px solid var(--border);background:linear-gradient(135deg,#dfe7f3,#b7c6dd)}
+.pthumb.selected{border:2px solid var(--accent)}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--border)}
+.tabs button{position:relative;display:flex;align-items:center;gap:6px;height:34px;padding:0 12px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:transparent;color:var(--text-muted);font-weight:500}
+.tabs button.selected{color:var(--accent);border-bottom-color:var(--accent);font-weight:600}
+.tabs .tag{font-size:11px;padding:0 6px;border-radius:999px;background:var(--surface-sunken);color:var(--text-subtle)}
