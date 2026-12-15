@@ -89,7 +89,8 @@ public sealed class InvoiceWorkQueue(LocalRepository repository)
             if (record.InvoiceState == InvoiceStates.Opened && IsPendingUpload(record.UploadStatus))
                 items.Add(new(record, InvoiceProcessingKind.Upload, UploadMessage(record.UploadStatus)));
         }
-        return new(uploadIssues, processingIssues, items);
+        var shared = CloudInvoiceIssues.Read(repository.DataDirectory, settings, settings.Environment + "|" + seller);
+        return new(uploadIssues.Concat(shared).ToArray(), processingIssues, items);
     }
 
     public static bool IsPendingUpload(int status) => status is UploadStatuses.Pending or UploadStatuses.Uploading or

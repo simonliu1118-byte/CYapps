@@ -1,7 +1,7 @@
 # WO-3.3.0 上傳問題分類與跨機顯示、結果不明由雲端查明重開、自動訂單編號撞號換號、狀態列「檢查更新」
 
 - 狀態：Build 1 已合併（[#702](https://github.com/simonliu1118-byte/CYapps/pull/702)），Build 2 執行中
-- 分支：`cyinvoice/v3.3.0-build2`，從 main 31eea54 開出。
+- 分支：`cyinvoice/v3.3.0-build2`，從 main 31eea54 開出。PR：[Build 2 #703](https://github.com/simonliu1118-byte/CYapps/pull/703)（Draft）。
 - 版本（使用者 2026-12-15 定案）：工程版一律為 `VERSION` **3.2.9**，`BUILD` 從 1 起、每次返修 +1；本單全部完成並經審查驗收後，才由審查者改為正式版 `VERSION` 3.3.0、`BUILD` 0 發行。執行者不得把工程包標成 3.3.0。Cloud 0.9.20、schema 25（migration `0025_*`，升級 marker `24:25`）
 - 依據：`apps/CYInvoice/PROJECT_RULES.md`（§4：光貿 API 行為一律以官方文件與錯誤代碼表為準）；光貿 [API 文件](https://invoice.amego.tw/api_doc/)、[錯誤代碼表](https://invoice.amego.tw/info_detail?mid=71)；[V3.2 計畫](../V3_2_IMPLEMENTATION_PLAN.md)（光貿回覆代碼為唯一權威、同號重送 120 秒規則、Cloud 直接送光貿的作廢流程）；[TODO V3.3](../TODO.md#v33)
 
@@ -188,7 +188,7 @@
 - §2.2：雲端模式由原開票裝置回報，含 AutoInput。原始 f0401 不從顯示欄位重建。Cloud 以 Workspace、環境、裝置與原紀錄 ID 去重，確認 OrderId 相符，以公司金鑰加密暫存。確認接收後桌面只查狀態。Cloud 以原單查詢，只有 71 且距前次送出滿 120 秒才使用原字串重送，送出前先保存時間。3040171 後只查詢。查得發票核對訂單與總額。結案清除 Cloud 原文，原機對回已開立資料或記為失敗。LocalOnly 沿用 Build 1。
 - 合成實測：A 回報後離線，B 觸發背景工作、查回並清除；未滿 120 秒不送，滿 120 秒送原文；21 等下輪、3040171 只查、11 顯示設定問題，成功與明確失敗皆清除密文。桌面合約測試驗證 Cloud 模式不自行送出、失敗回寫與已接收內容不重傳。全機離線時不執行，原機須先成功回報。
 - §2.4、§2.5 沿用 Build 1；§3.3～3.5 新增 0025、24:25 預檢與工作流程選項。schema 24 忽略新欄位。暫停、核對 migration、更新 marker、恢復旗標分步記於 MCP 交接。未改其他產品及 CYID 契約。
-- 本機 dotnet build CYInvoice.sln 0 錯誤；Core 87/87、Sync 38/38、Cloud client 全過。npm run check（tsc --noEmit）與 npm test 全過，含 24:25 及舊版逐段升級。Windows 啟動、完整桌面測試、封裝與治理由 PR 的 GitHub Actions 驗證。§7 真人驗收待後續授權維護。
+- 本機 dotnet build CYInvoice.sln 0 錯誤；Core 87/87、Sync 38/38、Cloud client 全過。npm run check（tsc --noEmit）與 npm test 全過，含 24:25 及舊版逐段升級。Windows 啟動、完整桌面測試、封裝與治理由 [PR #703 檢查](https://github.com/simonliu1118-byte/CYapps/pull/703/checks) 驗證。工程包與結果見 [PR 說明](https://github.com/simonliu1118-byte/CYapps/pull/703)。§7 真人驗收待後續授權維護。
 - 用量估算：5 台 × 每日 1,440 輪＝7,200 次既有同步，新增 Worker 請求 0。空閒輪次多一次跨機清單查詢、一次到期索引查詢，無待辦回傳 0 列，不寫入。正常少量未結案預估每日新增讀取低於 20,000 列、寫入低於 200 列，分別低於 [D1 Free](https://developers.cloudflare.com/d1/platform/pricing/) 每日 500 萬／10 萬列的 0.4%／0.2%，不含帳號其他服務。每工作區每輪最多處理 10 筆，正常每筆 60 秒、帳號問題 300 秒再查。持續未決或大清單時需依實際量重估。
 - 單次合成案例組（invoice-sync-issues.mjs）經 SQLite 介面實測新增功能 SELECT 回傳 38 列、異動 31 列（total_changes 差額），模擬 invoice_query 10 次、f0401 5 次。案例集中觸發重送與清單異動，數字為單組測試，未計索引與掃描成本，不能等同 D1 計費列數。實際正式 D1 讀寫、Worker 請求及光貿呼叫均為 0。
 - 文件限制：[光貿 API](https://invoice.amego.tw/api_doc/) 的訂單查詢以發票日期計限 180 天，[錯誤表](https://invoice.amego.tw/info_detail?mid=71) 列明查無 71 及重複 3040171。超出窗口的舊案無法單憑查無證明從未開立，請審查者確認長期離線情境。未自行改動 §2.2 定案的時間規則。

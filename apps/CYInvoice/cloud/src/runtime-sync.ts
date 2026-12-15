@@ -1,3 +1,4 @@
+import {resumeUnknownIssues,syncInvoiceIssues,type IssueReport} from "./invoice-sync-issues";
 import {decryptCompanyBusinessData} from "./company-settings";
 import {resumeApprovedInvoiceVoids} from "./invoice-void-one-shot-coordinator";
 import {invoiceVoidProgress,invoiceVoidReturnReason} from "./invoice-void-view";
@@ -167,7 +168,7 @@ export async function handleRuntimeSync(request: Request, env: Env, context?:Exe
   const respond = () => Response.json(result, { headers: { "cache-control": "no-store" } });
   // Return only terminal self-state. Provider state must never hide an explicit revoke.
   if (self.status === "revoked" || self.workspaceStatus !== "active") return respond();
-  let body: { synchronize?: boolean; authorities?: unknown[]; allowanceIds?:string[]; allowanceIssueCursor?:string; allowanceVoidCursor?:string;invoiceVoidCursor?:string;allowanceEventCursor?:number; allowanceEnvironment?: unknown };
+  let body: { invoiceIssues?:IssueReport; synchronize?: boolean; authorities?: unknown[]; allowanceIds?:string[]; allowanceIssueCursor?:string; allowanceVoidCursor?:string;invoiceVoidCursor?:string;allowanceEventCursor?:number; allowanceEnvironment?: unknown };
   try { body = await request.json(); } catch { return Response.json({ ok: false }, { status: 400 }); }
   if (!body || typeof body.synchronize !== "boolean" || !Array.isArray(body.authorities) || body.authorities.length > 10_000)
     return Response.json({ ok: false }, { status: 400 });
@@ -229,6 +230,14 @@ export async function handleRuntimeSync(request: Request, env: Env, context?:Exe
         result.permissions = { ok: sync.available, invalidated: sync.invalidated,
           ...(sync.available ? {} : { code: "ACCESS_DENIED" }) };
         if (sync.available && Array.isArray(result.allowances)) {
+          if (Number(env.SCHEMA_VERSION)>=25 && allowanceEnvironment !== undefined && env.COMPANY_SETTINGS_KEY_HEX) {
+            const db=env.DB as D1Database;
+            result.invoiceIssues=await syncInvoiceIssues(db,env.COMPANY_SETTINGS_KEY_HEX,binding.workspaceId,
+              String(self.deviceId),allowanceEnvironment,body.invoiceIssues??{});
+            const work=resumeUnknownIssues(db,env.COMPANY_SETTINGS_KEY_HEX,binding.workspaceId)
+              .catch(()=>console.warn("INVOICE_RECOVERY_STORAGE_FAILED"));
+            if (context) context.waitUntil(work); else await work;
+          }
           const unclosed = allowanceEnvironment !== undefined && Number(env.SCHEMA_VERSION) >= 23
             ? await readUnclosedAllowances(env, binding.workspaceId, allowanceEnvironment) : undefined;
           const acknowledgements = allowanceEnvironment !== undefined && Number(env.SCHEMA_VERSION) >= 24
@@ -266,6 +275,7 @@ export async function handleRuntimeSync(request: Request, env: Env, context?:Exe
       workspaceStatus: latest.workspaceStatus, revokedAt: latest.revokedAt };
     delete result.binding;
     delete result.permissions;
+    delete result.invoiceIssues;
     delete result.allowances;
     delete result.unclosedAllowances;
     delete result.pendingReturnAcknowledgements;

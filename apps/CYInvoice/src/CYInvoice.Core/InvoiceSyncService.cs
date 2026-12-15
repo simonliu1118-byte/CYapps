@@ -419,11 +419,16 @@ public sealed class InvoiceSyncService
             }
         }
 
+        var localOnly = repository.Settings.LoadOrCreate().CloudMode == CloudModes.LocalOnly;
         foreach (var record in local.Where(r => !processedLocalIds.Contains(r.Id) &&
                      (r.InvoiceState == InvoiceStates.Unknown ||
                       account.Environment == Environments.Test && r.InvoiceState == InvoiceStates.Changing && IsInRange(r, startDate, endDate))))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            // Cloud owns the attempt through completion. Once opened, the normal verified
+            // order query below fills in the local invoice without issuing another f0401.
+            if (!localOnly && record.ExtensionData?.TryGetValue(PendingIssue.Key, out var pending) == true &&
+                (!pending.TryGetProperty("CloudState", out var state) || state.GetString() != "opened")) continue;
             var order = EffectiveOrderId(record);
             var identity = new IssueIdentity(record.InvoiceNumber.Trim(), order);
             try
@@ -449,7 +454,7 @@ public sealed class InvoiceSyncService
                     ResolveIssues(problems, accountKey, identity, InvoiceSyncIssueTypes.QueryFailed);
                     // Never reconstruct an old request from display fields. A listed invoice
                     // with a conflicting query is also not a safe candidate for a resend.
-                    if (remote.Any(item => item.OrderId.Trim() == order)) continue;
+                    if (!localOnly || remote.Any(item => item.OrderId.Trim() == order)) continue;
                     var outcome = await RetryMissingAsync(gateway, record, order, cancellationToken).ConfigureAwait(false);
                     if (outcome == RetryOutcome.AccountError)
                         AddIssueProblem(problems, accountKey, "", order, InvoiceSyncIssueTypes.AccountError, record.ErrorMessage);

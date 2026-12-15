@@ -18,7 +18,8 @@ public sealed class ServiceConnectionException(string message, Exception? inner 
 // Service reachability is not Employee authorization. Providers retain their
 // original action-time authority checks and their existing protected fallback.
 public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http = null, Action? forgetRejectedAuthority = null,
-    CyIdOfflineCache? cyIdOffline = null, CloudEmployeeCacheStore? builtInCache = null, string? baseDirectory = null)
+    CyIdOfflineCache? cyIdOffline = null, CloudEmployeeCacheStore? builtInCache = null, string? baseDirectory = null,
+    InvoiceStore? invoices = null)
 {
     private readonly SemaphoreSlim checkGate = new(1, 1);
     private readonly object checkTaskGate = new();
@@ -109,7 +110,8 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
                 CloudAllowanceSubmissionService.RestorePendingIssues(dataDirectory, current.ProductionInvoice, current.CloudWorkspaceId);
                 CloudInvoiceVoidPending.RestoreIssues(dataDirectory, current.ProductionInvoice, current.CloudWorkspaceId);
             }
-            var allowanceIds = dataDirectory is null || !synchronize ? [] : new InvoiceSyncIssueStore(dataDirectory).Unresolved(accountKey)
+            var unresolved = dataDirectory is null || !synchronize ? [] : new InvoiceSyncIssueStore(dataDirectory).Unresolved(accountKey);
+            var allowanceIds = dataDirectory is null || !synchronize ? [] : unresolved
                 .Where(i => i.IssueType.StartsWith("cloud_allowance_", StringComparison.Ordinal) ||
                     i.IssueType.StartsWith("cloud_invoice_void_", StringComparison.Ordinal)).Select(i => i.OrderId)
                 .Concat(CloudAllowanceSubmissionService.PendingIds(dataDirectory, current.ProductionInvoice))
@@ -123,9 +125,12 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
             var issueCursor = cursors.RootElement.TryGetProperty("issue", out var ic) ? ic.GetString() ?? "" : "";
             var voidCursor = cursors.RootElement.TryGetProperty("void", out var vc) ? vc.GetString() ?? "" : "";
             var invoiceVoidCursor = cursors.RootElement.TryGetProperty("invoiceVoid", out var ivc) ? ivc.GetString() ?? "" : "";
+            var invoiceIssues = dataDirectory is not null && synchronize
+                ? new CloudInvoiceIssues(stateStore!, invoices ??= new InvoiceStore(dataDirectory, current.ProductionInvoice),
+                    unresolved, current, seller) : null;
             request.Content = synchronize
                 ? JsonContent.Create(new { synchronize, authorities, allowanceIds, allowanceIssueCursor = issueCursor,
-                    allowanceVoidCursor = voidCursor, invoiceVoidCursor, allowanceEventCursor, allowanceEnvironment = Environments.ToCloud(current.Environment) })
+                    allowanceVoidCursor = voidCursor, invoiceVoidCursor, allowanceEventCursor, invoiceIssues = invoiceIssues?.Report, allowanceEnvironment = Environments.ToCloud(current.Environment) })
                 : JsonContent.Create(new { synchronize, authorities, allowanceIds, allowanceIssueCursor = issueCursor,
                     allowanceVoidCursor = voidCursor, allowanceEventCursor });
             using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
@@ -200,6 +205,8 @@ public sealed class ServiceConnectivity(SettingsStore settings, HttpClient? http
                     cyIdOffline.InvalidateEmployees(permissions.GetProperty("invalidated").EnumerateArray()
                         .Select(id => id.GetString() ?? throw new InvalidDataException("權限失效清單無效。")).ToHashSet(StringComparer.Ordinal));
             }
+            if (invoiceIssues is not null && root.TryGetProperty("invoiceIssues", out var issueResult))
+                invoiceIssues.Accept(issueResult);
             if (dataDirectory is not null && root.TryGetProperty("allowances", out var allowances))
             {
                 if (allowances.ValueKind != JsonValueKind.Array || allowances.GetArrayLength() > 150)

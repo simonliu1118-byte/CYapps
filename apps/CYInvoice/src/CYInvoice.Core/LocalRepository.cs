@@ -93,7 +93,7 @@ public sealed class LocalRepository
         var connections = new ServiceConnectivity(settings, serviceHttp, () => {
             cloudEmployees.Clear();
             cyIdOffline.Forget();
-        }, cyIdOffline, cloudEmployees, baseDirectory);
+        }, cyIdOffline, cloudEmployees, baseDirectory, invoices);
         var identityRuntime = new IdentityProviderRuntime(
             settings,
             new LocalIdentityProvider(employees),

@@ -105,7 +105,7 @@ function fakeOneShotProvider(allowanceNumber,collision=false,expectedKey="sHeq7t
 async function fixture(){
  const sql=new DatabaseSync(":memory:");
  const migrations=readdirSync("migrations").filter(x=>/^\d{4}_.*\.sql$/.test(x)).sort();
- assert.equal(migrations.at(-1),"0024_allowance_approved_outcomes.sql");
+ assert.equal(migrations.at(-1),"0025_invoice_sync_issues.sql");
  for(const f of migrations.filter(x=>x<"0014"))
   sql.exec(readFileSync("migrations/"+f,"utf8"));
  sql.prepare("INSERT INTO workspaces(workspace_id,display_name) VALUES(?,'Synthetic')").run(ws);

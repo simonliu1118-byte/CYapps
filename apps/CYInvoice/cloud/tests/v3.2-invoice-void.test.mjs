@@ -1,3 +1,4 @@
+import {testInvoiceIssues} from "./invoice-sync-issues.mjs";
 import assert from "node:assert/strict";
 import {readFileSync,readdirSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
@@ -41,13 +42,15 @@ async function fixture(){
   VALUES(?,'12345678',?,1,'manager',?,'2026-12-10T01:00:00.000Z')`).run(ws,appKey,devB);
  sql.prepare("UPDATE devices SET token_hash=? WHERE device_id=?").run(await hash(rawA),devA);
  sql.prepare("UPDATE devices SET token_hash=? WHERE device_id=?").run(await hash(rawB),devB);
- const runD1=(q,args)=>{const total=()=>Number(sql.prepare("SELECT total_changes() AS n").get().n);const b=total();sql.prepare(q).run(...args);return {meta:{changes:total()-b}};};
+ const usage={read:0,written:0};
+ const measured=q=>/unknown_issue_requests|invoice_repair_issues|SELECT seller_invoice,revision,amego_app_key_ciphertext/.test(q);
+ const runD1=(q,args)=>{const total=()=>Number(sql.prepare("SELECT total_changes() AS n").get().n);const b=total();sql.prepare(q).run(...args);const changes=total()-b;if(measured(q))usage.written+=changes;return {meta:{changes}};};
  class Statement{constructor(q){this.q=q;this.args=[];}bind(...a){this.args=a;return this;}
-  async first(){return sql.prepare(this.q).get(...this.args)??null;}
-  async all(){return {results:sql.prepare(this.q).all(...this.args)};}
+  async first(){const row=sql.prepare(this.q).get(...this.args);if(row&&measured(this.q))usage.read++;return row??null;}
+  async all(){const results=sql.prepare(this.q).all(...this.args);if(measured(this.q))usage.read+=results.length;return {results};}
   async run(){return runD1(this.q,this.args);}}
  const db={prepare:q=>new Statement(q),async batch(parts){sql.exec("BEGIN IMMEDIATE");try{const r=parts.map(p=>runD1(p.q,p.args));sql.exec("COMMIT");return r;}catch(e){sql.exec("ROLLBACK");throw e;}}};
- return {sql,db};
+ return {sql,db,usage};
 }
 // Fake AMEGO: invoice state machine + scripted f0501 answers.
 function amego(){
@@ -98,6 +101,7 @@ const savedFetch=globalThis.fetch;globalThis.fetch=(u,o)=>fake.transport(u,o);
 try{
  const {sql,db}=await fixture();
  const user=principal("USER","employee","1111"),admin=principal("ADMIN","manager","2222");
+ await testInvoiceIssues({fixture,bundle,baseConfig,admin,ws,devA,rawA,rawB,handleRuntimeSync});
  const employeeEnv=baseConfig(db,user),managerEnv=baseConfig(db,admin);
  const create=(env,id,extra={})=>call(env,"create",{applicationId:id,environment:"test",invoiceNumber:invoice,reason:"重複開立",paperReceiptState:"electronic",...extra});
 

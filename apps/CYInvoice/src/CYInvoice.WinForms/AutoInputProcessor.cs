@@ -179,7 +179,7 @@ internal sealed class AutoInputProcessor(LocalRepository repository, InvoiceServ
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
             catch (UnknownInvoiceResultException)
             {
-                results.Add(new(orderId, "unknown", Message: "光貿開立結果不明，原開票電腦將於同步時查明，請勿重複開立"));
+                results.Add(new(orderId, "unknown", Message: "光貿開立結果不明，將於同步時查明，請勿重複開立"));
             }
             catch (LocalPersistenceException)
             {

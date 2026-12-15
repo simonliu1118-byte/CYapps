@@ -163,7 +163,7 @@ export function applyAllowanceActivation(config,settings,intent) {
   if(!intent)return config;
   check(['enable','disable'].includes(intent),'ALLOWANCE_ACTIVATION_INTENT_INVALID');
   const vars=runtimeVars(settings.bindings);
-  check(vars.CYID_ENABLED==='true' && ['22','23','24'].includes(vars.SCHEMA_VERSION) && vars.COMPANY_SETTINGS_ENABLED==='true','ALLOWANCE_ACTIVATION_RUNTIME_INVALID');
+  check(vars.CYID_ENABLED==='true' && ['22','23','24','25'].includes(vars.SCHEMA_VERSION) && vars.COMPANY_SETTINGS_ENABLED==='true','ALLOWANCE_ACTIVATION_RUNTIME_INVALID');
   check(settings.bindings.some(b=>b.name==='COMPANY_SETTINGS_KEY_HEX' && b.type==='secret_text'),
     'ALLOWANCE_ACTIVATION_COMPANY_KEY_REQUIRED');
   for(const name of ['ALLOWANCE_API_ENABLED','ALLOWANCE_G0401_SEND_ENABLED','ALLOWANCE_G0501_SEND_ENABLED'])
@@ -178,7 +178,7 @@ export function applyAllowanceActivation(config,settings,intent) {
 export function requiredDeploymentMigrations(settings,canonical,intent) {
   if(intent!=='disable')return canonical;
   const schema=settings.bindings.find(b=>b.type==='plain_text'&&b.name==='SCHEMA_VERSION')?.text;
-  check(['22','23','24'].includes(schema)&&canonical.length>=Number(schema),'ALLOWANCE_ACTIVATION_RUNTIME_INVALID');
+  check(['22','23','24','25'].includes(schema)&&canonical.length>=Number(schema),'ALLOWANCE_ACTIVATION_RUNTIME_INVALID');
   return canonical.slice(0,Number(schema));
 }
 
@@ -192,6 +192,7 @@ const schemaUpgrades = {
   '21:22': {from:'21',to:'22',migration:'0022_allowance_unsent_withdrawal.sql'},
   '22:23': {from:'22',to:'23',migration:'0023_allowance_return_decision.sql'},
   '23:24': {from:'23',to:'24',migration:'0024_allowance_approved_outcomes.sql'},
+  '24:25': {from:'24',to:'25',migration:'0025_invoice_sync_issues.sql'},
 };
 const validSchemaUpgrade = upgrade => Object.values(schemaUpgrades).some(step =>
   upgrade?.from === step.from && upgrade?.to === step.to && upgrade?.migration === step.migration);
@@ -202,12 +203,13 @@ export function resolveSchemaUpgrade(settings, canonical, applied, operation, re
   const step = schemaUpgrades[requested];
   const plain = name => settings.bindings.find(b => b.name === name && b.type === 'plain_text')?.text;
   check(plain('CYID_ENABLED') === 'true' && plain('SCHEMA_VERSION') === step.from, 'SCHEMA_UPGRADE_SOURCE_INVALID');
-  check([19,20,21,22,23,24].includes(canonical.length) && canonical[18] === schemaUpgrades['18:19'].migration &&
+  check([19,20,21,22,23,24,25].includes(canonical.length) && canonical[18] === schemaUpgrades['18:19'].migration &&
     (canonical.length === 19 || canonical[19] === schemaUpgrades['19:20'].migration) &&
     (canonical.length < 21 || canonical[20] === schemaUpgrades['20:21'].migration) &&
     (canonical.length < 22 || canonical[21] === schemaUpgrades['21:22'].migration) &&
     (canonical.length < 23 || canonical[22] === schemaUpgrades['22:23'].migration) &&
     (canonical.length < 24 || canonical[23] === schemaUpgrades['23:24'].migration) &&
+    (canonical.length < 25 || canonical[24] === schemaUpgrades['24:25'].migration) &&
     canonical[Number(step.to)-1] === step.migration,
     'SCHEMA_UPGRADE_TARGET_INVALID');
   // A staged rollout requires the exact target prefix. In a schema20 source,
@@ -414,6 +416,8 @@ export function checkMigrations(applied, canonical, requireComplete = false) {
   const knownV32Return = canonical.slice(-11).join('|') === v32Return.join('|');
   const v32Approved = [...v32Return,'0024_allowance_approved_outcomes.sql'];
   const knownV32Approved = canonical.slice(-12).join('|') === v32Approved.join('|');
+  const invoiceSync = [...v32Approved,'0025_invoice_sync_issues.sql'];
+  const knownInvoiceSync = canonical.slice(-13).join('|') === invoiceSync.join('|');
   const suffix = options => pending.length === options.length &&
     options.every((name,i) => pending[i] === name);
   check(pending.length === 0 ||
@@ -426,6 +430,7 @@ export function checkMigrations(applied, canonical, requireComplete = false) {
     (knownV32Automatic && v32Automatic.some((_,i)=>suffix(v32Automatic.slice(i)))) ||
     (knownV32Withdrawal && v32Withdrawal.some((_,i)=>suffix(v32Withdrawal.slice(i)))) ||
     (knownV32Return && v32Return.some((_,i)=>suffix(v32Return.slice(i)))) ||
+    (knownInvoiceSync && invoiceSync.some((_,i)=>suffix(invoiceSync.slice(i)))) ||
     (knownV32Approved && v32Approved.some((_,i)=>suffix(v32Approved.slice(i)))),
     'UNREVIEWED_PENDING_MIGRATIONS');
   check(!requireComplete || pending.length === 0, 'MIGRATION_NOT_COMPLETE');

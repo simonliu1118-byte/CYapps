@@ -105,6 +105,52 @@ internal static class ServiceConnectivityTests
         await ThrowsAsync<OperationCanceledException>(() => repository.Connections.CheckAsync(cancelled.Token));
     }
 
+    private static async Task InvoiceIssueRoundAsync(LocalRepository repository, ServiceConnectivity connection, Services services)
+    {
+        const string order = "SYNTHETIC-ORDER";
+        var original = new IssueRequest { OrderId = order, TotalAmount = 105 };
+        repository.Invoices.Append(new InvoiceRecord
+        {
+            Id = "local-issue", Environment = Environments.Test, SellerInvoice = AmegoDefaults.TestInvoice,
+            OrderId = order, ApiOrderId = order, InvoiceState = InvoiceStates.Unknown,
+            ExtensionData = new() { ["pending_f0401"] = JsonSerializer.SerializeToElement(
+                new { Request = original, Sent = DateTimeOffset.UtcNow.AddMinutes(-3), QueryOnly = false }) },
+        });
+        var store = new InvoiceSyncIssueStore(repository.DataDirectory);
+        store.Record("test|12345678", "", "OTHER", InvoiceSyncIssueTypes.AmbiguousMatch, "PRIVATE_TEXT", DateTimeOffset.UtcNow);
+        object Result(string status, object[] rows) => new
+        {
+            ok=true, device=new {workspaceId="ws_services",deviceId="dev_services",status="active",workspaceStatus="active"},
+            binding=new {provider="CYID",workspaceId="ws_services",identityWorkspaceId="identity_services",applicationId="CYINVOICE",consumerVersion="1.0.3"},
+            permissions=new {ok=true,invalidated=Array.Empty<string>()},
+            invoiceIssues=new {rows,outcomes=new[]{new {id="local-issue",orderId=order,state=status,code=3040101,reason="fixture"}}}
+        };
+        services.Reply = Result("processing", [new { kind="unknown_issue",orderId=order,invoiceNumber="",computer="PC-A",
+            state="processing",created=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }]);
+        var gateway = new Gateway();
+        await new InvoiceSyncService(repository, (_, _) => gateway).SyncRecentAsync();
+        Check(gateway.Calls == 0, "cloud mode leaves unresolved orders to the worker");
+        Check((await connection.CheckAsync()).CloudAvailable,"report accepted");
+        var report = services.Report;
+        Check(report.GetProperty("attempts")[0].GetProperty("data").GetString()==JsonSerializer.Serialize(original),
+            "original f0401 sent verbatim");
+        Check(report.GetProperty("repairs").GetArrayLength()==1 && !report.GetRawText().Contains("PRIVATE_TEXT"),
+            "maintenance report omits local error");
+        Check(new InvoiceWorkQueue(repository).Load().UploadIssues.Any(i=>i.SourceComputer=="PC-A" && i.Message=="雲端查明中"),
+            "active cloud issue is visible");
+        services.Reply = Result("failed", []);
+        Check((await connection.CheckAsync()).CloudAvailable,"failure sync");
+        Check(!services.Report.TryGetProperty("repairs",out _) &&
+            !services.Report.GetProperty("attempts")[0].TryGetProperty("data",out _),"acknowledged data is not resent");
+        var record = repository.Invoices.LoadOrCreate().Single(i=>i.Id=="local-issue");
+        Check(record.InvoiceState==InvoiceStates.Failed && record.ErrorMessage=="光貿回覆 3040101：fixture" &&
+            record.ExtensionData?.ContainsKey("pending_f0401")!=true,"definitive failure retires original");
+        store.ResolveMatching("test|12345678","","OTHER",DateTimeOffset.UtcNow,InvoiceSyncIssueTypes.AmbiguousMatch);
+        Check((await connection.CheckAsync()).CloudAvailable && services.Report.GetProperty("repairs").GetArrayLength()==0,
+            "clear repaired list");
+        Check(!new InvoiceWorkQueue(repository).Load().UploadIssues.Any(i=>i.SourceComputer!=null),"closed rows disappear");
+    }
+
     private static async Task AggregateSyncAsync()
     {
         using var temporary = new AuthorityTemporaryDirectory();
@@ -125,6 +171,7 @@ internal static class ServiceConnectivityTests
             builtInCache: repository.CloudEmployees, baseDirectory: temporary.Path);
         settings.ProductionInvoice="12345675";
         repository.Settings.Save(settings);
+        await InvoiceIssueRoundAsync(repository, connection, services);
         var issueStore=new InvoiceSyncIssueStore(repository.DataDirectory);
         issueStore.ApplyCloudAllowance("test|12345678","application_production","issue","processing","open","");
         issueStore.ApplyCloudAllowance("test|12345678","different_application","issue","processing","open","");
@@ -472,6 +519,7 @@ internal static class ServiceConnectivityTests
         public object? Reply { get; set; }
         public HttpStatusCode? HttpFailure { get; set; }
         public List<bool> Synchronizations { get; } = [];
+        public JsonElement Report { get; private set; }
         public string? SelectedEnvironment { get; private set; }
         public TaskCompletionSource? CloudRelease { get; set; }
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -482,6 +530,7 @@ internal static class ServiceConnectivityTests
                     { Content = JsonContent.Create(new { timestamp = 1791626400 }) });
             Check(request.Method == HttpMethod.Post && request.RequestUri.AbsolutePath == "/v1/runtime/sync", "only the aggregate route is used");
             using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync(cancellationToken).GetAwaiter().GetResult());
+            if (body.RootElement.TryGetProperty("invoiceIssues",out var report)) Report=report.Clone();
             Synchronizations.Add(body.RootElement.GetProperty("synchronize").GetBoolean());
             if (body.RootElement.TryGetProperty("allowanceEnvironment", out var selected))
                 SelectedEnvironment = selected.GetString();
@@ -507,6 +556,9 @@ internal static class ServiceConnectivityTests
 
     private sealed class Gateway : IAmegoGateway
     {
+        public Task<InvoiceListResponse> ListInvoicesAsync(DateOnly startDate, DateOnly endDate, int page = 1,
+            int limit = 500, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new InvoiceListResponse(0, "", 1, 1, 0, []));
         public int Calls { get; private set; }
         private Task<T> Unexpected<T>() { Calls++; throw new InvalidOperationException("Unexpected business call"); }
         public Task<IssueResponse> IssueAsync(IssueRequest request, CancellationToken token = default) => Unexpected<IssueResponse>();

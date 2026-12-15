@@ -1,10 +1,14 @@
 # CYInvoice Cloud Reference Backend
 
-V3.2.9 Build 1 僅更新桌面端，由原開票電腦查明結果，不需部署或 migration。Cloud 0.9.20 與 schema 25 尚未實作，留待 WO-3.3.0 Build 2。
+V3.2.9 Build 2 配套 Cloud 0.9.20（未部署）。0025 新增 unknown_issue_requests 與 invoice_repair_issues。維護程序見 [交接](../docs/V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。
+
+runtime/sync 在 schema 25 及既有公司設定金鑰、折讓 API 啟用時處理 invoiceIssues。原機回報最多 100 個開立紀錄，收到接收確認後只帶識別與訂單編號。例外的原 f0401 以公司金鑰加密，結案移除。依工作區每輪最多 10 筆到期案件，60 秒後再查，帳號問題 300 秒。僅 71 且滿 120 秒可同號重送，3040171 改為只查詢。
+
+維修清單變動時，原機回報最多 100 筆並以單一 D1 batch 整份取代，空陣列清除，省略則不變。回傳同工作區與環境最多 200 筆待查與他機維修列，電腦名稱採用裝置登記名稱。schema 24 不讀寫新表。
 
 Cloud 0.9.18 為 V3.2.0 配套（schema 24，migration `0024_allowance_approved_outcomes.sql`，升級 marker `23:24`）：核准後執行不再卡死，系統退回結案改為留在上傳問題等管理員確認（新增只增不改表 `allowance_return_acknowledgements`、路由 `POST /v1/allowances/return-acknowledge`，runtime sync 另回 `pendingReturnAcknowledgements`）。schema 未達 24 時，新的折讓核准回 503 `ALLOWANCE_EXECUTION_UPDATE_REQUIRED`，故部署 0.9.18 須同批執行 migration 0024。2026-12-11 已部署：原 Worker 現為 Cloud 0.9.18／schema 與 marker 24，D1 已套用 0024。0.9.17（同步回傳所有未結案折讓，核准未保存可再核准或退回）為前一版。受控維護見 [本機交接](../docs/V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。
 
-Canonical migration為0024（原Worker D1 已套用至0024）。以下為2026-11-24 V3.1.52／Cloud0.9.15 歷史紀錄：使用者已批准該批合併及正式發行。2026-11-24本機MCP已完成原Worker受控更新與before／deploy／after、平台版本及線上bundle驗證，固定部署Source `abcf554809842973f218ee30d9dde484850d23b3`。schema與marker23／CYID_ONLY、正式CYID兩綁定、scope、Secrets、Routes與原折讓旗標保留，沒有migration或真交易。提出者可依原actor／Workspace／Device／revision／Grant／Ledger防護讀取與撤回本人未核准G0401，不擴大主管核准或G0501權限。詳見 [本機交接](../docs/V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)；真人業務及DPI驗收仍待完成。
+Canonical migration 為 0025（原Worker D1 已套用至0024）。以下為2026-11-24 V3.1.52／Cloud0.9.15 歷史紀錄：使用者已批准該批合併及正式發行。2026-11-24本機MCP已完成原Worker受控更新與before／deploy／after、平台版本及線上bundle驗證，固定部署Source `abcf554809842973f218ee30d9dde484850d23b3`。schema與marker23／CYID_ONLY、正式CYID兩綁定、scope、Secrets、Routes與原折讓旗標保留，沒有migration或真交易。提出者可依原actor／Workspace／Device／revision／Grant／Ledger防護讀取與撤回本人未核准G0401，不擴大主管核准或G0501權限。詳見 [本機交接](../docs/V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)；真人業務及DPI驗收仍待完成。
 
 ## Environment labels and last verified identity target
 

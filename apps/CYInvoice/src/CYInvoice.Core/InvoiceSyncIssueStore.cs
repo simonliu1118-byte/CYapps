@@ -30,7 +30,10 @@ public sealed record InvoiceSyncIssue(
     string IssueType,
     string Message,
     DateTimeOffset CreatedUtc,
-    DateTimeOffset? ResolvedUtc);
+    DateTimeOffset? ResolvedUtc)
+{
+    public string? SourceComputer { get; init; }
+}
 
 public sealed record CloudAllowanceApprovalProblem(string Label, string Step, string Reason, string Next)
 {
