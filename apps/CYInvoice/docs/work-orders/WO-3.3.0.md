@@ -1,6 +1,6 @@
 # WO-3.3.0 上傳問題分類與跨機顯示、結果不明由雲端查明重開、自動訂單編號撞號換號、狀態列「檢查更新」
 
-- 狀態：Build 1 已合併（[#702](https://github.com/simonliu1118-byte/CYapps/pull/702)）；Build 2（[#703](https://github.com/simonliu1118-byte/CYapps/pull/703)）審查修正已提交，V3.2.9 Build 3 待複審
+- 狀態：Build 1 已合併（[#702](https://github.com/simonliu1118-byte/CYapps/pull/702)）；Build 2／3（[#703](https://github.com/simonliu1118-byte/CYapps/pull/703)）審查通過（待合併、待部署 Cloud 0.9.20＋schema 25）
 - 分支：`cyinvoice/v3.3.0-build2`，從 main 31eea54 開出。PR：[Build 2 #703](https://github.com/simonliu1118-byte/CYapps/pull/703)（Draft）。
 - 版本（使用者 2026-12-15 定案）：工程版一律為 `VERSION` **3.2.9**，`BUILD` 從 1 起、每次返修 +1；本單全部完成並經審查驗收後，才由審查者改為正式版 `VERSION` 3.3.0、`BUILD` 0 發行。執行者不得把工程包標成 3.3.0。Cloud 0.9.20、schema 25（migration `0025_*`，升級 marker `24:25`）
 - 依據：`apps/CYInvoice/PROJECT_RULES.md`（§4：光貿 API 行為一律以官方文件與錯誤代碼表為準）；光貿 [API 文件](https://invoice.amego.tw/api_doc/)、[錯誤代碼表](https://invoice.amego.tw/info_detail?mid=71)；[V3.2 計畫](../V3_2_IMPLEMENTATION_PLAN.md)（光貿回覆代碼為唯一權威、同號重送 120 秒規則、Cloud 直接送光貿的作廢流程）；[TODO V3.3](../TODO.md#v33)
@@ -233,4 +233,9 @@
 5. **說明或還原 `cloud/wrangler.jsonc` 的 `SCHEMA_VERSION` 21→25**：不在本單範圍；正式部署的 schema 由部署流程的 `schema_upgrade` 決定。若非必要請還原；若必要，在完成報告說明原因。
 
 每項只補 1 個對應測試（雲端 1～3 可共用一個測試案例組；桌面 4 一個 Sync 測試）。不加其他防護或開關。
+
+### V3.2.9 Build 3（2026-12-15，Claude）
+
+- 結論：**通過**。Build 2 審查的 5 點必修逐項確認：雲端內容不符、永久查詢代碼（51、31～34）、原請求無法解密都改為停止排程並列「請回報程式維修」；桌面結果不明遇 51 列維修並停查，`pending_f0401` 納入保留期的未結工作；`wrangler.jsonc` 還原為 21 並以測試固定。PR head 43d3164 的 Windows Build、Cloud Check、部署模擬、Governance 通過；本機 Cloud `tsc`／`npm test`、Core 87/87、Sync 38/38 通過。
+- 審查者直接修正的小項目：Build 3 把查詢的帳號設定代碼（11～16、19、22）一併歸為「程式維修」並停止排程，與 §2.2「光貿帳號設定錯誤，修正設定後下一輪自動再判斷」不符。審查者恢復查詢遇帳號設定代碼時列為 `problem`（300 秒後再判斷），並在 `cloud/tests/invoice-sync-issues.mjs` 加 1 個對應案例。
 

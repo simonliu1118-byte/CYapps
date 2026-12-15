@@ -118,6 +118,7 @@ export async function resumeUnknownIssues(db:D1Database, key:string, workspace:s
       query=await post("invoice_query",JSON.stringify({type:"order",order_id:row.order_id}),credentials,transport,clock());
     } catch { continue; }
     if ([10,18,21].includes(query.code)) continue;
+    if (accountError(query.code)) { await problem(query.code); continue; }
     if (query.code===0) {
       const rows=Array.isArray(query.data)?query.data:[query.data];
       const invoice=rows[0];

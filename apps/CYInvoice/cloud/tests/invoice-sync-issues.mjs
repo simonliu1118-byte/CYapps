@@ -96,6 +96,12 @@ export async function testInvoiceIssues({fixture,bundle,baseConfig,admin,ws,devA
     assert.equal(queries,afterExpiry);
     assert.equal(row("expired").state,"repair");
     assert.equal(row("expired").next_check,null);
+    // An account-setting reply on the query stays a retryable problem, not a repair.
+    queryReply={code:11};
+    await sync(rawA,{attempts:[{...original,id:"account"}]});
+    assert.equal(row("account").state,"problem");
+    assert.notEqual(row("account").next_check,null);
+    sql.prepare("DELETE FROM unknown_issue_requests WHERE record_id='account'").run();
 
     // 3. An unreadable request does not abort the next due order.
     const {syncInvoiceIssues}=await bundle("invoice-sync-issues.ts");
