@@ -1,6 +1,6 @@
 # WO-3.3.0 上傳問題分類與跨機顯示、結果不明由雲端查明重開、自動訂單編號撞號換號、狀態列「檢查更新」
 
-- 狀態：Build 1 已合併（[#702](https://github.com/simonliu1118-byte/CYapps/pull/702)）；Build 2／3（[#703](https://github.com/simonliu1118-byte/CYapps/pull/703)）審查通過並合併；Cloud 0.9.20＋schema 25 已於 2026-12-15 部署，待使用者實機驗收（§7）後發行 V3.3.0
+- 狀態：兩階段完成（#702、#703），Cloud 0.9.20＋schema 25 已部署；使用者 2026-12-16 指示以 **V3.2.9 正式發行**；待使用者實機驗收（§7）
 - 分支：`cyinvoice/v3.3.0-build2`，從 main 31eea54 開出。PR：[Build 2 #703](https://github.com/simonliu1118-byte/CYapps/pull/703)（Draft）。
 - 版本（使用者 2026-12-15 定案）：工程版一律為 `VERSION` **3.2.9**，`BUILD` 從 1 起、每次返修 +1；本單全部完成並經審查驗收後，才由審查者改為正式版 `VERSION` 3.3.0、`BUILD` 0 發行。執行者不得把工程包標成 3.3.0。Cloud 0.9.20、schema 25（migration `0025_*`，升級 marker `24:25`）
 - 依據：`apps/CYInvoice/PROJECT_RULES.md`（§4：光貿 API 行為一律以官方文件與錯誤代碼表為準）；光貿 [API 文件](https://invoice.amego.tw/api_doc/)、[錯誤代碼表](https://invoice.amego.tw/info_detail?mid=71)；[V3.2 計畫](../V3_2_IMPLEMENTATION_PLAN.md)（光貿回覆代碼為唯一權威、同號重送 120 秒規則、Cloud 直接送光貿的作廢流程）；[TODO V3.3](../TODO.md#v33)
