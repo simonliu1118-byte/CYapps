@@ -77,7 +77,7 @@ async function photo(file){
 }
 async function upload(files){
   const list=await Promise.all(files.map(photo));
-  if(list.length)change(()=>doc().layers.unshift(...list.reverse()),list.at(-1));
+  if(list.length)change(()=>doc().layers.unshift(...list.slice().reverse()),list.at(-1));
 }
 function drop(target,fn){
   target.ondragover=e=>e.preventDefault();
@@ -230,9 +230,9 @@ function slots(){
       const actions=box('acts'),view=box('img');
       if(r)view.append(img(r.thumbnail||thumbnail(applyPreset(scene(mode),r))));else view.append('空白 '+slot);
       const save=async()=>{
-        const blank=applyPreset(scene(mode),layout(doc()));
+        const blank=copy(doc());
+        blank.layers=blank.layers.filter(l=>l.kind!=='photo'&&l.kind!=='badge');
         blank.bg=null;
-        for(const l of blank.layers)if(l.fields.length)l.values=l.hints;
         await store.layouts.save({...layout(doc()),id,slot,name:name.value.trim()||r?.name||'排版 '+slot,thumbnail:thumbnail(blank)});
         await read();
       };

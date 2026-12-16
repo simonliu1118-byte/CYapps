@@ -210,3 +210,10 @@ td img{width:70px}.drop{border:2px dashed var(--border-strong);padding:12px}text
 .panel-body{overflow:visible}.section{padding:12px 0}.dialog-surface{max-height:88dvh}
 #drop{font-size:12px}.bg-grid,.slot-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+@media(min-width:821px){
+  #fields:has(.badges) .section{padding:6px 0}
+  #fields:has(.badges) .section h3{margin-bottom:4px}
+  #fields:has(.badges) .section:nth-child(3) .stack,
+  #fields:has(.badges) .section:nth-child(4) .stack{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #fields:has(.badges) .thumb.gallery{aspect-ratio:2}
+}

@@ -76,7 +76,7 @@ for(const id of ['ad','discount']){
 }
 await shot('zones');
 await p.click('#layouts');await p.click('#save');await click('存到這格');
-await click('覆蓋');await click('覆蓋存檔');await close();
+await click('覆蓋');await click('覆蓋存檔');await p.locator('dialog[open]').nth(1).waitFor({state:'hidden'});await close();
 await p.click('#layouts');await p.click('#reset');await click('重設排版');
 await p.click('#layouts');await p.click('#apply');await click('套用');
 assert.ok(await p.isVisible('#ad')&&await p.isVisible('#discount'));
@@ -92,7 +92,7 @@ await choose(()=>click('匯入備份'),out+'backup.zip');
 await Promise.all([p.waitForEvent('load'),click('匯入並重新載入')]);
 await p.waitForSelector('#app');
 await p.click('#layouts');await p.click('#save');await click('刪除');await click('刪除排版');
-await p.locator('.slot-grid .acts button').nth(3).waitFor();await close();
+await p.getByRole('button',{name:'存到這格'}).nth(3).waitFor();await close();
 await p.click('#batch');
 const files=p.locator('dialog input[type=file]');
 await files.first().setInputFiles(out+'products.xlsx');

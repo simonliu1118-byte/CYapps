@@ -108,7 +108,8 @@ export function applyPreset(d,row){
       if(o.align)l.align=o.align;
       if(o.color)l.color=o.bodyColor||o.color;
     }
-    if(l.id==='logo'&&p.flags?.showTaiwanLogo!=null)l.hidden=!p.flags.showTaiwanLogo;
+    const flag={logo:'showTaiwanLogo',exclusive:'showExclusive',select:'showSelect'}[l.id];
+    if(flag&&p.flags?.[flag]!=null)l.hidden=!p.flags[flag];
   }
   d.layers.sort((a,b)=>layers.findIndex(o=>o.id===a.id)-layers.findIndex(o=>o.id===b.id));
   return d;
