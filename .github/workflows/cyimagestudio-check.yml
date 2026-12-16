@@ -49,6 +49,7 @@ jobs:
           python3 scripts/fixtures.py
           npm install --ignore-scripts --no-save --package-lock=false --no-audit --no-fund playwright@1.56.1
           node scripts/smoke.cjs
+          node scripts/check-reference.cjs
           python3 scripts/fixtures.py check
       - name: Attach placeholder UI screenshots
         uses: actions/upload-artifact@v4
@@ -68,3 +69,4 @@ jobs:
       - name: Remove CI-only generated files
         if: always()
         run: rm -rf wrangler.ci.generated.jsonc dist
+

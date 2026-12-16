@@ -1,10 +1,29 @@
+import {backgroundIds,scene,applyPreset,layout,groupOf} from './model.js';
+function normalize(r) {
+  const {id,mode,slot,name,createdAt,updatedAt,owner,version,legacyTime}=r;
+  if(groupOf(mode)<0)return {id,mode,slot,name,createdAt,updatedAt,owner,version,legacyTime,layers:[]};
+  return {id,mode,slot,name,createdAt,updatedAt,owner,version,legacyTime,
+    ...layout(applyPreset(scene(mode),r)),thumbnail:r.doc?null:r.thumbnail};
+}
 // IndexedDB adapter. Each CY ID has an independent database; company files are never persisted.
-const tables=['assets','works','layouts'];
+const tables=['assets','layouts'];
 export async function openStudio(owner) {
   if(!owner) throw Error('缺少使用者資料');
   const db=await new Promise((resolve,reject)=>{
-    const req=indexedDB.open('CYImageStudio:'+owner,1);
-    req.onupgradeneeded=()=>tables.forEach(t=>req.result.createObjectStore(t,{keyPath:'id'}));
+    const req=indexedDB.open('CYImageStudio:'+owner,2);
+    req.onupgradeneeded=()=>{
+      const db=req.result;
+      if(db.objectStoreNames.contains('works'))db.deleteObjectStore('works');
+      for(const t of tables)if(!db.objectStoreNames.contains(t)) db.createObjectStore(t,{keyPath:'id'});
+      req.transaction.objectStore('assets').openCursor().onsuccess=e=>{
+        const c=e.target.result;if(!c)return;
+        if(c.key.startsWith('photo-'))c.delete();c.continue();
+      };
+      req.transaction.objectStore('layouts').openCursor().onsuccess=e=>{
+        const c=e.target.result;if(!c)return;
+        c.update(normalize(c.value));c.continue();
+      };
+    };
     req.onerror=()=>reject(req.error);req.onsuccess=()=>resolve(req.result);
   });
   function transact(names,write,run) {
@@ -40,13 +59,11 @@ export async function openStudio(owner) {
   };
 }
 
-export async function backup(store,layoutsOnly=false) {
+export async function backup(store) {
   const zip=new JSZip();
-  const manifest={version:1,layouts:await store.layouts.list(),works:[],assets:[]};
-  if(!layoutsOnly) manifest.works=await store.works.list();
-  const needed=new Set(manifest.layouts.flatMap(l=>[l.doc?.bg,...(l.doc?.layers||[]).map(x=>x.asset)]));
+  const manifest={version:1,layouts:await store.layouts.list(),assets:[]};
   for(const {blob,...row} of await store.assets.list()) {
-    if(layoutsOnly&&!needed.has(row.id)) continue;
+    if(!backgroundIds.flat().slice(1).includes(row.id))continue;
     const path='images/'+encodeURIComponent(row.id);
     zip.file(path,blob);manifest.assets.push({...row,path});
   }
@@ -58,8 +75,10 @@ export async function restore(store,file,personalBackgrounds) {
   const data=JSON.parse(await zip.file('manifest.json').async('string'));
   if(data.version!==1||!tables.every(t=>Array.isArray(data[t])&&data[t].every(r=>r.version===1&&typeof r.id==='string')))
     throw Error('不支援的備份版本');
+  data.assets=data.assets.filter(r=>!r.id.startsWith('photo-'));
+  data.layouts=data.layouts.map(normalize);
   for(const row of data.assets) {
-    if(!personalBackgrounds.includes(row.id)&&!row.id.startsWith('photo-')) throw Error('無法覆蓋公司素材');
+    if(!personalBackgrounds.includes(row.id)) throw Error('無法覆蓋公司素材');
     row.blob=await zip.file(row.path).async('blob');
     const image=await createImageBitmap(row.blob);image.close();
   }
