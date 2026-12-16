@@ -30,14 +30,28 @@ function paint(select){
 }
 // The "drop a product photo" hint covers the free band between the texts of the current layout, so it never sits
 // on top of text and follows the avoid-zone settings. It is only a hint: photo placement itself follows the old version.
-function dropArea(){
+// Free band between the texts in canvas units (see dropArea).
+function band(){
   const box=id=>{const l=doc().layers.find(l=>l.id===id&&!l.hidden),o=l&&find(l);return o&&o.getBoundingRect(true,true)};
   const above=tab()===0?box('subTitle')||box('title2')||box('title1'):null,below=box(tab()===0?'features':'specTitle');
   const gap=24,top=(above?above.top+above.height:0)+gap;
-  const bottom=Math.min(below?below.top:1080,doc().ad?940:1080)-gap;
-  const height=Math.max(0,Math.min(650,bottom-top)),width=tab()===1?height:Math.min(520,1080-2*gap);
+  return {top,bottom:Math.min(below?below.top:1080,doc().ad?940:1080)-gap};
+}
+function dropArea(){
+  const {top,bottom}=band(),height=Math.max(0,Math.min(650,bottom-top)),width=tab()===1?height:Math.min(520,1080-48);
   Object.assign($('drop').style,{inset:'auto',left:(540-width/2)/10.8+'%',width:width/10.8+'%',
     top:(top+(bottom-top-height)/2)/10.8+'%',height:height/10.8+'%'});
+}
+// Hero band without the ad strip (all four layouts: 469–957). With the strip on, a new photo is scaled and placed
+// in the smaller band the way the old version places it in the full one (centre 540, longest side 650).
+const HERO_BAND={top:469,height:488};
+function placement(width,height){
+  let scale=650/Math.max(width,height),top=540;
+  if(tab()===0&&doc().ad){
+    const b=band(),ratio=Math.min(1,(b.bottom-b.top)/HERO_BAND.height);
+    scale*=ratio;top=b.top+(540-HERO_BAND.top)*ratio;
+  }
+  return {scale,top};
 }
 function render(select){
   buttons();
@@ -88,8 +102,8 @@ function remove(l){
 async function photo(file){
   const bitmap=await trim(file),id='photo-'+crypto.randomUUID();
   images.set(id,bitmap);
-  const scale=650/Math.max(bitmap.width,bitmap.height);
-  return {id,asset:id,kind:'photo',fields:[],values:[],label:file.name,left:540,top:540,
+  const {scale,top}=placement(bitmap.width,bitmap.height);
+  return {id,asset:id,kind:'photo',fields:[],values:[],label:file.name,left:540,top,
     center:true,angle:0,scaleX:scale,scaleY:scale,shadow:shadow()};
 }
 async function upload(files){
@@ -168,7 +182,7 @@ function toolbar(){
   if(l.type!=null)bar.append(button('顏色',()=>colorPanel(l)));
   act('重設',()=>{
     if(l.kind==='photo'){
-      const s=650/Math.max(o.width,o.height);Object.assign(l,{angle:0,left:540,top:540,scaleX:s,scaleY:s});
+      const {scale:s,top}=placement(o.width,o.height);Object.assign(l,{angle:0,left:540,top,scaleX:s,scaleY:s});
     }else{
       const base=scene(doc().mode,presets());
       for(const key of ['ad','discount'])if(base[key]!==doc()[key])toggleZone(base,key,doc()[key]);

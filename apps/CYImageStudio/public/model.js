@@ -122,21 +122,21 @@ export function applyPreset(d,row){
 }
 // Height of a hero top-group layer as Fabric measures it (single-line text: fontSize×1.13 plus the 1px stroke).
 const heroHeight=l=>l.kind==='badge'?l.height:(l.size*1.13+1)*l.scaleY;
-// Avoiding the ad strip lifts the four selling points by AD_LIFT. On the hero image the orange box moves up by the
-// same amount and the titles (with the 志遠 stamp on the badge layouts) shrink to fit above it, so the free band for the
-// product photo keeps the height it has without the strip (使用者 2026-12-16).
-const AD_LIFT=1011.07-899;
+// Avoiding the ad strip lifts the four selling points by AD_LIFT. On the hero image the titles (with the 志遠 stamp on
+// the badge layouts) shrink by the fixed TITLE_SCALE so every layout keeps the same step between font sizes, and the
+// orange box moves up as far as that frees; the product photo band takes the rest (使用者 2026-12-16).
+const AD_LIFT=1011.07-899,TITLE_SCALE=.85;
 function liftHero(d){
   const sub=d.layers.find(l=>l.id==='subTitle');
   const group=d.layers.filter(l=>['exclusive','select','title1','title2'].includes(l.id)&&!l.hidden);
   const top=Math.min(...group.map(l=>l.top)),bottom=Math.max(...group.map(l=>l.top+heroHeight(l)));
   const boxTop=sub.top-107.5*sub.scaleY/2,gap=boxTop-bottom,floor=Math.min(top,30);
-  const k=Math.min(1,(boxTop-AD_LIFT-gap-floor)/(bottom-top));
+  const lift=Math.max(0,Math.min(AD_LIFT,boxTop-(floor+(bottom-top)*TITLE_SCALE+gap)));
   for(const l of [sub,...group])l.original={top:l.top,scaleX:l.scaleX,scaleY:l.scaleY,width:l.width,height:l.height};
-  sub.top-=AD_LIFT;
+  sub.top-=lift;
   for(const l of group){
-    l.top=floor+(l.top-top)*k;
-    if(l.kind==='badge'){l.width*=k;l.height*=k}else{l.scaleX*=k;l.scaleY*=k}
+    l.top=floor+(l.top-top)*TITLE_SCALE;
+    if(l.kind==='badge'){l.width*=TITLE_SCALE;l.height*=TITLE_SCALE}else{l.scaleX*=TITLE_SCALE;l.scaleY*=TITLE_SCALE}
   }
 }
 export function toggleZone(d,key,on){

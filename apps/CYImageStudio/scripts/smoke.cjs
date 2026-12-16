@@ -129,8 +129,9 @@ for(const id of ['ad','discount']){
   await p.locator('#fields .check').nth(id==='ad'?0:1).click();
   assert.ok(await p.isVisible('#'+id));
 }
-// Avoiding the ad strip lifts the titles and orange box so the photo band keeps its height.
-assert.ok(Math.abs(await dropHeight()-bandBefore)<=2,'photo band changed when avoiding the ad strip');
+// Avoiding the ad strip shrinks the titles by 0.85 and lifts the orange box; the photo band shrinks a little.
+const bandAfter=await dropHeight();
+assert.ok(bandAfter<bandBefore&&bandAfter>=bandBefore*.85,'photo band '+bandBefore+' -> '+bandAfter);
 // Observe the preview's Fabric objects, including the placeholder badge.
 await p.evaluate(()=>{
   const render=fabric.Canvas.prototype.renderAll;
