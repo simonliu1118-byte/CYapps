@@ -19,5 +19,5 @@
 
 - layouts、assets 兩表以 (owner, id) 作主鍵，保留 version、createdAt、updatedAt、payload，assets 另存私有物件鍵與雜湊。圖片位元組留在私有物件儲存。
 - Worker 提供兩類資源的清單、讀寫、刪除 API，依 CYID 決定 owner，依修改時間檢查衝突。替換 Store 實作，保留編輯器呼叫介面。
-- 先備份 IndexedDB，由使用者選擇搬移，按資產、排版、作品順序分批上傳，以穩定 id 去重，核對筆數與雜湊後再由使用者決定是否清除本機資料。
+- 先備份 IndexedDB，由使用者選擇搬移，按資產、排版順序分批上傳，以穩定 id 去重，核對筆數與雜湊後再由使用者決定是否清除本機資料。
 - 共用存檔另建 grants(resourceType, owner, resourceId, grantee, permission)，預設私人，由擁有者授予及撤銷讀取或編輯權。

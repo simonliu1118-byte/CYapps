@@ -60,7 +60,7 @@ function switchMode(mode){
 function add(type){
   const list=doc().layers.filter(l=>l.type===type),prev=list.at(-1);
   const index=[1,2,3].find(n=>!list.some(l=>l.id==='free-'+type+'-'+n));
-  const l=free(type,index,prev?prev.top+find(prev).getScaledHeight()+20:80);
+  const l=free(type,index,prev?prev.top+find(prev).getScaledHeight()+20:[80,230,380,900][type]);
   if(type===2)l.top=prev?.top??380;
   change(()=>{doc().layers.push(l);if(type===2)arrange(doc().layers)},l);
 }
