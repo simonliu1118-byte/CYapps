@@ -34,7 +34,7 @@ await p.waitForSelector('#app');
 // Empty preview hints and zone overlays must never reach exported pixels.
 await p.evaluate(async()=>{
   const {scene,toggleZone}=await import('/model.js');
-  const {output,object,constrain,image,trim}=await import('/compose.js');
+  const {output,object,image,trim}=await import('/compose.js');
   const doc=scene('layout_1');
   for(const key of ['ad','discount'])toggleZone(doc,key,true);
   const c=document.createElement('canvas');c.width=c.height=1080;
@@ -46,14 +46,6 @@ await p.evaluate(async()=>{
   if(cut.width!==120||cut.height!==80)throw Error('裁切透明邊');
   const o=object(doc.layers[0],new Map(),true,false);
   if(o.opacity!==.3)throw Error('範例字透明度');
-  o.set({left:100,top:900});constrain(o,doc);
-  const rect=o.getBoundingRect(true,true);
-  if(rect.top+rect.height>940.001)throw Error('廣告條');
-  o.set({left:850,top:10});constrain(o,doc);
-  const valid=o.getBoundingRect(true,true);
-  if(valid.top<100&&valid.left+valid.width>860.001)throw Error('折扣標');
-  o.set({angle:45,top:900,scaleY:2});constrain(o,doc,true);
-  if(o.angle||o.scaleY===2)throw Error('旋轉縮放回復');
 });
 await p.evaluate(async()=>{
   const {restore,backup,openStudio}=await import('/store.js');

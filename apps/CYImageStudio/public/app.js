@@ -1,6 +1,6 @@
 import {$,el,box,row,button,input,label,picker,dialog,ask,notify,download,img,segments,json} from './ui.js';
 import {scene,layout,applyPreset,groupOf,modes,tabs,backgroundIds,free,arrange,copy,toggleZone,history,shadow} from './model.js';
-import {renderCanvas,output,capture,constrain,image,ready,trim} from './compose.js';
+import {renderCanvas,output,capture,image,ready,trim} from './compose.js';
 import {fields} from './fields.js';
 import {openStudio,backup,restore} from './store.js';
 import {products,parseRows,excel,templateColumns} from './batch.js';
@@ -133,9 +133,9 @@ function controls(){
   canvas.on('selection:cleared',()=>{$('toolbar').hidden=true});
   canvas.on('before:transform',checkpoint);
   for(const name of ['moving','scaling','rotating'])canvas.on('object:'+name,({target})=>{
-    constrain(target,doc(),name!=='moving');position();
+    position();
   });
-  canvas.on('object:modified',({target})=>{constrain(target,doc());capture(target);position()});
+  canvas.on('object:modified',({target})=>{capture(target);position()});
   canvas.on('mouse:up',toolbar);
   window.addEventListener('scroll',position,true);
   new ResizeObserver(fit).observe($('stage'));$('zoom').onchange=fit;
@@ -154,7 +154,7 @@ function controls(){
     if(d){
       e.preventDefault();checkpoint();
       o.left+=d[0]*(e.shiftKey?10:2);o.top+=d[1]*(e.shiftKey?10:2);
-      constrain(o,doc());capture(o);canvas.requestRenderAll();position();
+      capture(o);canvas.requestRenderAll();position();
     }
   });
 }

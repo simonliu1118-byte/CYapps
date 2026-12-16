@@ -11,7 +11,7 @@ const ref=require('../tests/fixtures/gas-reference.json');
     await page.goto('https://studio.test/');
     const errors=await page.evaluate(async ref=>{
       const {scene,toggleZone}=await import('/model.js');
-      const {ready,object,image,constrain}=await import('/compose.js');
+      const {ready,object,image}=await import('/compose.js');
       await ready();
       const assets=new Map([['warning',await image('/spec-warning.png')]]);
       const c=new fabric.StaticCanvas(null,{width:1080,height:1080,renderOnAddRemove:false,enableRetinaScaling:false});
@@ -30,7 +30,6 @@ const ref=require('../tests/fixtures/gas-reference.json');
           const l=doc.layers.find(l=>l.id===id);
           l.values=l.hints;
           const o=object(l,assets,false,true);
-          constrain(o,doc);
           c.clear();c.add(o);c.renderAll();
           check(mode+'/'+id+'/object',o.getBoundingRect(true,true),expected.object);
           const data=c.getContext().getImageData(0,0,1080,1080).data;
