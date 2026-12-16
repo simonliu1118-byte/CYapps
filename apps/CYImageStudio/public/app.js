@@ -23,7 +23,7 @@ function change(fn,select){
 function paint(select){
   renderCanvas(canvas,doc(),images,true);
   $('ad').hidden=!doc().ad;$('discount').hidden=!doc().discount;
-  $('drop').hidden=!!photos().length;
+  $('drop').hidden=tab()>1||!!photos().length;
   if(select&&find(select)?.selectable)canvas.setActiveObject(find(select));
   toolbar();
 }
@@ -40,7 +40,12 @@ function render(select){
   if(images.has(doc().bg))$('dot').append(img(images.get(doc().bg).src));
   paint(select);
 }
-function preserve(next){
+function preserve(next,{keepZones=true}={}){
+  if(keepZones&&tab()===0){
+    for(const key of ['ad','discount']){
+      if(next[key]!==doc()[key])toggleZone(next,key,doc()[key]);
+    }
+  }
   for(const l of next.layers){
     const old=doc().layers.find(x=>x.id===l.id);
     if(old)l.values=copy(old.values);
@@ -236,7 +241,7 @@ function slots(){
         await store.layouts.save({...layout(doc()),id,slot,name:name.value.trim()||r?.name||'排版 '+slot,thumbnail:thumbnail(blank)});
         await read();
       };
-      if(r)actions.append(button('套用',()=>{session.replace(preserve(applyPreset(scene(mode),r)));render();a.close()},'small'),
+      if(r)actions.append(button('套用',()=>{session.replace(preserve(applyPreset(scene(mode),r),{keepZones:false}));render();a.close()},'small'),
         button('覆蓋',()=>ask('覆蓋存檔？','將取代「'+r.name+'」。','覆蓋存檔',save),'small'),
         button('刪除',()=>ask('刪除排版？','將移除「'+r.name+'」。','刪除排版',async()=>{await store.layouts.remove(id);await read()}),'small'));
       else actions.append(button('存到這格',save,'small'));
@@ -387,7 +392,7 @@ async function start(){
   for(const p of platforms)if(p.width&&p.height)$('size').add(new Option(p.name+' '+p.width+'×'+p.height,p.id));
   $('reset').onclick=()=>{
     $('menu').hidePopover();
-    ask('重設為預設排版？','回復預設位置及標章，保留相同欄位的文字與商品照。','重設排版',()=>{
+    ask('重設為預設排版？','回復預設位置及標章，保留文字、商品照與避開設定。','重設排版',()=>{
       session.replace(preserve(scene(doc().mode,defaults)));render();
     });
   };

@@ -13,6 +13,8 @@ p.on('pageerror',e=>console.error(e.message));p.on('pageerror',e=>errors.push(e.
 p.on('dialog',d=>{errors.push(d.message());d.dismiss()});
 await p.route('**/*',async r=>{
 const path=new URL(r.request().url()).pathname;
+if(path==='/templates/studio/manifest.json')return r.fulfill({json:{version:1,assets:[{id:'logo',path:'placeholder.png'}],layouts:[]}});
+if(path==='/templates/studio/placeholder.png')return r.fulfill({path:'public/icon-256.png'});
 if(path==='/api/me')return r.fulfill({json:{employeeNo:'TEST',displayName:'測試帳號'}});
 return r.fulfill({path:'public'+(path==='/'?'/index.html':path),headers:{'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"}});
 });
@@ -72,6 +74,7 @@ for(let i=0;i<4;i++){
   await shot(['hero','spec','gallery','free'][i]);
   const overflow=await p.locator('#fields').evaluate(e=>e.scrollHeight-e.clientHeight);
   assert.ok(overflow<=1,'tab '+i+' overflow '+overflow);
+  assert.equal(await p.isVisible('#drop'),i<2);
   if(i===1){
     assert.equal(await p.locator('.layout-card').count(),0);
     await p.click('#fields .check');
@@ -111,17 +114,49 @@ assert.ok(committed!==before,'IME commit did not update the preview');
 
 await p.click('#tab1');await p.click('#tab0');
 assert.equal(await pixels()===committed,true);
-await p.locator('#fields input[type=text]').nth(2).fill('甲'.repeat(16));
+const selling=p.locator('#fields input[type=text]').nth(2);
+const counter=p.locator('#fields .count').first();
+await selling.fill('a'.repeat(31));
+assert.equal(await selling.inputValue(),'a'.repeat(30));
+assert.equal(await counter.textContent(),'30／30');
+await selling.fill('甲a');
+assert.equal(await counter.textContent(),'3／30');
+await selling.fill('甲'.repeat(16));
 assert.equal((await p.locator('#fields input[type=text]').nth(2).inputValue()).length,15);
 for(const id of ['ad','discount']){
   await p.locator('#fields .check').nth(id==='ad'?0:1).click();
   assert.ok(await p.isVisible('#'+id));
 }
+// Observe the preview's Fabric objects, including the placeholder badge.
+await p.evaluate(()=>{
+  const render=fabric.Canvas.prototype.renderAll;
+  fabric.Canvas.prototype.renderAll=function(...args){
+    window.preview=this;
+    return render.apply(this,args);
+  };
+});
+async function checkZones(){
+  for(const [i,id] of ['ad','discount'].entries()){
+    assert.ok(await p.locator('#fields .check input').nth(i).isChecked());
+    assert.ok(await p.isVisible('#'+id));
+  }
+  assert.deepEqual(await p.evaluate(()=>{
+    const find=id=>window.preview.getObjects().find(o=>o.layer.id===id);
+    return [find('features').top,find('logo').left,find('logo').top];
+  }),[899,916,105]);
+}
+await click('兩行 大＋小');await checkZones();
+assert.equal(await counter.textContent(),'30／30');
+await p.click('#layouts');await p.click('#reset');await click('重設排版');await checkZones();
+await click('一行主標');await checkZones();
 await shot('zones');
 await p.click('#layouts');await p.click('#save');await click('存到這格');
 await click('覆蓋');await click('覆蓋存檔');await p.locator('dialog[open]').nth(1).waitFor({state:'hidden'});await close();
 await p.click('#layouts');await p.click('#reset');await click('重設排版');
+await checkZones();
+for(const i of [0,1])await p.locator('#fields .check').nth(i).click();
 await p.click('#layouts');await p.click('#apply');await click('套用');
+await checkZones();
 assert.ok(await p.isVisible('#ad')&&await p.isVisible('#discount'));
 await p.click('#bg');await shot('backgrounds');await close();
 await choose(()=>p.click('#photo'),['public/icon-256.png','public/icon-256.png']);

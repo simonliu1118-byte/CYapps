@@ -1,4 +1,4 @@
-import {modes,groupOf,badges,types,limit,toggleZone} from './model.js';
+import {modes,groupOf,badges,types,inputWidth,limit,toggleZone} from './model.js';
 import {$,el,box,check,button,segments} from './ui.js';
 let current=0;
 export function fields(d,{change,switchMode,paint,checkpoint,add,remove}){
@@ -20,7 +20,7 @@ export function fields(d,{change,switchMode,paint,checkpoint,add,remove}){
       if(value===l.values[i])return;
       if(!saved){checkpoint();saved=true}
       l.values[i]=value;
-      if(count)count.textContent=value.length+'／15';
+      if(count)count.textContent=inputWidth(value)+'／'+l.max;
       paint();
     };
     f.oninput=e=>{if(!e.isComposing)update()};
@@ -53,7 +53,7 @@ export function fields(d,{change,switchMode,paint,checkpoint,add,remove}){
     for(const b of stamps.children)b.disabled=!enabled;
     section('標章',toggle(get('logo'),'台灣製造標章'),el('small','志遠標章（限一行＋標章）','muted'),stamps);
     section('主標題',field(get('title1')),field(get('title2')));
-    const count=el('span',get('subTitle').values[0].length+'／15','count');
+    const count=el('span',inputWidth(get('subTitle').values[0])+'／'+get('subTitle').max,'count');
     section('橘框最大賣點',field(get('subTitle'),0,count)).previousSibling.append(count);
     section('底部四大賣點',box('grid4',...inputs(get('features')))).previousSibling.append(el('span','每格最多 5 字','count'));
   }else if(t===1){

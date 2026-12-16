@@ -11,10 +11,16 @@ export const groupOf = mode=>modes.findIndex(list=>list.includes(mode));
 export const copy = structuredClone;
 export const shadow = () => ({enabled:false,blur:20,x:5,y:8,opacity:0.4});
 
+const unitWidth=ch=>ch.charCodeAt(0)>255?2:1;
+export function inputWidth(s){
+  let width=0;
+  for(let i=0;i<s.length;i++)width+=unitWidth(s[i]);
+  return width;
+}
 export function limit(s,max=Infinity){
   let n=0;
   for(let i=0;i<s.length;i++){
-    n+=s.charCodeAt(i)>255?2:1;
+    n+=unitWidth(s[i]);
     if(n>max)return s.slice(0,i);
   }
   return s;
