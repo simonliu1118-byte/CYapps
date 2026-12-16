@@ -147,8 +147,10 @@ async function checkZones(){
   }
   assert.deepEqual(await p.evaluate(()=>{
     const find=id=>window.preview.getObjects().find(o=>o.layer.id===id);
-    return [find('features').top,find('logo').left,find('logo').top];
-  }),[899,916,105]);
+    const logo=find('logo'),box=find('subTitle').getBoundingRect(true,true);
+    // Both boxes ticked: 台灣製造 is half size under the discount tag and the orange box stays below it.
+    return [find('features').top,Math.round(logo.left),logo.top,Math.round(logo.getScaledHeight()),logo.top+logo.getScaledHeight()+12<=box.top+1];
+  }),[899,955,105,145,true]);
   // The drop hint stays above the four selling points.
   assert.ok(await p.evaluate(()=>{
     const art=document.getElementById('art').getBoundingClientRect(),drop=document.getElementById('drop').getBoundingClientRect();

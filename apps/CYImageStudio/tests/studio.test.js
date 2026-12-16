@@ -38,7 +38,7 @@ test('避開區域與排版儲存，復原與重做',()=>{
   assert.ok(!JSON.stringify(saved).includes('私有文字'));
   const restored=applyPreset(scene(d.mode),saved);
   assert.equal(restored.layers.find(l=>l.id==='features').top,899);
-  assert.equal(restored.layers.find(l=>l.id==='logo').width,114);
+  assert.equal(Math.round(restored.layers.find(l=>l.id==='logo').width),75);
   for(const key of ['ad','discount'])toggleZone(restored,key,false);
   assert.deepEqual(layout(restored),before);
   assert.equal(h.undo().ad,false);assert.equal(h.redo().discount,true);
