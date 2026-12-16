@@ -34,7 +34,7 @@ await p.waitForSelector('#app');
 // Empty preview hints and zone overlays must never reach exported pixels.
 await p.evaluate(async()=>{
   const {scene,toggleZone}=await import('/model.js');
-  const {output,object,constrain,image,trim}=await import('/compose.js');
+  const {output,object,image,trim}=await import('/compose.js');
   const doc=scene('layout_1');
   for(const key of ['ad','discount'])toggleZone(doc,key,true);
   const c=document.createElement('canvas');c.width=c.height=1080;
@@ -46,14 +46,6 @@ await p.evaluate(async()=>{
   if(cut.width!==120||cut.height!==80)throw Error('裁切透明邊');
   const o=object(doc.layers[0],new Map(),true,false);
   if(o.opacity!==.3)throw Error('範例字透明度');
-  o.set({left:100,top:900});constrain(o,doc);
-  const rect=o.getBoundingRect(true,true);
-  if(rect.top+rect.height>940.001)throw Error('廣告條');
-  o.set({left:850,top:10});constrain(o,doc);
-  const valid=o.getBoundingRect(true,true);
-  if(valid.top<100&&valid.left+valid.width>860.001)throw Error('折扣標');
-  o.set({angle:45,top:900,scaleY:2});constrain(o,doc,true);
-  if(o.angle||o.scaleY===2)throw Error('旋轉縮放回復');
 });
 await p.evaluate(async()=>{
   const {restore,backup,openStudio}=await import('/store.js');
@@ -123,10 +115,15 @@ await selling.fill('甲a');
 assert.equal(await counter.textContent(),'3／30');
 await selling.fill('甲'.repeat(16));
 assert.equal((await p.locator('#fields input[type=text]').nth(2).inputValue()).length,15);
+const dropHeight=()=>p.evaluate(()=>document.getElementById('drop').getBoundingClientRect().height);
+const bandBefore=await dropHeight();
 for(const id of ['ad','discount']){
   await p.locator('#fields .check').nth(id==='ad'?0:1).click();
   assert.ok(await p.isVisible('#'+id));
 }
+// Avoiding the ad strip shrinks the titles by 0.85 and lifts the orange box; the photo band shrinks a little.
+const bandAfter=await dropHeight();
+assert.ok(bandAfter<bandBefore&&bandAfter>=bandBefore*.85,'photo band '+bandBefore+' -> '+bandAfter);
 // Observe the preview's Fabric objects, including the placeholder badge.
 await p.evaluate(()=>{
   const render=fabric.Canvas.prototype.renderAll;
@@ -142,8 +139,16 @@ async function checkZones(){
   }
   assert.deepEqual(await p.evaluate(()=>{
     const find=id=>window.preview.getObjects().find(o=>o.layer.id===id);
-    return [find('features').top,find('logo').left,find('logo').top];
-  }),[899,916,105]);
+    const logo=find('logo'),box=find('subTitle').getBoundingRect(true,true);
+    // Both boxes ticked: 台灣製造 is half size under the discount tag and the orange box stays below it.
+    return [find('features').top,Math.round(logo.left),logo.top,Math.round(logo.getScaledHeight()),logo.top+logo.getScaledHeight()+12<=box.top+1];
+  }),[899,955,105,145,true]);
+  // The drop hint stays above the four selling points.
+  assert.ok(await p.evaluate(()=>{
+    const art=document.getElementById('art').getBoundingClientRect(),drop=document.getElementById('drop').getBoundingClientRect();
+    const features=window.preview.getObjects().find(o=>o.layer.id==='features').getBoundingRect(true,true);
+    return (drop.bottom-art.top)*1080/art.width<=features.top+1;
+  }),'drop hint overlaps the selling points');
 }
 await click('兩行 大＋小');await checkZones();
 assert.equal(await counter.textContent(),'30／30');

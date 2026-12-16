@@ -68,28 +68,13 @@ export function capture(o){
   Object.assign(l,{left:o.left,top:o.top,angle:o.angle,scaleX:o.scaleX,scaleY:o.scaleY});
   if(l.kind==='badge'){l.width=o.width*o.scaleX;l.height=o.height*o.scaleY}
 }
-export function constrain(o,doc,rollback=false){
-  o.setCoords();
-  const {left,top,width,height}=o.getBoundingRect(true,true);
-  const right=left+width,bottom=top+height;
-  let dx=0,dy=0;
-  if(doc.ad&&left<1000&&right>0&&bottom>940&&top<1080)dy=940-bottom;
-  if(doc.discount&&left<1080&&right>860&&top+dy<100&&bottom+dy>0){
-    if(right-860<100-top-dy||doc.ad&&height>840)dx=860-right;
-    else dy=100-top;
-  }
-  if(rollback&&(dx||dy)&&o.valid)o.set(o.valid);
-  else o.set({left:o.left+dx,top:o.top+dy});
-  o.valid={left:o.left,top:o.top,angle:o.angle,scaleX:o.scaleX,scaleY:o.scaleY};
-  o.setCoords();
-}
 export function renderCanvas(canvas,doc,assets,preview=false){
   canvas.clear();canvas.backgroundColor='#ffffff';
   const bg=assets.get(doc.bg);
   if(bg)canvas.backgroundImage=new fabric.Image(bg,{scaleX:1080/bg.width,scaleY:1080/bg.height});
   for(const l of doc.layers){
     const o=object(l,assets,preview,doc.locked);
-    if(o){constrain(o,doc);canvas.add(o)}
+    if(o)canvas.add(o)
   }
   canvas.renderAll();
 }

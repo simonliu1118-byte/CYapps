@@ -47,6 +47,7 @@ export function arrange(layers){
   const groups=layers.filter(l=>l.type===2);
   groups.forEach((l,i)=>{l.left=[[],[80],[50,570],[30,393,756]][groups.length][i];l.top=groups[0].top});
 }
+const BADGE_SCALE=.8;
 function hero(i){
   const first=[[83.84,94.1,230,.8027908550242839,.8],[89.93,181.89,230,.551,.534],
     [78.33846153846156,58.88389736691407,190,.6579923144340322,.6519772241468269],
@@ -59,7 +60,13 @@ function hero(i){
     layer('features','四大賣點',540,1011.07,40,{kind:'features',center:true,max:10,scaleX:1.278,scaleY:1.293,
       fields:['賣點1','賣點2','賣點3','賣點4'],hints:['第三賣點','第四賣點','第二賣點','第一賣點']}),
     stamp('logo',878.8936341942727,35.495384615384665,150.99813503649636,289.1453649635037));
-  if(i===1||i===4)layers.push(stamp(i===1?'exclusive':'select',i===1?82.32:66.32,i===1?42.52:62.52,368.7704615384616,125.98478444632293));
+  if(i===1||i===4){
+    // 使用者 2026-12-16：一行＋標章的志遠標章縮為舊版的 BADGE_SCALE，主標題往上補滿、底部不變。
+    const y=i===1?42.52:62.52,h=125.98478444632293,t=layers[0],line=230*1.13+1;
+    layers.push(stamp(i===1?'exclusive':'select',i===1?82.32:66.32,y,368.7704615384616*BADGE_SCALE,h*BADGE_SCALE));
+    const bottom=t.top+line*t.scaleY,top=y+h*BADGE_SCALE+(181.89-y-h),k=(bottom-top)/(line*t.scaleY);
+    Object.assign(t,{top,scaleX:t.scaleX*k,scaleY:t.scaleY*k});
+  }
   return layers;
 }
 function spec(){
@@ -120,13 +127,48 @@ export function applyPreset(d,row){
   d.layers.sort((a,b)=>layers.findIndex(o=>o.id===a.id)-layers.findIndex(o=>o.id===b.id));
   return d;
 }
+// Height of a hero top-group layer as Fabric measures it (single-line text: fontSize×1.13 plus the 1px stroke).
+const heroHeight=l=>l.kind==='badge'?l.height:(l.size*1.13+1)*l.scaleY;
+// Avoiding the ad strip lifts the four selling points by AD_LIFT. On the hero image the titles (with the 志遠 stamp on
+// 一行＋標章) shrink by TITLE_SCALE so every layout keeps the same step between font sizes, the orange box moves up as
+// far as that frees and the product photo band takes the rest. The 台灣製造 stamp shrinks to stay above the orange
+// box; with the discount tag also avoided it is LOGO_BOTH of its size, right under the tag, and the orange box stops
+// above it (使用者 2026-12-16).
+const AD_LIFT=1011.07-899,TITLE_SCALE=.85,LOGO_BOTH=.5,ZONED=['features','subTitle','exclusive','select','title1','title2','logo'];
+function liftHero(d){
+  const get=id=>d.layers.find(l=>l.id===id),sub=get('subTitle'),logo=get('logo');
+  const group=d.layers.filter(l=>['exclusive','select','title1','title2'].includes(l.id)&&!l.hidden);
+  const top=Math.min(...group.map(l=>l.top)),bottom=Math.max(...group.map(l=>l.top+heroHeight(l)));
+  const boxTop=sub.top-107.5*sub.scaleY/2,gap=boxTop-bottom,floor=Math.min(top,30),right=logo.left+logo.width;
+  let lift=Math.min(AD_LIFT,boxTop-(floor+(bottom-top)*TITLE_SCALE+gap));
+  if(d.discount&&!logo.hidden){
+    const base=logo.original||logo;
+    Object.assign(logo,{width:base.width*LOGO_BOTH,height:base.height*LOGO_BOTH,top:105});
+    logo.left=right-logo.width;
+    lift=Math.min(lift,boxTop-(logo.top+logo.height+12));
+  }
+  lift=Math.max(0,lift);sub.top-=lift;
+  for(const l of group){
+    l.top=floor+(l.top-top)*TITLE_SCALE;
+    if(l.kind==='badge'){l.width*=TITLE_SCALE;l.height*=TITLE_SCALE}else{l.scaleX*=TITLE_SCALE;l.scaleY*=TITLE_SCALE}
+  }
+  const limit=boxTop-lift-12;
+  if(!d.discount&&logo.top+logo.height>limit){
+    const h=limit-logo.top,w=h*logo.width/logo.height;Object.assign(logo,{left:right-w,width:w,height:h});
+  }
+}
+// Zones are recomputed from the layout's own positions every time either box changes, so the result does not
+// depend on the order the two boxes were ticked.
 export function toggleZone(d,key,on){
   d[key]=on;
-  const ad=key==='ad',l=d.layers.find(l=>l.id===(ad?'features':'logo'));
-  if(on){
-    l.original=ad?{top:l.top}:{left:l.left,top:l.top,width:l.width,height:l.height};
-    Object.assign(l,ad?{top:899}:{left:916,top:105,width:114,height:219});
-  }else if(l.original){Object.assign(l,l.original);delete l.original}
+  const layers=d.layers.filter(l=>ZONED.includes(l.id));
+  for(const l of layers)if(l.original){Object.assign(l,l.original);delete l.original}
+  if(!d.ad&&!d.discount)return;
+  for(const l of layers)l.original={left:l.left,top:l.top,scaleX:l.scaleX,scaleY:l.scaleY,width:l.width,height:l.height};
+  const logo=d.layers.find(l=>l.id==='logo'),features=d.layers.find(l=>l.id==='features');
+  if(d.discount&&logo)Object.assign(logo,{left:916,top:105,width:114,height:219});
+  if(d.ad&&features)features.top=899;
+  if(d.ad&&groupOf(d.mode)===0&&logo)liftHero(d);
 }
 export function history(initial) {
   let state=initial;

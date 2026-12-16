@@ -58,34 +58,6 @@
    }
   },
   "layout_1+avoidAdStrip": {
-   "title1": {
-    "object": {
-     "left": 83.84,
-     "top": 94.1,
-     "width": 667.17,
-     "height": 208.72
-    },
-    "ink": {
-     "left": 93,
-     "top": 98,
-     "right": 738,
-     "bottom": 273
-    }
-   },
-   "subTitle": {
-    "object": {
-     "left": 93.61,
-     "top": 330.89,
-     "width": 892.78,
-     "height": 114.7
-    },
-    "ink": {
-     "left": 94,
-     "top": 331,
-     "right": 985,
-     "bottom": 443
-    }
-   },
    "features": {
     "object": {
      "left": 53.72,
@@ -102,20 +74,6 @@
    }
   },
   "layout_1_exclusive": {
-   "title1": {
-    "object": {
-     "left": 89.93,
-     "top": 181.89,
-     "width": 457.92,
-     "height": 139.32
-    },
-    "ink": {
-     "left": 96,
-     "top": 184,
-     "right": 539,
-     "bottom": 301
-    }
-   },
    "subTitle": {
     "object": {
      "left": 93.61,
@@ -146,34 +104,6 @@
    }
   },
   "layout_1_exclusive+avoidAdStrip": {
-   "title1": {
-    "object": {
-     "left": 89.93,
-     "top": 181.89,
-     "width": 457.92,
-     "height": 139.32
-    },
-    "ink": {
-     "left": 96,
-     "top": 184,
-     "right": 539,
-     "bottom": 301
-    }
-   },
-   "subTitle": {
-    "object": {
-     "left": 93.61,
-     "top": 330.4,
-     "width": 892.78,
-     "height": 114.7
-    },
-    "ink": {
-     "left": 94,
-     "top": 331,
-     "right": 985,
-     "bottom": 443
-    }
-   },
    "features": {
     "object": {
      "left": 53.72,
@@ -190,20 +120,6 @@
    }
   },
   "layout_1_select": {
-   "title1": {
-    "object": {
-     "left": 89.93,
-     "top": 181.89,
-     "width": 457.92,
-     "height": 139.32
-    },
-    "ink": {
-     "left": 96,
-     "top": 184,
-     "right": 539,
-     "bottom": 301
-    }
-   },
    "subTitle": {
     "object": {
      "left": 93.61,
@@ -234,34 +150,6 @@
    }
   },
   "layout_1_select+avoidAdStrip": {
-   "title1": {
-    "object": {
-     "left": 89.93,
-     "top": 181.89,
-     "width": 457.92,
-     "height": 139.32
-    },
-    "ink": {
-     "left": 96,
-     "top": 184,
-     "right": 539,
-     "bottom": 301
-    }
-   },
-   "subTitle": {
-    "object": {
-     "left": 93.61,
-     "top": 330.4,
-     "width": 892.78,
-     "height": 114.7
-    },
-    "ink": {
-     "left": 94,
-     "top": 331,
-     "right": 985,
-     "bottom": 443
-    }
-   },
    "features": {
     "object": {
      "left": 53.72,
@@ -336,48 +224,6 @@
    }
   },
   "layout_2_bs+avoidAdStrip": {
-   "title1": {
-    "object": {
-     "left": 78.34,
-     "top": 58.88,
-     "width": 451.85,
-     "height": 140.63
-    },
-    "ink": {
-     "left": 85,
-     "top": 62,
-     "right": 521,
-     "bottom": 179
-    }
-   },
-   "title2": {
-    "object": {
-     "left": 90.31,
-     "top": 205.66,
-     "width": 358.73,
-     "height": 112.73
-    },
-    "ink": {
-     "left": 96,
-     "top": 208,
-     "right": 443,
-     "bottom": 301
-    }
-   },
-   "subTitle": {
-    "object": {
-     "left": 93.61,
-     "top": 330.4,
-     "width": 892.78,
-     "height": 114.7
-    },
-    "ink": {
-     "left": 94,
-     "top": 331,
-     "right": 985,
-     "bottom": 443
-    }
-   },
    "features": {
     "object": {
      "left": 53.72,
@@ -452,48 +298,6 @@
    }
   },
   "layout_2_sb+avoidAdStrip": {
-   "title1": {
-    "object": {
-     "left": 93.66,
-     "top": 60.61,
-     "width": 340.5,
-     "height": 107
-    },
-    "ink": {
-     "left": 99,
-     "top": 63,
-     "right": 427,
-     "bottom": 152
-    }
-   },
-   "title2": {
-    "object": {
-     "left": 88.32,
-     "top": 181.66,
-     "width": 451.85,
-     "height": 140.63
-    },
-    "ink": {
-     "left": 95,
-     "top": 185,
-     "right": 533,
-     "bottom": 302
-    }
-   },
-   "subTitle": {
-    "object": {
-     "left": 93.61,
-     "top": 330.4,
-     "width": 892.78,
-     "height": 114.7
-    },
-    "ink": {
-     "left": 94,
-     "top": 331,
-     "right": 985,
-     "bottom": 443
-    }
-   },
    "features": {
     "object": {
      "left": 53.72,
@@ -700,14 +504,16 @@
   "exclusive": {
    "left": 82.32,
    "top": 42.52,
-   "width": 368.7704615384616,
-   "height": 125.98478444632293
+   "width": 295.01636923076927,
+   "height": 100.78782755705835,
+   "note": "V0.3.2：使用者 2026-12-16 決定志遠標章縮為舊版 80%（左上位置不變），主標題往上補滿、底部不變；主標題不再比對舊版。"
   },
   "select": {
    "left": 66.32,
    "top": 62.52,
-   "width": 368.7704615384616,
-   "height": 125.98478444632292
+   "width": 295.01636923076927,
+   "height": 100.78782755705834,
+   "note": "V0.3.2：使用者 2026-12-16 決定志遠標章縮為舊版 80%（左上位置不變），主標題往上補滿、底部不變；主標題不再比對舊版。"
   },
   "galleryBadge": {
    "left": 799.7139792847668,
@@ -741,5 +547,7 @@
    "bottom": 100,
    "note": "避開右上折扣標（首圖）"
   }
- }
+ },
+ "adStripNote": "「+avoidAdStrip」只比對四大賣點（舊版座標，中心 y 改為 899）。勾選時主標題、志遠標章與橘框依 V0.3.2 規則上移與縮小（使用者 2026-12-16：商品照空間維持不變），不屬舊版基準；由 smoke.cjs 檢查勾選前後商品照空間高度相同。",
+ "badgeNote": "V0.3.2：使用者 2026-12-16 決定志遠標章縮為舊版 80%（左上位置不變），主標題往上補滿、底部不變；主標題不再比對舊版。"
 }

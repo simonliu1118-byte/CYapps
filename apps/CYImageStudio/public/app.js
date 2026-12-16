@@ -1,6 +1,6 @@
 import {$,el,box,row,button,input,label,picker,dialog,ask,notify,download,img,segments,json} from './ui.js';
 import {scene,layout,applyPreset,groupOf,modes,tabs,backgroundIds,free,arrange,copy,toggleZone,history,shadow} from './model.js';
-import {renderCanvas,output,capture,constrain,image,ready,trim} from './compose.js';
+import {renderCanvas,output,capture,image,ready,trim} from './compose.js';
 import {fields} from './fields.js';
 import {openStudio,backup,restore} from './store.js';
 import {products,parseRows,excel,templateColumns} from './batch.js';
@@ -24,8 +24,34 @@ function paint(select){
   renderCanvas(canvas,doc(),images,true);
   $('ad').hidden=!doc().ad;$('discount').hidden=!doc().discount;
   $('drop').hidden=tab()>1||!!photos().length;
+  if(!$('drop').hidden)dropArea();
   if(select&&find(select)?.selectable)canvas.setActiveObject(find(select));
   toolbar();
+}
+// The "drop a product photo" hint covers the free band between the texts of the current layout, so it never sits
+// on top of text and follows the avoid-zone settings. It is only a hint: photo placement itself follows the old version.
+// Free band between the texts in canvas units (see dropArea).
+function band(){
+  const box=id=>{const l=doc().layers.find(l=>l.id===id&&!l.hidden),o=l&&find(l);return o&&o.getBoundingRect(true,true)};
+  const above=tab()===0?box('subTitle')||box('title2')||box('title1'):null,below=box(tab()===0?'features':'specTitle');
+  const gap=24,top=(above?above.top+above.height:0)+gap;
+  return {top,bottom:Math.min(below?below.top:1080,doc().ad?940:1080)-gap};
+}
+function dropArea(){
+  const {top,bottom}=band(),height=Math.max(0,Math.min(650,bottom-top)),width=tab()===1?height:Math.min(520,1080-48);
+  Object.assign($('drop').style,{inset:'auto',left:(540-width/2)/10.8+'%',width:width/10.8+'%',
+    top:(top+(bottom-top-height)/2)/10.8+'%',height:height/10.8+'%'});
+}
+// Hero band without the ad strip (all four layouts: 469–957). With the strip on, a new photo is scaled and placed
+// in the smaller band the way the old version places it in the full one (centre 540, longest side 650).
+const HERO_BAND={top:469,height:488};
+function placement(width,height){
+  let scale=650/Math.max(width,height),top=540;
+  if(tab()===0&&doc().ad){
+    const b=band(),ratio=Math.min(1,(b.bottom-b.top)/HERO_BAND.height);
+    scale*=ratio;top=b.top+(540-HERO_BAND.top)*ratio;
+  }
+  return {scale,top};
 }
 function render(select){
   buttons();
@@ -76,8 +102,8 @@ function remove(l){
 async function photo(file){
   const bitmap=await trim(file),id='photo-'+crypto.randomUUID();
   images.set(id,bitmap);
-  const scale=650/Math.max(bitmap.width,bitmap.height);
-  return {id,asset:id,kind:'photo',fields:[],values:[],label:file.name,left:540,top:540,
+  const {scale,top}=placement(bitmap.width,bitmap.height);
+  return {id,asset:id,kind:'photo',fields:[],values:[],label:file.name,left:540,top,
     center:true,angle:0,scaleX:scale,scaleY:scale,shadow:shadow()};
 }
 async function upload(files){
@@ -107,9 +133,9 @@ function controls(){
   canvas.on('selection:cleared',()=>{$('toolbar').hidden=true});
   canvas.on('before:transform',checkpoint);
   for(const name of ['moving','scaling','rotating'])canvas.on('object:'+name,({target})=>{
-    constrain(target,doc(),name!=='moving');position();
+    position();
   });
-  canvas.on('object:modified',({target})=>{constrain(target,doc());capture(target);position()});
+  canvas.on('object:modified',({target})=>{capture(target);position()});
   canvas.on('mouse:up',toolbar);
   window.addEventListener('scroll',position,true);
   new ResizeObserver(fit).observe($('stage'));$('zoom').onchange=fit;
@@ -128,7 +154,7 @@ function controls(){
     if(d){
       e.preventDefault();checkpoint();
       o.left+=d[0]*(e.shiftKey?10:2);o.top+=d[1]*(e.shiftKey?10:2);
-      constrain(o,doc());capture(o);canvas.requestRenderAll();position();
+      capture(o);canvas.requestRenderAll();position();
     }
   });
 }
@@ -156,7 +182,7 @@ function toolbar(){
   if(l.type!=null)bar.append(button('顏色',()=>colorPanel(l)));
   act('重設',()=>{
     if(l.kind==='photo'){
-      const s=650/Math.max(o.width,o.height);Object.assign(l,{angle:0,left:540,top:540,scaleX:s,scaleY:s});
+      const {scale:s,top}=placement(o.width,o.height);Object.assign(l,{angle:0,left:540,top,scaleX:s,scaleY:s});
     }else{
       const base=scene(doc().mode,presets());
       for(const key of ['ad','discount'])if(base[key]!==doc()[key])toggleZone(base,key,doc()[key]);
@@ -354,7 +380,7 @@ function batchDialog() {
   }
   const file=picker('.xlsx,.csv',async ([f])=>load(/\.xlsx$/i.test(f.name)?await excel(f):parseRows(await f.text())));
   const photos=async files=>{for(const f of files) filesByName.set(base(f.name),f);await match()};
-  const zone=label('拖入或選擇多張商品照，依檔名配對',picker('image/png,image/jpeg',photos,true));
+  const zone=label('拖入或上傳多張商品照，依檔名配對',picker('image/png,image/jpeg',photos,true));
   zone.className='drop';drop(zone,photos);
   const grid=el('table');grid.id='rows';
   const codes=el('details');codes.append(el('summary','版型代碼 · 留白時套用目前排版'));
