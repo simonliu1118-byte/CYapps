@@ -120,13 +120,38 @@ export function applyPreset(d,row){
   d.layers.sort((a,b)=>layers.findIndex(o=>o.id===a.id)-layers.findIndex(o=>o.id===b.id));
   return d;
 }
+// Height of a hero top-group layer as Fabric measures it (single-line text: fontSize×1.13 plus the 1px stroke).
+const heroHeight=l=>l.kind==='badge'?l.height:(l.size*1.13+1)*l.scaleY;
+// Avoiding the ad strip lifts the four selling points by AD_LIFT. On the hero image the orange box moves up by the
+// same amount and the titles (with the 志遠 stamp on the badge layouts) shrink to fit above it, so the free band for the
+// product photo keeps the height it has without the strip (使用者 2026-12-16).
+const AD_LIFT=1011.07-899;
+function liftHero(d){
+  const sub=d.layers.find(l=>l.id==='subTitle');
+  const group=d.layers.filter(l=>['exclusive','select','title1','title2'].includes(l.id)&&!l.hidden);
+  const top=Math.min(...group.map(l=>l.top)),bottom=Math.max(...group.map(l=>l.top+heroHeight(l)));
+  const boxTop=sub.top-107.5*sub.scaleY/2,gap=boxTop-bottom,floor=Math.min(top,30);
+  const k=Math.min(1,(boxTop-AD_LIFT-gap-floor)/(bottom-top));
+  for(const l of [sub,...group])l.original={top:l.top,scaleX:l.scaleX,scaleY:l.scaleY,width:l.width,height:l.height};
+  sub.top-=AD_LIFT;
+  for(const l of group){
+    l.top=floor+(l.top-top)*k;
+    if(l.kind==='badge'){l.width*=k;l.height*=k}else{l.scaleX*=k;l.scaleY*=k}
+  }
+}
 export function toggleZone(d,key,on){
   d[key]=on;
-  const ad=key==='ad',l=d.layers.find(l=>l.id===(ad?'features':'logo'));
+  const ad=key==='ad',hero=ad&&groupOf(d.mode)===0;
+  const ids=ad?['features',...(hero?['subTitle','exclusive','select','title1','title2']:[])]:['logo'];
   if(on){
+    const l=d.layers.find(l=>l.id===(ad?'features':'logo'));
     l.original=ad?{top:l.top}:{left:l.left,top:l.top,width:l.width,height:l.height};
     Object.assign(l,ad?{top:899}:{left:916,top:105,width:114,height:219});
-  }else if(l.original){Object.assign(l,l.original);delete l.original}
+    if(hero)liftHero(d);
+  }else for(const l of d.layers)if(ids.includes(l.id)&&l.original){
+    for(const [k,v] of Object.entries(l.original))if(v!==undefined)l[k]=v;
+    delete l.original;
+  }
 }
 export function history(initial) {
   let state=initial;

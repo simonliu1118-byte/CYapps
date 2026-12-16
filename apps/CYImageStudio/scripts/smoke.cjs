@@ -123,10 +123,14 @@ await selling.fill('甲a');
 assert.equal(await counter.textContent(),'3／30');
 await selling.fill('甲'.repeat(16));
 assert.equal((await p.locator('#fields input[type=text]').nth(2).inputValue()).length,15);
+const dropHeight=()=>p.evaluate(()=>document.getElementById('drop').getBoundingClientRect().height);
+const bandBefore=await dropHeight();
 for(const id of ['ad','discount']){
   await p.locator('#fields .check').nth(id==='ad'?0:1).click();
   assert.ok(await p.isVisible('#'+id));
 }
+// Avoiding the ad strip lifts the titles and orange box so the photo band keeps its height.
+assert.ok(Math.abs(await dropHeight()-bandBefore)<=2,'photo band changed when avoiding the ad strip');
 // Observe the preview's Fabric objects, including the placeholder badge.
 await p.evaluate(()=>{
   const render=fabric.Canvas.prototype.renderAll;

@@ -35,7 +35,7 @@ function dropArea(){
   const above=tab()===0?box('subTitle')||box('title2')||box('title1'):null,below=box(tab()===0?'features':'specTitle');
   const gap=24,top=(above?above.top+above.height:0)+gap;
   const bottom=Math.min(below?below.top:1080,doc().ad?940:1080)-gap;
-  const height=Math.max(0,Math.min(650,bottom-top)),width=Math.min(520,1080-2*gap);
+  const height=Math.max(0,Math.min(650,bottom-top)),width=tab()===1?height:Math.min(520,1080-2*gap);
   Object.assign($('drop').style,{inset:'auto',left:(540-width/2)/10.8+'%',width:width/10.8+'%',
     top:(top+(bottom-top-height)/2)/10.8+'%',height:height/10.8+'%'});
 }
@@ -366,7 +366,7 @@ function batchDialog() {
   }
   const file=picker('.xlsx,.csv',async ([f])=>load(/\.xlsx$/i.test(f.name)?await excel(f):parseRows(await f.text())));
   const photos=async files=>{for(const f of files) filesByName.set(base(f.name),f);await match()};
-  const zone=label('拖入或選擇多張商品照，依檔名配對',picker('image/png,image/jpeg',photos,true));
+  const zone=label('拖入或上傳多張商品照，依檔名配對',picker('image/png,image/jpeg',photos,true));
   zone.className='drop';drop(zone,photos);
   const grid=el('table');grid.id='rows';
   const codes=el('details');codes.append(el('summary','版型代碼 · 留白時套用目前排版'));
