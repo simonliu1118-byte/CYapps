@@ -1,6 +1,6 @@
 # WO-0.3.0 介面重新設計、改用 fabric.js、避開蝦皮廣告條與折扣標
 
-- 狀態：開發完成，待 Claude Code 審查
+- 狀態：V0.3.0 Build 1 返修完成，待 Claude Code 複審
 - 分支：`cyimagestudio/v0.3.0`（已含設計稿、基準資料與警告圖示）　PR：#709
 - 版本：`VERSION` 0.3.0、`BUILD` 0（介面整體重做，使用者明顯有感）
 - 依據：
@@ -185,6 +185,16 @@
 - [CI 驗證](https://github.com/simonliu1118-byte/CYapps/actions/runs/49710038459) 通過。Node 15 項、Python 轉檔 2 項、Playwright 操作及輸出尺寸、12 組 GAS 物件外框與字跡及圖片位置（各項差距 ≤ 1 px）、公開封裝掃描與 Worker dry-run 均通過。治理檢查通過。public/*.js 未找到原生 alert、confirm、prompt 呼叫。
 - [桌面、手機與對話框截圖](https://github.com/simonliu1118-byte/CYapps/actions/runs/49710038459/artifacts/16958797997) 使用模擬身分及佔位素材，Actions 保存三天。首輪檢出藝廊多出 91 px，桌面改用並排輸入格後四類預設面板在 1440×900 皆無須捲動。
 - 複驗避開區域時可解鎖首圖，勾選兩項，分別用拖曳、角落縮放、旋轉把手與方向鍵靠近紅框，確認不重疊。下載檔不得含紅框或範例字。實際登入登出、正式 R2 素材、蝦皮上架及實機注音留待第 7 節。尚待 Claude Code 審查與 Simon 核准。
+
+## 完成報告 · V0.3.0 Build 1
+
+2026-12-16 · [PR #709](https://github.com/simonliu1118-byte/CYapps/pull/709) · 返修提交 `bbdeb396` · VERSION 維持 0.3.0，BUILD 改為 1。
+
+1. **首圖避開設定**　`public/app.js` 的 `preserve()` 在同類版型切換及重設時，比對新舊勾選並用 `toggleZone()` 套用差異。重設提示明列保留文字、商品照與避開設定。「套用我的排版」則使用存檔選項。Chrome 勾選兩項後切換至「兩行 大＋小」、重設、再切回一行，逐次確認勾選及紅框仍在，四大賣點 top = 899，台灣製造佔位標章 left = 916、top = 105。取消兩項後套用存檔也恢復相同結果。
+2. **最大賣點計數**　`public/model.js` 的限寬和計數共用同一字寬規則。`public/fields.js` 初次顯示與編輯時均顯示已用寬度／30，全形 2、半形 1。測試「甲a」顯示 3／30，31 個半形字截為 30 個，16 個全形字截為 15 個，兩種滿額情形均顯示 30／30。
+3. **拖曳提示**　`public/app.js` 僅在首圖、規格圖沒有照片時顯示提示，藝廊與自由創作仍可拖入照片。`scripts/smoke.cjs` 驗證四個分頁的提示顯示狀態。
+
+[PR CI](https://github.com/simonliu1118-byte/CYapps/actions/runs/49711580904) 與治理檢查通過。Node 15 項、Python 2 項、Chrome 操作和尺寸檢查、GAS 12 組與圖片位置比對（≤ 1 px）、公開封裝掃描、Worker dry-run 全數通過。[佔位截圖](https://github.com/simonliu1118-byte/CYapps/actions/runs/49711580904/artifacts/16959252620) 保留三天。未改繪圖基準或容差，未合併、部署或異動 R2。請 Claude Code 依下方兩項必修及一項建議複審。
 
 ## 9. 審查紀錄（審查者填）
 
