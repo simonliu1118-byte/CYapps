@@ -1,4 +1,4 @@
-import {scene,modes,copy,groupOf,layer} from './model.js';
+import {scene,modes,copy,groupOf,free,limit} from './model.js';
 export function parseRows(source,sep=',') {
   const rows=[];let row=[],value='',quoted=false;
   const input=source.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
@@ -54,11 +54,11 @@ export function products(rows,current,defaults) {
     const position=doc.layers.find(l=>l.kind==='photo');
     doc.layers=doc.layers.filter(l=>l.kind!=='photo');
     const name=data['商品名稱']||'商品'+(index+1);
-    if(mode==='free'&&!doc.layers.some(l=>l.kind==='text')) doc.layers.push(layer('freeTitle','主標題1',60,60,940,110,95));
-    const title=doc.layers.find(l=>l.kind==='text');
+    if(mode==='free'&&!doc.layers.some(l=>l.kind==='text')) doc.layers.push(free(0,1,80,80));
+    const title=doc.layers.find(l=>['title1','galleryTitle1','specTitle'].includes(l.id))||doc.layers.find(l=>l.kind==='text');
     if(title) title.values[0]=name;
     for(const l of doc.layers) l.fields.forEach((field,i)=>{
-      if(data[field]!=null&&data[field]!=='') l.values[i]=data[field];
+      if(data[field]!=null&&data[field]!=='') l.values[i]=limit(data[field],l.max);
     });
     return {name,position,filename:data['圖片檔名']?.trim()||name,doc};
   });
