@@ -144,6 +144,12 @@ async function checkZones(){
     const find=id=>window.preview.getObjects().find(o=>o.layer.id===id);
     return [find('features').top,find('logo').left,find('logo').top];
   }),[899,916,105]);
+  // The drop hint stays above the four selling points.
+  assert.ok(await p.evaluate(()=>{
+    const art=document.getElementById('art').getBoundingClientRect(),drop=document.getElementById('drop').getBoundingClientRect();
+    const features=window.preview.getObjects().find(o=>o.layer.id==='features').getBoundingRect(true,true);
+    return (drop.bottom-art.top)*1080/art.width<=features.top+1;
+  }),'drop hint overlaps the selling points');
 }
 await click('兩行 大＋小');await checkZones();
 assert.equal(await counter.textContent(),'30／30');

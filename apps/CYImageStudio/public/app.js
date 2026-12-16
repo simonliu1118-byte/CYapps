@@ -24,8 +24,20 @@ function paint(select){
   renderCanvas(canvas,doc(),images,true);
   $('ad').hidden=!doc().ad;$('discount').hidden=!doc().discount;
   $('drop').hidden=tab()>1||!!photos().length;
+  if(!$('drop').hidden)dropArea();
   if(select&&find(select)?.selectable)canvas.setActiveObject(find(select));
   toolbar();
+}
+// The "drop a product photo" hint covers the free band between the texts of the current layout, so it never sits
+// on top of text and follows the avoid-zone settings. It is only a hint: photo placement itself follows the old version.
+function dropArea(){
+  const box=id=>{const l=doc().layers.find(l=>l.id===id&&!l.hidden),o=l&&find(l);return o&&o.getBoundingRect(true,true)};
+  const above=tab()===0?box('subTitle')||box('title2')||box('title1'):null,below=box(tab()===0?'features':'specTitle');
+  const gap=24,top=(above?above.top+above.height:0)+gap;
+  const bottom=Math.min(below?below.top:1080,doc().ad?940:1080)-gap;
+  const height=Math.max(0,Math.min(650,bottom-top)),width=Math.min(520,1080-2*gap);
+  Object.assign($('drop').style,{inset:'auto',left:(540-width/2)/10.8+'%',width:width/10.8+'%',
+    top:(top+(bottom-top-height)/2)/10.8+'%',height:height/10.8+'%'});
 }
 function render(select){
   buttons();
