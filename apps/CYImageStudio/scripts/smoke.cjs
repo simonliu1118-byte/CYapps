@@ -216,7 +216,7 @@ async function compactTools(max){
   const bar=await p.locator('#toolbar').boundingBox();
   const surface=await panel.boundingBox();
   console.log('Photo UI',bar.width,bar.height,surface.width,surface.height);
-  assert.ok(bar.width<=max&&surface.width<=208);
+  assert.ok(bar.width<=max&&surface.width===200);
   for(const el of [panel,p.locator('#toolbar')])assert.ok(await el.evaluate(e=>e.scrollWidth<=e.clientWidth));
 }
 await compactTools(245);
@@ -271,6 +271,7 @@ await p.getByText('已配對').nth(1).waitFor();
 await click('微調');await p.click('#finish');await shot('batch');
 await click('批次下載');await click('PNG');await p.locator('dialog .opt').nth(1).click();
 await save('下載 4 張（ZIP）','out.zip');await close();
+assert.equal(await p.locator('#avatar').evaluate(e=>getComputedStyle(e).color),'rgb(103, 107, 126)');
 await p.click('#account');await p.getByText('登出',{exact:true}).waitFor();await close();
 await p.setViewportSize({width:390,height:844});await shot('mobile');
 assert.ok(await p.locator('#bar').evaluate(e=>e.scrollWidth<=e.clientWidth+1));

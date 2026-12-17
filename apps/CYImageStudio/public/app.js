@@ -497,6 +497,8 @@ async function start(){
   images.set('warning',icon);
   await Promise.all(manifest.assets.map(async r=>images.set(r.id,await image('/templates/studio/'+encodeURIComponent(r.path)))));
   for(const r of await store.assets.list())if(backgroundIds.flat().slice(1).includes(r.id))images.set(r.id,await image(r.blob));
+  $('account').closest('.account').dataset.role=me.workspaceRole||'USER';
+  $('account').setAttribute('aria-label',me.displayName+' 的帳號選單');
   $('avatar').textContent=me.displayName.slice(0,1);$('name').textContent=me.displayName;
   $('role').textContent=({SUPER_ADMIN:'超級管理員',ADMIN:'管理員',USER:'一般使用者'})[me.workspaceRole]||'一般使用者';
   for(const [key,trigger] of [['menu','layouts'],['user','account']]){
@@ -504,7 +506,7 @@ async function start(){
     pop.ontoggle=()=>{
       const r=$(trigger).getBoundingClientRect();
       pop.style.left=Math.max(4,Math.min(innerWidth-pop.offsetWidth-6,key==='user'?r.right-pop.offsetWidth:r.left))+'px';
-      pop.style.top=Math.max(4,Math.min(innerHeight-pop.offsetHeight-6,r.bottom+4))+'px';
+      pop.style.top=Math.max(4,Math.min(innerHeight-pop.offsetHeight-6,r.bottom+(key==='user'?6:4)))+'px';
     };
   }
   const nav=document.querySelector('.nav');
