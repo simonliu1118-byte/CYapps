@@ -32,7 +32,9 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .topbar{height:var(--topbar-h);display:flex;align-items:center;gap:12px;padding:0 var(--gutter);border-bottom:1px solid var(--border);background:var(--surface)}
 .topbar h1{font-size:var(--fs-2xl);font-weight:700}
 .topbar .desc{color:var(--text-muted);font-size:var(--fs-sm)}
-.account{margin-left:auto;position:relative}
+.account{margin-left:auto;position:relative;--accent:#3d63d2}
+.account #account:hover{background:var(--surface)}
+.account #user button:hover{background:var(--surface-muted)}
 .account-trigger { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 3px 10px 3px 4px; color: var(--text); text-align: left; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); }
 .account-trigger:hover { border-color: var(--accent); }
 .avatar { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--border); background: var(--surface-sunken); color: var(--text-muted); font-size: var(--fs-sm); font-weight: 700; }

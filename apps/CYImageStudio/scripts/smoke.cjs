@@ -272,6 +272,8 @@ await click('微調');await p.click('#finish');await shot('batch');
 await click('批次下載');await click('PNG');await p.locator('dialog .opt').nth(1).click();
 await save('下載 4 張（ZIP）','out.zip');await close();
 assert.equal(await p.locator('#avatar').evaluate(e=>getComputedStyle(e).color),'rgb(103, 107, 126)');
+await p.hover('#account');
+assert.equal(await p.locator('#account').evaluate(e=>getComputedStyle(e).borderTopColor),'rgb(61, 99, 210)');
 await p.click('#account');await p.getByText('登出',{exact:true}).waitFor();await close();
 await p.setViewportSize({width:390,height:844});await shot('mobile');
 assert.ok(await p.locator('#bar').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
