@@ -196,9 +196,11 @@ await choose(()=>p.click('#photo'),out+'sample.webp');
 await p.locator('.pthumb').first().click();
 await p.evaluate(()=>{
   const o=window.preview.getActiveObject();
-  o.set({top:350});o.setCoords();window.preview.fire('object:modified',{target:o});window.preview.renderAll();
+  o.set({top:363,scaleX:o.scaleX*.9,scaleY:o.scaleY*.9});o.setCoords();window.preview.fire('object:modified',{target:o});window.preview.renderAll();
 });
 await p.mouse.move(4,4);
+assert.ok(await p.evaluate(()=>document.querySelector('#toolbar').getBoundingClientRect().top>=
+  document.querySelector('#bar').getBoundingClientRect().bottom+5));
 await shot('photo-tools');
 await click('陰影設定');
 const panel=p.locator('.shadow-popover');

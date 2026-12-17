@@ -135,7 +135,10 @@ function position(){
   const x=clamp((left+right-bar.offsetWidth)/2,innerWidth-bar.offsetWidth);
   // Leave space for Fabric's rotation handle above the selection.
   const above=top-bar.offsetHeight-40*scale-14;
-  const y=clamp(above>=8||bottom+bar.offsetHeight+22>innerHeight?above:bottom+14,innerHeight-bar.offsetHeight);
+  const stage=$('stage').getBoundingClientRect();
+  const first=Math.max(8,stage.top+6),last=Math.min(innerHeight-8,stage.bottom-6)-bar.offsetHeight;
+  const anchor=above>=first?above:bottom+14<=last?bottom+14:first;
+  const y=clamp(Math.min(last,anchor),innerHeight-bar.offsetHeight);
   bar.style.left=x+'px';bar.style.top=y+'px';
   if(!shadowPopup)return;
   if(o.layer!==shadowLayer)return closeShadow();
