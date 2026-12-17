@@ -98,7 +98,7 @@ export async function trim(file) {
   const ctx=c.getContext('2d');ctx.drawImage(img,0,0);img.close();
   const {data}=ctx.getImageData(0,0,c.width,c.height);
   let left=c.width,top=c.height,right=-1,bottom=-1;
-  for(let i=3;i<data.length;i+=4) if(data[i]) {
+  for(let i=3;i<data.length;i+=4) if(data[i]>=13) {
     const pixel=(i-3)/4,x=pixel%c.width,y=Math.floor(pixel/c.width);
     left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
   }

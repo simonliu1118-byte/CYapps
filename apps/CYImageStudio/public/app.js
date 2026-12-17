@@ -7,6 +7,7 @@ import {products,parseRows,excel,templateColumns} from './batch.js';
 
 const images=new Map(),sessions=new Map();
 let store,defaults,platforms,session,canvas,editing=null,items=[],saved=[],returnSession;
+let shadowPopup=null,shadowLayer=null;
 const doc=()=>session.value,tab=()=>groupOf(doc().mode);
 const photos=()=>doc().layers.filter(l=>l.kind==='photo');
 const active=()=>canvas.getActiveObject();
@@ -119,6 +120,15 @@ function fit(){
   $('art').style.width=side*Number($('zoom').value)+'px';
   canvas.calcOffset();position();
 }
+function closeShadow(){if(shadowPopup){shadowPopup.remove();shadowPopup=null;shadowLayer=null}}
+function positionShadow(){
+  if(!shadowPopup||!shadowLayer)return;
+  const o=find(shadowLayer);if(!o||active()!==o){closeShadow();return}
+  const b=o.getBoundingRect(true,true),r=$('art').getBoundingClientRect(),scale=r.width/1080;
+  const x=r.left+(b.left+b.width)*scale+12,y=r.top+b.top*scale;
+  shadowPopup.style.left=Math.max(8,Math.min(innerWidth-shadowPopup.offsetWidth-8,x))+'px';
+  shadowPopup.style.top=Math.max(8,Math.min(innerHeight-shadowPopup.offsetHeight-8,y))+'px';
+}
 function position(){
   const o=active(),bar=$('toolbar');
   if(!o||bar.hidden)return;
@@ -126,11 +136,14 @@ function position(){
   const x=r.left+(b.left+b.width/2)*scale,y=r.top+b.top*scale;
   bar.style.left=Math.max(4,Math.min(innerWidth-bar.offsetWidth-4,x-bar.offsetWidth/2))+'px';
   bar.style.top=Math.min(innerHeight-46,Math.max(4,y-bar.offsetHeight-32))+'px';
+  positionShadow();
 }
 function controls(){
   canvas=new fabric.Canvas('canvas',{preserveObjectStacking:true,selection:false,enableRetinaScaling:false,renderOnAddRemove:false});
-  canvas.on('selection:created',toolbar);canvas.on('selection:updated',toolbar);
-  canvas.on('selection:cleared',()=>{$('toolbar').hidden=true});
+  canvas.on('selection:created',toolbar);canvas.on('selection:updated',()=>{closeShadow();toolbar()});
+  const rotateSvg='<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path d="M25 12a10 10 0 0 0-17-4M7 20a10 10 0 0 0 17 4" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round"/><path d="M25 12a10 10 0 0 0-17-4M7 20a10 10 0 0 0 17 4" fill="none" stroke="#303044" stroke-width="2.6" stroke-linecap="round"/><path d="M8 3v6h6M24 29v-6h-6" fill="none" stroke="#303044" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  fabric.Object.prototype.controls.mtr.cursorStyle='url("data:image/svg+xml,'+encodeURIComponent(rotateSvg)+'") 16 16, grab';
+  canvas.on('selection:cleared',()=>{$('toolbar').hidden=true;closeShadow()});
   canvas.on('before:transform',checkpoint);
   for(const name of ['moving','scaling','rotating'])canvas.on('object:'+name,({target})=>{
     position();
@@ -158,6 +171,24 @@ function controls(){
     }
   });
 }
+const icons={
+  horizontal:'<path d="M12 3v18M4 8h16M4 16h16"/>',
+  vertical:'<path d="M3 12h18M8 4v16M16 4v16"/>',
+  up:'<path d="M12 19V5m-6 6 6-6 6 6"/>',
+  down:'<path d="M12 5v14m-6-6 6 6 6-6"/>',
+  shadow:'<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/>',
+  reset:'<path d="M4 11a8 8 0 1 1 2 7M4 4v7h7"/>',
+  delete:'<path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 10v7m4-7v7"/>',
+  color:'<path d="M4 20h16M7 16l5-12 5 12M9 12h6"/>',
+  left:'<path d="M4 4v16M7 7h13M7 12h9M7 17h13"/>',
+  center:'<path d="M12 3v18M5 7h14M7 12h10M5 17h14"/>',
+  right:'<path d="M20 4v16M4 7h13M8 12h9M4 17h13"/>'
+};
+function toolIcon(name,icon,fn){
+  const b=button('',fn,'icon tool-icon');
+  b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true">'+icons[icon]+'</svg>';
+  b.title=name;b.setAttribute('aria-label',name);return b;
+}
 function toolbar(){
   const o=active(),bar=$('toolbar'),strip=$('photos');
   strip.replaceChildren();
@@ -167,20 +198,24 @@ function toolbar(){
     b.ariaLabel=l.label;b.append(img(images.get(l.asset).toDataURL()));strip.append(b);
   }
   strip.append(button(photos().length?'＋':'＋ 加入商品照',$('photo').onclick,'small'));
-  bar.hidden=!o;bar.replaceChildren();if(!o)return;
+  bar.hidden=!o;bar.replaceChildren();if(!o){closeShadow();return}
   const l=o.layer;
-  const act=(name,fn)=>bar.append(button(name,()=>change(fn,l)));
-  act('水平置中',()=>{const r=o.getBoundingRect(true,true);l.left+=540-r.left-r.width/2});
-  for(const [name,n] of [['上移',1],['下移',-1]])act(name,()=>{
+  if(shadowLayer&&shadowLayer!==l)closeShadow();
+  const act=(name,icon,fn)=>bar.append(toolIcon(name,icon,()=>change(fn,l)));
+  act('水平置中','horizontal',()=>{const r=o.getBoundingRect(true,true);l.left+=540-r.left-r.width/2});
+  act('垂直置中','vertical',()=>{const r=o.getBoundingRect(true,true);l.top+=540-r.top-r.height/2});
+  for(const [name,icon,n] of [['上移一層','up',1],['下移一層','down',-1]])act(name,icon,()=>{
     const a=doc().layers,i=a.indexOf(l);
     let j=i+n;while(a[j]&&!find(a[j]))j+=n;
     if(a[j])[a[i],a[j]]=[a[j],a[i]];
   });
-  if(l.kind==='photo')bar.append(button('陰影',()=>shadowPanel(l)));
-  if(l.kind==='content')bar.append(segments(['靠左','置中','靠右'],['left','center','right'].indexOf(l.align),
-    i=>change(()=>l.align=['left','center','right'][i],l)));
-  if(l.type!=null)bar.append(button('顏色',()=>colorPanel(l)));
-  act('重設',()=>{
+  if(l.kind==='photo')bar.append(toolIcon('陰影設定','shadow',()=>shadowPanel(l)));
+  if(l.kind==='content'){
+    for(const [name,icon,value] of [['靠左','left','left'],['置中','center','center'],['靠右','right','right']])
+      bar.append(toolIcon(name,icon,()=>change(()=>l.align=value,l)));
+  }
+  if(l.type!=null)bar.append(toolIcon('文字顏色','color',()=>colorPanel(l)));
+  act('重設位置與大小','reset',()=>{
     if(l.kind==='photo'){
       const {scale:s,top}=placement(o.width,o.height);Object.assign(l,{angle:0,left:540,top,scaleX:s,scaleY:s});
     }else{
@@ -190,23 +225,35 @@ function toolbar(){
       for(const k of ['left','top','angle','scaleX','scaleY','width','height'])l[k]=target[k];
     }
   });
-  if(l.kind==='photo'||l.type!=null)bar.append(button('刪除',()=>remove(l)));
+  if(l.kind==='photo'||l.type!=null)bar.append(toolIcon('刪除物件','delete',()=>{closeShadow();remove(l)}));
   position();
 }
 function shadowPanel(l){
-  const a=dialog('商品照陰影',true),s={...l.shadow};
-  const enabled=input('checkbox',s.enabled,v=>s.enabled=v);
-  a.body.append(label('顯示陰影',enabled));
+  if(shadowLayer===l&&shadowPopup){closeShadow();return}
+  closeShadow();shadowLayer=l;
+  const panel=box('shadow-popover');
+  shadowPopup=panel;
+  const head=box('shadow-head',el('strong','商品照陰影'),toolIcon('關閉','reset',closeShadow));
+  panel.append(head);
+  const enabled=input('checkbox',l.shadow.enabled,v=>update('enabled',v));
+  panel.append(label('顯示陰影',enabled));
+  function update(k,v){
+    checkpoint();l.shadow[k]=v;
+    const o=find(l);if(o){
+      o.set('shadow',l.shadow.enabled?new fabric.Shadow({blur:l.shadow.blur,offsetX:l.shadow.x,offsetY:l.shadow.y,color:'rgba(0,0,0,'+l.shadow.opacity+')'}):null);
+      canvas.requestRenderAll();
+    }
+  }
   for(const [k,name,min,max] of [['blur','模糊',0,100],['x','X 偏移',-150,150],['y','Y 偏移',-150,150],['opacity','不透明 %',0,100]]){
     const factor=k==='opacity'?100:1;
-    const pair=['range','number'].map(type=>Object.assign(el('input'),{type,min,max,value:s[k]*factor}));
+    const pair=['range','number'].map(type=>Object.assign(el('input'),{type,min,max,value:Math.round(l.shadow[k]*factor*100)/100}));
     for(const f of pair)f.oninput=()=>{
-      if(!f.value||!f.validity.valid)return;
-      s[k]=Number(f.value)/factor;pair.find(x=>x!==f).value=f.value;
+      if(f.value===''||!f.validity.valid)return;
+      const value=Number(f.value);update(k,value/factor);pair.find(x=>x!==f).value=value;
     };
-    a.body.append(box('range',name,...pair));
+    panel.append(box('shadow-row',el('span',name),...pair));
   }
-  a.actions.append(button('套用',()=>{change(()=>l.shadow=s,l);a.close()},'primary'));
+  document.body.append(panel);positionShadow();
 }
 function colorPanel(l){
   const a=dialog('文字顏色',true);
