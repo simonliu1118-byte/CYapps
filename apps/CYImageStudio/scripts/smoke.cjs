@@ -44,6 +44,11 @@ await p.evaluate(async()=>{
   ctx.clearRect(0,0,1080,1080);ctx.fillRect(60,90,120,80);
   const cut=await trim(await new Promise(resolve=>c.toBlob(resolve)));
   if(cut.width!==120||cut.height!==80)throw Error('裁切透明邊');
+  ctx.clearRect(0,0,1080,1080);
+  ctx.fillStyle='rgba(255,255,255,0.004)';ctx.fillRect(0,0,1,1);
+  ctx.fillStyle='rgba(255,255,255,1)';ctx.fillRect(190,115,704,965);
+  const noisy=await trim(await new Promise(resolve=>c.toBlob(resolve)));
+  if(noisy.width!==704||noisy.height!==965)throw Error('低透明雜點裁切失敗');
   const o=object(doc.layers[0],new Map(),true,false);
   if(o.opacity!==.3)throw Error('範例字透明度');
 });
