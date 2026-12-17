@@ -264,7 +264,12 @@ td img{width:70px}.drop{border:2px dashed var(--border-strong);padding:12px}text
 .shadow-row input:invalid{border-color:var(--danger)}
 .shadow-row small{color:var(--text-muted);font-size:11px}
 @media(max-width:820px){
-  #toolbar{gap:0;padding:3px}
+  .canvas-panel #stage{order:-3}
+  #toolbar{position:static;order:-2;align-self:center;max-width:100%;gap:0;padding:3px;margin:6px 0;
+    border-radius:10px;box-shadow:var(--shadow-sm)}
+  .canvas-panel .shadow-popover{position:static;order:-1;align-self:center;margin:0 0 8px;
+    box-shadow:var(--shadow-sm);border-color:var(--border-strong)}
+  .canvas-panel #bar{border-top:1px solid var(--border)}
   #toolbar .tool-icon{min-width:44px;min-height:44px}
   #toolbar [data-tool=shadow]{padding:0 6px}
   .tool-divider{margin:0 2px}

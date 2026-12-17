@@ -128,6 +128,7 @@ function closeShadow(){
 function position(){
   const o=active(),bar=$('toolbar');
   if(!o||bar.hidden)return;
+  if(innerWidth<=820)return;
   const b=o.getBoundingRect(true,true),r=$('art').getBoundingClientRect(),scale=r.width/1080;
   const left=r.left+b.left*scale,right=left+b.width*scale,top=r.top+b.top*scale,bottom=top+b.height*scale;
   const clamp=(v,max)=>Math.max(8,Math.min(v,max-8));
@@ -159,8 +160,11 @@ function controls(){
   canvas.on('mouse:up',toolbar);
   window.addEventListener('scroll',position,true);
   window.addEventListener('resize',position);
+  document.addEventListener('click',e=>{
+    if(innerWidth<=820&&shadowPopup&&!e.target.closest('.shadow-popover,[data-tool="shadow"],.upper-canvas'))closeShadow();
+  },true);
   document.addEventListener('pointerdown',e=>{
-    if(shadowPopup&&!e.target.closest('.shadow-popover,[data-tool="shadow"],.upper-canvas'))closeShadow();
+    if(innerWidth>820&&shadowPopup&&!e.target.closest('.shadow-popover,[data-tool="shadow"],.upper-canvas'))closeShadow();
   },true);
   new ResizeObserver(fit).observe($('stage'));$('zoom').onchange=fit;
   for(const action of ['undo','redo'])$(action).onclick=()=>{session[action]();render()};
@@ -295,7 +299,7 @@ function shadowPanel(l){
     }
     panel.append(box('shadow-row',el('span',name),...pair,el('small',factor===100?'%':'px')));
   }
-  document.body.append(panel);position();
+  $('toolbar').after(panel);position();
 }
 function colorPanel(l){
   const a=dialog('文字顏色',true);

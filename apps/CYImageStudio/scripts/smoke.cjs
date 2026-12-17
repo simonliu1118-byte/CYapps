@@ -196,7 +196,7 @@ await choose(()=>p.click('#photo'),out+'sample.webp');
 await p.locator('.pthumb').first().click();
 await p.evaluate(()=>{
   const o=window.preview.getActiveObject();
-  o.set({top:396});o.setCoords();window.preview.fire('object:modified',{target:o});window.preview.renderAll();
+  o.set({top:350});o.setCoords();window.preview.fire('object:modified',{target:o});window.preview.renderAll();
 });
 await p.mouse.move(4,4);
 await shot('photo-tools');
@@ -214,6 +214,10 @@ assert.ok((await panel.boundingBox()).width<=248);
 await p.mouse.move(4,4);await shot('photo-shadow');
 await p.setViewportSize({width:390,height:844});
 await p.waitForFunction(()=>document.querySelector('.shadow-popover').getBoundingClientRect().right<=innerWidth);
+const bounds=await p.evaluate(()=>['#stage','#toolbar','.shadow-popover','#bar'].map(s=>{
+  const r=document.querySelector(s).getBoundingClientRect();return [r.top,r.bottom];
+}));
+assert.ok(bounds.every(([top],i)=>!i||top>=bounds[i-1][1]),'mobile tools overlap');
 await shot('phone-shadow');
 await p.keyboard.press('Escape');await panel.waitFor({state:'hidden'});
 await shot('phone-tools');
