@@ -233,3 +233,13 @@ td img{width:70px}.drop{border:2px dashed var(--border-strong);padding:12px}text
   .range{grid-template-columns:70px minmax(0,1fr) 60px}
   .range input{width:100%}
 }
+
+/* Compact selection toolbar and live shadow editor */
+#toolbar{gap:3px}
+#toolbar .tool-icon{width:32px;height:32px;padding:0}
+#toolbar .tool-icon svg{width:18px;height:18px}
+.shadow-popover{position:fixed;z-index:80;width:320px;max-width:calc(100vw - 16px);padding:12px;display:grid;gap:12px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);box-shadow:var(--shadow-lg);font-size:var(--fs-sm)}
+.shadow-head{display:flex;align-items:center;justify-content:space-between}
+.shadow-row{display:grid;grid-template-columns:65px minmax(0,1fr) 64px;align-items:center;gap:8px}
+.shadow-row input[type=range]{width:100%;accent-color:var(--accent)}
+.shadow-row input[type=number]{width:64px;min-width:0;padding:4px;border:1px solid var(--border-strong);border-radius:4px}

@@ -44,6 +44,11 @@ await p.evaluate(async()=>{
   ctx.clearRect(0,0,1080,1080);ctx.fillRect(60,90,120,80);
   const cut=await trim(await new Promise(resolve=>c.toBlob(resolve)));
   if(cut.width!==120||cut.height!==80)throw Error('裁切透明邊');
+  ctx.clearRect(0,0,1080,1080);
+  ctx.fillStyle='rgba(255,255,255,0.004)';ctx.fillRect(0,0,1,1);
+  ctx.fillStyle='rgba(255,255,255,1)';ctx.fillRect(190,115,704,965);
+  const noisy=await trim(await new Promise(resolve=>c.toBlob(resolve)));
+  if(noisy.width!==704||noisy.height!==965)throw Error('低透明雜點裁切失敗');
   const o=object(doc.layers[0],new Map(),true,false);
   if(o.opacity!==.3)throw Error('範例字透明度');
 });
@@ -78,8 +83,8 @@ for(let i=0;i<4;i++){
     assert.equal(await p.locator('#fields .tag').count(),1);
   }
   if(i===3){
-    await p.click('#lock');await click('＋ 內文組');await click('靠右');await click('顏色');
-    await p.fill('dialog input[type=text]','#123456');await click('套用');await click('刪除');
+    await p.click('#lock');await click('＋ 內文組');await click('靠右');await click('文字顏色');
+    await p.fill('dialog input[type=text]','#123456');await click('套用');await click('刪除物件');
     await p.click('#lock');
   }
   if(i===3)for(const kind of ['主標題','副標題','內文組','備註']){
@@ -166,7 +171,12 @@ assert.ok(await p.isVisible('#ad')&&await p.isVisible('#discount'));
 await p.click('#bg');await shot('backgrounds');await close();
 await choose(()=>p.click('#photo'),['public/icon-256.png','public/icon-256.png']);
 await p.locator('.pthumb').nth(1).click();
-await click('上移');await click('下移');await click('陰影');await p.locator('dialog input[type=checkbox]').check();await click('套用');await click('刪除');
+await click('上移一層');await click('下移一層');await click('水平置中');await click('垂直置中');
+await click('陰影設定');await p.locator('.shadow-popover input[type=checkbox]').check();
+await p.locator('.shadow-popover input[type=range]').first().fill('35');
+assert.equal(await p.locator('.shadow-popover input[type=number]').first().inputValue(),'35');
+assert.ok(await p.evaluate(()=>window.preview.getActiveObject().shadow?.blur===35),'shadow live update');
+await click('刪除物件');
 assert.equal(await p.locator('.pthumb').count(),1);
 await p.evaluate(async()=>{
   const data=new DataTransfer(),blob=await (await fetch('/icon-256.png')).blob();
