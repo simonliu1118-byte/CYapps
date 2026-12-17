@@ -1,5 +1,9 @@
 # CYApps Governance Changelog
 
+## 2.3.78 — 2026/12/18
+
+- CYImageStudio §5 依使用者指示比照 CYPriceDesk，授權後可手動發布 main 或快轉專用發布分支。保留遠端 main 完整 SHA 核對，取消 main 更新部署檔即發布的例外。
+
 ## 2.3.77 — 2026/12/16
 
 - CYImageStudio `PROJECT_RULES.md` §2（使用者 2026-12-16）：畫布繪製與編輯改用 fabric.js 5.3.0（與舊版 GAS 相同的程式庫；固定版本、核對 SHA-256、同源提供），以解決 V0.2.0 自行排字造成的位置偏移；首圖、規格圖、商品藝廊圖的成品須與舊版一致，CI 以舊版輸出量得的元素位置比對，差距不得超過 1px；移除作品紀錄（做完都會下載留檔）。不變更 App 版本。CYID Consumer Impact: NONE。

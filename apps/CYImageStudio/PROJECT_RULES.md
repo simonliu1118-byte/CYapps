@@ -29,5 +29,5 @@
 
 ## 5. 公開安全與部署
 
-- 合併與發布分離：只有經使用者授權後，從 `main` 手動啟動 `.github/workflows/cyimagestudio-deploy.yml` 才發布；PR 與一般分支 push 只作驗證。
+- 合併與發布分離。經使用者授權後，可從 `main` 手動啟動 `.github/workflows/cyimagestudio-deploy.yml`，或將 `deploy/cyimagestudio-production` 非強制快轉至最新 `main` 的完整 SHA。兩個入口共用部署工作，發布前核對事件 SHA 與 checkout 皆為最新遠端 `main`。發布分支只用於指向已核對的 `main`。PR、一般分支 push 與 `main` 更新不觸發部署。
 - Worker／Identity service 名稱、CYID Application／Workspace ID、CY Web 入口網址、R2 bucket 名稱只由 GitHub Environment `cyimagestudio-production` 的 secrets 注入，source 只放 placeholder；Cloudflare API token 只存在同一 Environment 的 secret，不得寫入 source、log 或 artifact。
