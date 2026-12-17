@@ -212,7 +212,14 @@ await range.evaluate(f=>{
 });
 await number.fill('999');await number.blur();
 assert.equal(await number.inputValue(),'35');
-assert.ok((await panel.boundingBox()).width<=248);
+async function compactTools(max){
+  const bar=await p.locator('#toolbar').boundingBox();
+  const surface=await panel.boundingBox();
+  console.log('Photo UI',bar.width,bar.height,surface.width,surface.height);
+  assert.ok(bar.width<=max&&surface.width<=208);
+  for(const el of [panel,p.locator('#toolbar')])assert.ok(await el.evaluate(e=>e.scrollWidth<=e.clientWidth));
+}
+await compactTools(245);
 await p.mouse.move(4,4);await shot('photo-shadow');
 await p.setViewportSize({width:390,height:844});
 await p.waitForFunction(()=>document.querySelector('.shadow-popover').getBoundingClientRect().right<=innerWidth);
@@ -220,6 +227,7 @@ const bounds=await p.evaluate(()=>['#stage','#toolbar','.shadow-popover','#bar']
   const r=document.querySelector(s).getBoundingClientRect();return [r.top,r.bottom];
 }));
 assert.ok(bounds.every(([top],i)=>!i||top>=bounds[i-1][1]),'mobile tools overlap');
+await compactTools(300);
 await shot('phone-shadow');
 await p.keyboard.press('Escape');await panel.waitFor({state:'hidden'});
 await shot('phone-tools');
