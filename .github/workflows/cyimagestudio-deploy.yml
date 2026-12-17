@@ -11,13 +11,17 @@ name: CYImageStudio Deploy
 
 on:
   workflow_dispatch:
+  push:
+    branches: [deploy/cyimagestudio-production]
 
 permissions:
   contents: read
 
 jobs:
   deploy:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/deploy/cyimagestudio-production')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: cyimagestudio-production
