@@ -19,7 +19,7 @@ V0.3.0 升級前請先下載需要保留的作品。開啟新版會刪除本機�
 
 - 首圖有四款版型，一行加標章可切換志遠獨家或嚴選。兩個避開選項會推開重疊物件，紅框與淡色提示只供預覽。
 - 規格圖採單一版面。藝廊四款共用座標，依序對應四張底圖。自由創作每種文字最多三件。
-- 在畫布上方加入多張照片、選背景或解鎖排版。選取物件後使用浮動工具列。方向鍵微移 2 px，按住 Shift 移動 10 px。我的排版每款四格，保留位置與選項。
+- 在畫布上方加入多張 PNG、JPEG 或 WebP 照片、選背景或解鎖排版。選取物件後使用浮動工具列。方向鍵微移 2 px，按住 Shift 移動 10 px。我的排版每款四格，保留位置與選項。
 - 批次可下載 CSV 範本、貼上多列或讀取 Excel 第一張工作表。版型留白沿用目前排版，依檔名配對照片後可逐列微調。勾選多平台或多列會下載 ZIP。
 - 預覽和輸出共用 Fabric.js 5.3.0 與 Noto Sans TC，同源載入。建置後於有 Playwright 和 Chrome 的環境執行 `node scripts/check-reference.cjs`，每個物件外框與字跡容許誤差 1 px。
 
@@ -55,7 +55,7 @@ studio/<素材鍵>.png      ← 轉檔產生的檔案
 4. **轉檔並先上傳新版素材**。依[轉檔說明](scripts/MIGRATION.md)準備檔案。V0.1.0 仍讀取根目錄的 `manifest.json`。先完成轉檔，再將輸出目錄 `r2/studio/` 上傳到既有私有 R2 的 `studio/`，先傳圖片，核對檔名、尺寸和數量後，最後上傳 `studio/manifest.json`。確認清單與圖片齊全，才可部署 V0.2.0。提前上傳不影響 V0.1.0。若先部署，新版只讀 `studio/manifest.json`，現有底圖和標章將無法顯示。
 
    V0.2.0 上線並登入確認底圖和標章顯示正確後，使用者可自行刪除根目錄的 V0.1.0 舊檔（`manifest.json`、底圖、標章）。新版不再讀取這些檔案。
-5. **部署與確認**。Claude Code 審核通過、Simon 同意並合併後，從 `main` 手動執行 `CYImageStudio Deploy`。正式主機 `img.chihyuancm.com` 由 Environment secret 提供。依 `REPO_POLICY.md` §3 檢查完整發布日誌，確認沒有識別碼外洩。
+5. **部署與確認**。Claude Code 審核通過、Simon 同意並合併後，可從 `main` 手動執行 `CYImageStudio Deploy`，或確認 Environment 允許發布分支後，將 `deploy/cyimagestudio-production` 非強制快轉到最新遠端 `main`。兩個入口均核對完整 SHA。合併本身不發布。正式主機 `img.chihyuancm.com` 由 Environment secret 提供。依 `REPO_POLICY.md` §3 檢查完整發布日誌，確認沒有識別碼外洩。
 
 ## 圖示
 

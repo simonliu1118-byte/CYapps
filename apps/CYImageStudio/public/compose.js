@@ -35,14 +35,16 @@ function warning(value,icon){
   image.left=start;label.left=start+image.getScaledWidth()+10;
   return new fabric.Group([image,label],center);
 }
+export function photoShadow(s){
+  return s.enabled?new fabric.Shadow({blur:s.blur,offsetX:s.x,offsetY:s.y,color:'rgba(0,0,0,'+s.opacity+')'}):null;
+}
 function shape(l,v,assets){
   switch(l.kind){
     case 'photo':case 'badge':{
       const img=assets.get(l.asset);
       if(!img)return null;
       const o=new fabric.Image(img,l.center?center:{});
-      if(l.shadow?.enabled)o.shadow=new fabric.Shadow({blur:l.shadow.blur,offsetX:l.shadow.x,
-        offsetY:l.shadow.y,color:'rgba(0,0,0,'+l.shadow.opacity+')'});
+      if(l.shadow)o.shadow=photoShadow(l.shadow);
       return o;
     }
     case 'warning':return warning(v[0],assets.get('warning'));

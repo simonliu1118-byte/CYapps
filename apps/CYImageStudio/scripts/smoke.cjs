@@ -169,6 +169,61 @@ await p.click('#layouts');await p.click('#apply');await click('套用');
 await checkZones();
 assert.ok(await p.isVisible('#ad')&&await p.isVisible('#discount'));
 await p.click('#bg');await shot('backgrounds');await close();
+// Transparent WebP fixture drawn locally. No external images or product data.
+const webp=await p.evaluate(()=>{
+  const c=document.createElement('canvas');c.width=400;c.height=700;
+  const ctx=c.getContext('2d');
+  function part(x,y,w,h,r,colors){
+    const g=ctx.createLinearGradient(x,0,x+w,0);
+    colors.forEach((v,i)=>g.addColorStop(i/(colors.length-1),v));
+    ctx.fillStyle=g;ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill();
+  }
+  const blue=['#162a3c','#436680','#567992','#385670','#283f58','#1a3146'];
+  const metal=['#6d717c','#fff','#b1b6bc','#e1e6ea','#7a7e82'];
+  part(84,115,232,549,38,blue);
+  part(99,91,202,36,8,metal);
+  part(89,31,222,74,18,blue);
+  part(88,88,224,13,4,['#132636','#385266','#152939']);
+  part(89,618,222,42,[0,0,32,32],metal);
+  ctx.fillStyle='#ffffff';ctx.textAlign='center';ctx.font='bold 22px sans-serif';ctx.fillText('S T U D I O',200,483);
+  return c.toDataURL('image/webp').split(',')[1];
+});
+fs.writeFileSync(out+'sample.webp',Buffer.from(webp,'base64'));
+await p.click('#tab1');
+for(const [i,t] of ['霧藍保溫瓶','直徑 7 cm × 高 22 cm','容量 500 ml'].entries())
+  await p.locator('#fields input[type=text]').nth(i).fill(t);
+await choose(()=>p.click('#photo'),out+'sample.webp');
+await p.locator('.pthumb').first().click();
+await p.evaluate(()=>{
+  const o=window.preview.getActiveObject();
+  o.set({top:396});o.setCoords();window.preview.fire('object:modified',{target:o});window.preview.renderAll();
+});
+await p.mouse.move(4,4);
+await shot('photo-tools');
+await click('陰影設定');
+const panel=p.locator('.shadow-popover');
+await panel.locator('input[type=checkbox]').check();
+const range=panel.locator('[type=range]').first(),number=panel.locator('[type=number]').first();
+await range.evaluate(f=>{
+  for(const v of [25,30,35]){f.value=v;f.dispatchEvent(new Event('input'))}
+  f.dispatchEvent(new Event('change'));
+});
+await number.fill('999');await number.blur();
+assert.equal(await number.inputValue(),'35');
+assert.ok((await panel.boundingBox()).width<=248);
+await p.mouse.move(4,4);await shot('photo-shadow');
+await p.setViewportSize({width:390,height:844});
+await p.waitForFunction(()=>document.querySelector('.shadow-popover').getBoundingClientRect().right<=innerWidth);
+await shot('phone-shadow');
+await p.keyboard.press('Escape');await panel.waitFor({state:'hidden'});
+await shot('phone-tools');
+await p.setViewportSize({width:1440,height:900});
+await p.click('#undo');await p.locator('.pthumb').first().click();
+assert.equal(await p.evaluate(()=>window.preview.getActiveObject().shadow.blur),20);
+await p.click('#redo');await p.locator('.pthumb').first().click();
+assert.equal(await p.evaluate(()=>window.preview.getActiveObject().shadow.blur),35);
+await click('陰影設定');await click('關閉陰影設定');await panel.waitFor({state:'hidden'});
+await p.click('#tab0');
 await choose(()=>p.click('#photo'),['public/icon-256.png','public/icon-256.png']);
 await p.locator('.pthumb').nth(1).click();
 await click('上移一層');await click('下移一層');await click('水平置中');await click('垂直置中');
@@ -196,8 +251,8 @@ await p.click('#batch');
 const files=p.locator('dialog input[type=file]');
 await files.first().setInputFiles(out+'products.xlsx');
 await p.getByText('Excel商品',{exact:true}).first().waitFor();
-await p.fill('dialog textarea','甲\ticon-256.png\tlayout_1\n乙\ticon-256.png\tspec_layout_1');
-await click('讀取貼上資料');await files.nth(1).setInputFiles('public/icon-256.png');
+await p.fill('dialog textarea','甲\tsample\tlayout_1\n乙\tsample\tspec_layout_1');
+await click('讀取貼上資料');await files.nth(1).setInputFiles(out+'sample.webp');
 await p.getByText('已配對').nth(1).waitFor();
 await click('微調');await p.click('#finish');await shot('batch');
 await click('批次下載');await click('PNG');await p.locator('dialog .opt').nth(1).click();

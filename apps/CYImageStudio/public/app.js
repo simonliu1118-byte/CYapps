@@ -1,6 +1,6 @@
 import {$,el,box,row,button,input,label,picker,dialog,ask,notify,download,img,segments,json} from './ui.js';
 import {scene,layout,applyPreset,groupOf,modes,tabs,backgroundIds,free,arrange,copy,toggleZone,history,shadow} from './model.js';
-import {renderCanvas,output,capture,image,ready,trim} from './compose.js';
+import {renderCanvas,output,capture,image,ready,trim,photoShadow} from './compose.js';
 import {fields} from './fields.js';
 import {openStudio,backup,restore} from './store.js';
 import {products,parseRows,excel,templateColumns} from './batch.js';
@@ -14,7 +14,7 @@ const active=()=>canvas.getActiveObject();
 const find=l=>canvas.getObjects().find(o=>o.layer===l);
 const presets=()=>[...saved.slice().sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)),...defaults];
 const thumbnail=d=>output(d,images,150);
-const photoTypes='image/png,image/jpeg';
+const photoTypes='image/png,image/jpeg,image/webp';
 function checkpoint(){session.checkpoint();buttons()}
 function buttons(){$('undo').disabled=!session.canUndo;$('redo').disabled=!session.canRedo}
 function change(fn,select){
@@ -120,23 +120,30 @@ function fit(){
   $('art').style.width=side*Number($('zoom').value)+'px';
   canvas.calcOffset();position();
 }
-function closeShadow(){if(shadowPopup){shadowPopup.remove();shadowPopup=null;shadowLayer=null}}
-function positionShadow(){
-  if(!shadowPopup||!shadowLayer)return;
-  const o=find(shadowLayer);if(!o||active()!==o){closeShadow();return}
-  const b=o.getBoundingRect(true,true),r=$('art').getBoundingClientRect(),scale=r.width/1080;
-  const x=r.left+(b.left+b.width)*scale+12,y=r.top+b.top*scale;
-  shadowPopup.style.left=Math.max(8,Math.min(innerWidth-shadowPopup.offsetWidth-8,x))+'px';
-  shadowPopup.style.top=Math.max(8,Math.min(innerHeight-shadowPopup.offsetHeight-8,y))+'px';
+function closeShadow(){
+  shadowPopup?.remove();
+  shadowPopup=shadowLayer=null;
+  $('toolbar').querySelector('[data-tool="shadow"]')?.setAttribute('aria-expanded','false');
 }
 function position(){
   const o=active(),bar=$('toolbar');
   if(!o||bar.hidden)return;
   const b=o.getBoundingRect(true,true),r=$('art').getBoundingClientRect(),scale=r.width/1080;
-  const x=r.left+(b.left+b.width/2)*scale,y=r.top+b.top*scale;
-  bar.style.left=Math.max(4,Math.min(innerWidth-bar.offsetWidth-4,x-bar.offsetWidth/2))+'px';
-  bar.style.top=Math.min(innerHeight-46,Math.max(4,y-bar.offsetHeight-32))+'px';
-  positionShadow();
+  const left=r.left+b.left*scale,right=left+b.width*scale,top=r.top+b.top*scale,bottom=top+b.height*scale;
+  const clamp=(v,max)=>Math.max(8,Math.min(v,max-8));
+  const x=clamp((left+right-bar.offsetWidth)/2,innerWidth-bar.offsetWidth);
+  // Leave space for Fabric's rotation handle above the selection.
+  const above=top-bar.offsetHeight-40*scale-14;
+  const y=clamp(above>=8||bottom+bar.offsetHeight+22>innerHeight?above:bottom+14,innerHeight-bar.offsetHeight);
+  bar.style.left=x+'px';bar.style.top=y+'px';
+  if(!shadowPopup)return;
+  if(o.layer!==shadowLayer)return closeShadow();
+  const w=shadowPopup.offsetWidth,h=shadowPopup.offsetHeight;
+  const side=right+w+20<=innerWidth?right+12:left>=w+20?left-w-12:null;
+  const below=Math.max(bottom,y+bar.offsetHeight)+10;
+  const py=side!==null?top:below+h+8<=innerHeight?below:y-h>=16?y-h-8:innerHeight-h-8;
+  shadowPopup.style.left=clamp(side??(left+right-w)/2,innerWidth-w)+'px';
+  shadowPopup.style.top=clamp(py,innerHeight-h)+'px';
 }
 function controls(){
   canvas=new fabric.Canvas('canvas',{preserveObjectStacking:true,selection:false,enableRetinaScaling:false,renderOnAddRemove:false});
@@ -151,11 +158,16 @@ function controls(){
   canvas.on('object:modified',({target})=>{capture(target);position()});
   canvas.on('mouse:up',toolbar);
   window.addEventListener('scroll',position,true);
+  window.addEventListener('resize',position);
+  document.addEventListener('pointerdown',e=>{
+    if(shadowPopup&&!e.target.closest('.shadow-popover,[data-tool="shadow"],.upper-canvas'))closeShadow();
+  },true);
   new ResizeObserver(fit).observe($('stage'));$('zoom').onchange=fit;
   for(const action of ['undo','redo'])$(action).onclick=()=>{session[action]();render()};
   $('lock').onclick=()=>{doc().locked=!doc().locked;render()};
   $('photo').onclick=()=>picker(photoTypes,upload,true).click();drop($('stage'),upload);
   document.addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&shadowPopup){closeShadow();return}
     if(document.querySelector('dialog[open]')||e.target.matches('input,select,textarea'))return;
     const k=e.key.toLowerCase(),o=active();
     if((e.ctrlKey||e.metaKey)&&['y','z'].includes(k)){
@@ -172,22 +184,24 @@ function controls(){
   });
 }
 const icons={
-  horizontal:'<path d="M12 3v18M4 8h16M4 16h16"/>',
-  vertical:'<path d="M3 12h18M8 4v16M16 4v16"/>',
-  up:'<path d="M12 19V5m-6 6 6-6 6 6"/>',
-  down:'<path d="M12 5v14m-6-6 6 6 6-6"/>',
-  shadow:'<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/>',
-  reset:'<path d="M4 11a8 8 0 1 1 2 7M4 4v7h7"/>',
-  delete:'<path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 10v7m4-7v7"/>',
-  color:'<path d="M4 20h16M7 16l5-12 5 12M9 12h6"/>',
-  left:'<path d="M4 4v16M7 7h13M7 12h9M7 17h13"/>',
-  center:'<path d="M12 3v18M5 7h14M7 12h10M5 17h14"/>',
-  right:'<path d="M20 4v16M4 7h13M8 12h9M4 17h13"/>'
+  horizontal:'<path d="M12 2v4m0 5v2m0 5v4"/><rect x="3" y="6" width="18" height="5" rx="1.5"/><rect x="6" y="13" width="12" height="5" rx="1.5"/>',
+  vertical:'<path d="M2 12h4m5 0h2m5 0h4"/><rect x="6" y="3" width="5" height="18" rx="1.5"/><rect x="13" y="6" width="5" height="12" rx="1.5"/>',
+  up:'<path d="m3 16 7 4 7-4M3 12l7 4 5-3M3 8l7-4 6 4-6 4Z"/><path d="M19 13V3m-3 3 3-3 3 3"/>',
+  down:'<path d="m3 12 7 4 4-2M3 16l7 4 4-2M3 8l7-4 7 4-7 4Z"/><path d="M19 11v10m-3-3 3 3 3-3"/>',
+  shadow:'<path fill="currentColor" opacity=".35" stroke="none" d="M16 8h3a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-8a3 3 0 0 1-3-3v-3h8Z"/><rect x="3" y="3" width="13" height="13" rx="3"/>',
+  reset:'<path d="M4 4v6h6M4 10a8 8 0 1 1 1 7"/>',
+  delete:'<path d="M3 6h18M9 6V3h6v3m-10 0 1 13q0 2 2 2h8q2 0 2-2l1-13m-9 4v7m4-7v7"/>',
+  close:'<path d="m6 6 12 12M18 6 6 18"/>',
+  color:'<path d="M6 16 12 3l6 13M8 12h8"/><rect x="3" y="19" width="18" height="2" rx="1" fill="currentColor"/>',
+  left:'<path d="M3 5h18M3 10h12M3 15h18M3 20h10"/>',
+  center:'<path d="M3 5h18M6 10h12M3 15h18M7 20h10"/>',
+  right:'<path d="M3 5h18M9 10h12M3 15h18M11 20h10"/>'
 };
 function toolIcon(name,icon,fn){
   const b=button('',fn,'icon tool-icon');
   b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true">'+icons[icon]+'</svg>';
-  b.title=name;b.setAttribute('aria-label',name);return b;
+  b.title=name;b.setAttribute('aria-label',name);b.dataset.tool=icon;
+  return b;
 }
 function toolbar(){
   const o=active(),bar=$('toolbar'),strip=$('photos');
@@ -204,17 +218,30 @@ function toolbar(){
   const act=(name,icon,fn)=>bar.append(toolIcon(name,icon,()=>change(fn,l)));
   act('水平置中','horizontal',()=>{const r=o.getBoundingRect(true,true);l.left+=540-r.left-r.width/2});
   act('垂直置中','vertical',()=>{const r=o.getBoundingRect(true,true);l.top+=540-r.top-r.height/2});
+  const divider=()=>bar.append(box('tool-divider'));
+  divider();
   for(const [name,icon,n] of [['上移一層','up',1],['下移一層','down',-1]])act(name,icon,()=>{
     const a=doc().layers,i=a.indexOf(l);
     let j=i+n;while(a[j]&&!find(a[j]))j+=n;
     if(a[j])[a[i],a[j]]=[a[j],a[i]];
   });
-  if(l.kind==='photo')bar.append(toolIcon('陰影設定','shadow',()=>shadowPanel(l)));
+  divider();
+  if(l.kind==='photo'){
+    const trigger=toolIcon('陰影設定','shadow',()=>shadowPanel(l));
+    trigger.append(el('span','陰影'));
+    trigger.classList.toggle('on',l.shadow.enabled);
+    trigger.setAttribute('aria-expanded',shadowLayer===l);
+    bar.append(trigger);
+  }
   if(l.kind==='content'){
     for(const [name,icon,value] of [['靠左','left','left'],['置中','center','center'],['靠右','right','right']])
-      bar.append(toolIcon(name,icon,()=>change(()=>l.align=value,l)));
+    {
+      const b=toolIcon(name,icon,()=>change(()=>l.align=value,l));
+      b.setAttribute('aria-pressed',l.align===value);bar.append(b);
+    }
   }
   if(l.type!=null)bar.append(toolIcon('文字顏色','color',()=>colorPanel(l)));
+  if(l.kind==='photo'||l.kind==='content'||l.type!=null)divider();
   act('重設位置與大小','reset',()=>{
     if(l.kind==='photo'){
       const {scale:s,top}=placement(o.width,o.height);Object.assign(l,{angle:0,left:540,top,scaleX:s,scaleY:s});
@@ -225,35 +252,50 @@ function toolbar(){
       for(const k of ['left','top','angle','scaleX','scaleY','width','height'])l[k]=target[k];
     }
   });
-  if(l.kind==='photo'||l.type!=null)bar.append(toolIcon('刪除物件','delete',()=>{closeShadow();remove(l)}));
+  if(l.kind==='photo'||l.type!=null){
+    divider();bar.append(toolIcon('刪除物件','delete',()=>{closeShadow();remove(l)}));
+  }
   position();
 }
 function shadowPanel(l){
-  if(shadowLayer===l&&shadowPopup){closeShadow();return}
-  closeShadow();shadowLayer=l;
-  const panel=box('shadow-popover');
-  shadowPopup=panel;
-  const head=box('shadow-head',el('strong','商品照陰影'),toolIcon('關閉','delete',closeShadow));
-  panel.append(head);
-  const enabled=input('checkbox',l.shadow.enabled,v=>update('enabled',v));
-  panel.append(label('顯示陰影',enabled));
-  function update(k,v){
-    checkpoint();l.shadow[k]=v;
-    const o=find(l);if(o){
-      o.set('shadow',l.shadow.enabled?new fabric.Shadow({blur:l.shadow.blur,offsetX:l.shadow.x,offsetY:l.shadow.y,color:'rgba(0,0,0,'+l.shadow.opacity+')'}):null);
-      canvas.requestRenderAll();
-    }
+  if(shadowLayer===l&&shadowPopup)return closeShadow();
+  closeShadow();
+  shadowLayer=l;
+  const panel=shadowPopup=box('shadow-popover');
+  const trigger=$('toolbar').querySelector('[data-tool="shadow"]');
+  trigger.setAttribute('aria-expanded','true');
+  panel.setAttribute('role','group');panel.ariaLabel='商品照陰影';
+  const enabled=input('checkbox',l.shadow.enabled,v=>update('enabled',v,true));
+  enabled.ariaLabel='顯示陰影';
+  panel.append(box('shadow-head',el('strong','商品照陰影'),enabled,toolIcon('關閉陰影設定','close',closeShadow)));
+  function update(k,v,begin){
+    if(begin)checkpoint();
+    l.shadow[k]=v;
+    trigger.classList.toggle('on',l.shadow.enabled);
+    const o=find(l);
+    if(o){o.set('shadow',photoShadow(l.shadow));canvas.requestRenderAll()}
   }
-  for(const [k,name,min,max] of [['blur','模糊',0,100],['x','X 偏移',-150,150],['y','Y 偏移',-150,150],['opacity','不透明 %',0,100]]){
+  for(const [k,name,min,max] of [['blur','模糊',0,100],['x','X 偏移',-150,150],['y','Y 偏移',-150,150],['opacity','不透明度',0,100]]){
     const factor=k==='opacity'?100:1;
-    const pair=['range','number'].map(type=>Object.assign(el('input'),{type,min,max,value:Math.round(l.shadow[k]*factor*100)/100}));
-    for(const f of pair)f.oninput=()=>{
-      if(f.value===''||!f.validity.valid)return;
-      const value=Number(f.value);update(k,value/factor);pair.find(x=>x!==f).value=value;
-    };
-    panel.append(box('shadow-row',el('span',name),...pair));
+    const pair=['range','number'].map(type=>Object.assign(el('input'),{type,min,max,step:1,ariaLabel:name}));
+    const sync=()=>{for(const f of pair)f.value=Math.round(l.shadow[k]*factor)};
+    sync();
+    for(const f of pair){
+      // A drag or an edit in the number field is one undo operation.
+      let editing=false;
+      const finish=()=>{editing=false;sync()};
+      f.oninput=()=>{
+        if(f.value===''||!f.validity.valid)return;
+        const v=f.valueAsNumber/factor;
+        if(v===l.shadow[k])return;
+        update(k,v,!editing);editing=true;sync();
+      };
+      f.onchange=f.onblur=finish;
+      f.onkeydown=e=>{if(e.key==='Enter'){finish();f.blur()}};
+    }
+    panel.append(box('shadow-row',el('span',name),...pair,el('small',factor===100?'%':'px')));
   }
-  document.body.append(panel);positionShadow();
+  document.body.append(panel);position();
 }
 function colorPanel(l){
   const a=dialog('文字顏色',true);
@@ -380,7 +422,7 @@ function finishEdit() {
   items[editing].doc=copy(doc());editing=null;
   session=returnSession;render();batchDialog();
 }
-const base=name=>name.toLowerCase().replace(/\.(png|jpe?g)$/i,'');
+const base=name=>name.toLowerCase().replace(/\.(png|jpe?g|webp)$/i,'');
 const filesByName=new Map(),batchPhotos=new WeakMap();
 async function match() {
   for(const item of items) {
@@ -427,7 +469,7 @@ function batchDialog() {
   }
   const file=picker('.xlsx,.csv',async ([f])=>load(/\.xlsx$/i.test(f.name)?await excel(f):parseRows(await f.text())));
   const photos=async files=>{for(const f of files) filesByName.set(base(f.name),f);await match()};
-  const zone=label('拖入或上傳多張商品照，依檔名配對',picker('image/png,image/jpeg',photos,true));
+  const zone=label('拖入或上傳多張商品照，依檔名配對',picker(photoTypes,photos,true));
   zone.className='drop';drop(zone,photos);
   const grid=el('table');grid.id='rows';
   const codes=el('details');codes.append(el('summary','版型代碼 · 留白時套用目前排版'));
