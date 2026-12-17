@@ -233,7 +233,7 @@ function shadowPanel(l){
   closeShadow();shadowLayer=l;
   const panel=box('shadow-popover');
   shadowPopup=panel;
-  const head=box('shadow-head',el('strong','商品照陰影'),toolIcon('關閉','reset',closeShadow));
+  const head=box('shadow-head',el('strong','商品照陰影'),toolIcon('關閉','delete',closeShadow));
   panel.append(head);
   const enabled=input('checkbox',l.shadow.enabled,v=>update('enabled',v));
   panel.append(label('顯示陰影',enabled));
