@@ -1,6 +1,6 @@
 {
   "name": "cyimagestudio",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "type": "module",
   "description": "CYImageStudio - product image templating tool on Cloudflare Workers + CYID sign-in (no database; artwork in a private R2 bucket)",

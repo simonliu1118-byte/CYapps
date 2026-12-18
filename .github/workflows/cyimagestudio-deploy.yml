@@ -1,6 +1,6 @@
 name: CYImageStudio Deploy
 
-# Manual only, from main. Publishes the current remote main to Cloudflare (Worker + static assets). There is no
+# Authorized main dispatch or fast-forward of the release branch. Publishes the current remote main to Cloudflare (Worker + static assets). There is no
 # database, so there are no migrations. The private R2 bucket with the company artwork is only bound here: it is
 # created and filled by hand (apps/CYImageStudio/README.md), never by this workflow.
 #
@@ -12,9 +12,7 @@ name: CYImageStudio Deploy
 on:
   workflow_dispatch:
   push:
-    branches: [main, deploy/cyimagestudio-production]
-    paths:
-      - '.github/workflows/cyimagestudio-deploy.yml'
+    branches: [deploy/cyimagestudio-production]
 
 permissions:
   contents: read
@@ -23,7 +21,7 @@ jobs:
   deploy:
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/deploy/cyimagestudio-production'))
+      (github.event_name == 'push' && github.ref == 'refs/heads/deploy/cyimagestudio-production')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: cyimagestudio-production

@@ -74,7 +74,7 @@
 </h1>
 <span class="desc" id="desc">主圖：主標題、最大賣點與四大賣點</span>
 <div class="account">
-<button class="account-trigger" id="account" popovertarget="user">
+<button class="account-trigger" id="account" aria-haspopup="menu" popovertarget="user">
 <span class="avatar" id="avatar">
 </span>
 <span class="account-name">
@@ -83,12 +83,12 @@
 <span class="account-role" id="role">
 </span>
 </span>
-<svg viewBox="0 0 24 24" class="caret">
+<svg viewBox="0 0 24 24" class="account-caret">
 <path d="m6 9 6 6 6-6"/>
 </svg></button>
-<div popover id="user" class="popover account-popover">
+<div popover id="user" role="menu" class="popover account-popover">
 <form method="post" action="/api/auth/logout">
-<button class="danger">登出</button>
+<button role="menuitem" class="danger">登出</button>
 </form>
 </div>
 </div>
@@ -166,7 +166,7 @@
 </div>
 </div>
 </div>
-<div id="toolbar" class="objbar" hidden>
+<div id="toolbar" role="group" aria-label="選取物件工具" class="objbar" hidden>
 </div>
 <footer class="canvas-foot">
 <span>商品照</span>
