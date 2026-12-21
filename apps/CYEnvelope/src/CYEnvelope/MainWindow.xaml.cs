@@ -426,7 +426,7 @@ public partial class MainWindow : Window
         var data = CurrentData();
         if (data.Recipient.Length == 0 || data.Address.Length == 0)
         {
-            MessageBox.Show(this, "請輸入收件人及地址。", "資料不足", MessageBoxButton.OK, MessageBoxImage.Information);
+            Notifier(this, "資料不足", "請輸入收件人及地址。");
             return;
         }
         // A three-digit postal code is required: without one nothing is saved or printed.
