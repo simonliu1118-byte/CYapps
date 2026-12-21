@@ -41,6 +41,14 @@ for (const [label, viewport] of [["desktop", { width: 1440, height: 900 }], ["ph
       for (const id of ["m-super", "m-admin", "m-user"]) widths.push(await menu(id).evaluate((el) => Math.round(el.shadowRoot.querySelector("button.trigger").getBoundingClientRect().width)));
       assert.ok(widths.every((w) => w === widths[0]), "widths differ: " + widths.join(","));
     });
+    await step(`${label}/${theme} role colours are locked: host --cy-* overrides are ignored`, async () => {
+      const before = await menu("m-super").evaluate((el) => getComputedStyle(el.shadowRoot.querySelector(".role")).color);
+      await page.evaluate(() => { document.documentElement.style.setProperty("--cy-gold", "rgb(255, 0, 0)"); document.documentElement.style.setProperty("--cy-text-muted", "rgb(0, 255, 0)"); });
+      const after = await menu("m-super").evaluate((el) => getComputedStyle(el.shadowRoot.querySelector(".role")).color);
+      const user = await menu("m-user").evaluate((el) => getComputedStyle(el.shadowRoot.querySelector(".role")).color);
+      await page.evaluate(() => { document.documentElement.style.removeProperty("--cy-gold"); document.documentElement.style.removeProperty("--cy-text-muted"); });
+      assert.equal(after, before); assert.notEqual(user, "rgb(0, 255, 0)");
+    });
     await step(`${label}/${theme} compact mode has aria-label and no name`, async () => {
       const t = menu("m-compact").locator("button.trigger");
       assert.equal(await t.getAttribute("aria-label"), "個人選單：劉建昌");

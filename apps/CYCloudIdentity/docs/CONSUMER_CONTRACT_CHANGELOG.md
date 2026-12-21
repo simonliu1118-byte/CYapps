@@ -4,7 +4,7 @@ This changelog tracks consumer-visible CYCloud Identity contract revisions. It i
 
 ## 1.5.0 — 2026-12-21
 
-CYID Consumer Impact: **BACKWARD_COMPATIBLE**. 新增共用帳號選單 Web Component `<cy-account-menu>`，由 CYID 以公開、免登入、帶 CORS 的 `GET /ui/account-menu/v1.js` 提供（`Cache-Control: public, max-age=300`；大版本入路徑，同路徑只做向下相容新增）。網頁 App 右上角帳號選單應改用此元件而非複製程式碼（consumer standard §22；API 見 CYID `docs/SHARED_ACCOUNT_MENU.md`）。元件只負責畫面，不碰 cookie／token／網路；選單項目與登出屬各 App。Consumer 採用時 CSP `script-src` 須允許 CYID origin。Provider 0.5.0，無 migration。既有欄位與接口不變；未採用的 consumer 不需變更；最低相容版本維持 1.0.0。CY Web 須同步 canonical 鏡像。
+CYID Consumer Impact: **BACKWARD_COMPATIBLE**. 新增共用帳號選單 Web Component `<cy-account-menu>`，由 CYID 以公開、免登入、帶 CORS 的 `GET /ui/account-menu/v1.js` 提供（`Cache-Control: public, max-age=300`；大版本入路徑，同路徑只做向下相容新增）。網頁 App 右上角帳號選單應改用此元件而非複製程式碼（consumer standard §22；API 見 CYID `docs/SHARED_ACCOUNT_MENU.md`）。元件只負責畫面，不碰 cookie／token／網路；顏色、字級、圓角鎖定、各網站不得變更；選單項目與登出屬各 App。Consumer 以 `IDENTITY` service binding 同源轉送為 `/_cyid/ui/account-menu/v1.js`，CSP 維持 `script-src 'self'`，CYID 位址不出現在頁面。Provider 0.5.0，無 migration。既有欄位與接口不變；未採用的 consumer 不需變更；最低相容版本維持 1.0.0。CY Web 須同步 canonical 鏡像。
 
 ## 1.4.0 — 2026-11-25
 

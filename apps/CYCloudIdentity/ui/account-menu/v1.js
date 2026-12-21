@@ -11,8 +11,8 @@
  * Property:   items = [{ id, label, danger?, disabled? }]
  * Slot:       appearance (optional row 「外觀」 inside the dropdown, e.g. a phone theme toggle)
  * Events (bubbles, composed): cy-account-select {detail:{id}}, cy-account-logout
- * Theming:    CSS custom properties inherited from the host page (--cy-surface, --cy-text, ...),
- *             falling back to CY Web's light/dark values. Documentation: docs/SHARED_ACCOUNT_MENU.md
+ * Theming:    colours, font sizes and radii are locked to CY Web's values (no host overrides, same on
+ *             every site); only theme="light|dark" (or the system scheme) switches. Docs: docs/SHARED_ACCOUNT_MENU.md
  */
 export const CY_ACCOUNT_MENU_VERSION = "1.0.0";
 const TAG = "cy-account-menu";
@@ -37,18 +37,18 @@ const DARK = `
 const STYLE = `
 :host { ${LIGHT}
   position: relative; display: inline-block; flex: 0 0 auto; vertical-align: middle;
-  font-family: var(--cy-font, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif);
-  font-size: var(--cy-fs-md, 14px); line-height: 1.55; text-align: left;
-  --surface: var(--cy-surface, var(--f-surface)); --surface-muted: var(--cy-surface-muted, var(--f-surface-muted));
-  --surface-sunken: var(--cy-surface-sunken, var(--f-surface-sunken));
-  --border: var(--cy-border, var(--f-border)); --border-strong: var(--cy-border-strong, var(--f-border-strong));
-  --text: var(--cy-text, var(--f-text)); --text-muted: var(--cy-text-muted, var(--f-text-muted));
-  --accent: var(--cy-accent, var(--f-accent)); --danger: var(--cy-danger, var(--f-danger));
-  --gold: var(--cy-gold, var(--f-gold)); --gold-soft: var(--cy-gold-soft, var(--f-gold-soft)); --gold-line: var(--cy-gold-line, var(--f-gold-line));
-  --copper: var(--cy-copper, var(--f-copper)); --copper-soft: var(--cy-copper-soft, var(--f-copper-soft)); --copper-line: var(--cy-copper-line, var(--f-copper-line));
-  --shadow-lg: var(--cy-shadow-lg, var(--f-shadow-lg));
-  --radius-sm: var(--cy-radius-sm, 6px); --radius-lg: var(--cy-radius-lg, 10px);
-  --fs-xs: var(--cy-fs-xs, 12px); --fs-sm: var(--cy-fs-sm, 13px); --fs-md: var(--cy-fs-md, 14px);
+  /* 顏色、字級、圓角全部鎖定（使用者 2026-12-21：不允許各網站變更，各網站一律相同）。只有 theme（淺色／深色）會切換。 */
+  font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  font-size: 14px; line-height: 1.55; text-align: left;
+  --surface: var(--f-surface); --surface-muted: var(--f-surface-muted); --surface-sunken: var(--f-surface-sunken);
+  --border: var(--f-border); --border-strong: var(--f-border-strong);
+  --text: var(--f-text); --text-muted: var(--f-text-muted);
+  --accent: var(--f-accent); --danger: var(--f-danger);
+  --gold: var(--f-gold); --gold-soft: var(--f-gold-soft); --gold-line: var(--f-gold-line);
+  --copper: var(--f-copper); --copper-soft: var(--f-copper-soft); --copper-line: var(--f-copper-line);
+  --shadow-lg: var(--f-shadow-lg);
+  --radius-sm: 6px; --radius-lg: 10px;
+  --fs-xs: 12px; --fs-sm: 13px; --fs-md: 14px;
 }
 :host([theme="dark"]) { ${DARK} }
 @media (prefers-color-scheme: dark) { :host(:not([theme="light"]):not([theme="dark"])) { ${DARK} } }

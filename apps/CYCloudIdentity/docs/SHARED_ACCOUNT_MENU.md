@@ -7,14 +7,14 @@
 ## 載入
 
 ```html
-<script type="module" src="https://<CYID origin>/ui/account-menu/v1.js"></script>
+<script type="module" src="/_cyid/ui/account-menu/v1.js"></script>
 <cy-account-menu display-name="劉建昌" role="SUPER_ADMIN"></cy-account-menu>
 ```
 
 - 路徑含大版本（`/v1/`）。同一路徑只做**向下相容的新增**；不相容變更一律發新路徑（`/v2/`），舊路徑維持到所有 consumer 遷移完成。
 - 回應標頭：`Content-Type: text/javascript; charset=utf-8`、`Cache-Control: public, max-age=300`（修正約 5 分鐘內到達所有 App）、`Access-Control-Allow-Origin: *`、`Cross-Origin-Resource-Policy: cross-origin`、`X-Content-Type-Options: nosniff`。無需登入、不設也不讀 cookie；支援 `ETag`／`304`、`HEAD`、`OPTIONS`。
-- `<script type="module">` 跨來源載入需要 CORS，provider 已提供；**不要**加 `crossorigin="use-credentials"`。
-- Consumer 的 CSP 須允許 CYID origin：`script-src … https://<CYID origin>`。元件樣式優先使用 constructable stylesheet（`adoptedStyleSheets`，不受 `style-src` 限制）；不支援時才退回 shadow root 內的 `<style>`，此時嚴格 `style-src` 需允許 inline style。
+- **Consumer 以同源轉送提供（必須）：** 瀏覽器不直接連 CYID（CYID 的 workers.dev 位址不得寫進 consumer 頁面，REPO_POLICY 2.3.64）。每個 consumer Worker 開一條 `GET /_cyid/ui/account-menu/v1.js`，以既有 `IDENTITY` service binding 轉送到 CYID 的 `/ui/account-menu/v1.js`，原樣回傳 body 與 `Content-Type`、`Cache-Control`、`ETag`（並轉送 `If-None-Match`）；不得附加使用者 cookie 或任何憑證，也不得改寫內容或在 repo 存放副本。程式只有 CYID 一份。
+- 因為是同源載入，consumer 的 CSP `script-src 'self'` 即可，不需加入其他來源。provider 仍提供 CORS 標頭，但 consumer 不應依賴跨來源載入。元件樣式優先使用 constructable stylesheet（`adoptedStyleSheets`，不受 `style-src` 限制）；不支援時才退回 shadow root 內的 `<style>`，此時嚴格 `style-src` 需允許 inline style。
 - 不需要 `connect-src`、`img-src`、`font-src` 或 cookie 相關設定。
 
 ## 屬性
@@ -46,13 +46,17 @@
 
 按鈕 `aria-haspopup="menu"`、`aria-expanded`、`aria-controls`；選單 `role="menu"`（`aria-label="個人選單"`），項目 `role="menuitem"`。Enter／Space 開啟並聚焦第一項；按鈕上 ArrowDown／ArrowUp 開啟並聚焦第一／最後一項；選單內 ArrowUp／ArrowDown 循環、Home／End 跳首尾（略過 disabled）；Escape 或 Tab 關閉並讓焦點回到按鈕；點選單外關閉。
 
-## 主題（token）
+## 主題與顏色（鎖定）
 
-顏色、字級、圓角全部讀 host 頁面繼承的 CSS 變數，缺少時使用 CY Web 的值（亮色；`theme="dark"` 或 `theme` 未指定且系統為深色時用 CY Web 暗色值）：
+顏色、字級、圓角、字型全部**鎖定在元件內**，使用 CY Web 的值；**各網站不得變更**（使用者 2026-12-21：所有網站的帳號選單一律相同，包括超級管理員金色、管理員銅色、一般使用者灰色）。元件不讀 host 頁面的 `--cy-*` 變數，Shadow DOM 也擋住外部樣式。
 
-`--cy-surface --cy-surface-muted --cy-surface-sunken --cy-border --cy-border-strong --cy-text --cy-text-muted --cy-accent --cy-danger --cy-gold --cy-gold-soft --cy-gold-line --cy-copper --cy-copper-soft --cy-copper-line --cy-shadow-lg --cy-radius-sm --cy-radius-lg --cy-fs-xs --cy-fs-sm --cy-fs-md --cy-font`
+唯一可切換的是淺色／深色：`theme="light"`／`theme="dark"`；未指定時跟隨系統（`prefers-color-scheme`）。有「系統／淺色／深色」切換的 App，把自己的選擇同步到 `theme` 屬性。
 
-CY Web 的 token 名稱本身即是這組，所以 CY Web 不需任何設定。其他 App 若 token 名稱不同，在元件上對映即可：`cy-account-menu { --cy-surface: var(--my-card); --cy-accent: var(--my-primary); }`。有明確「系統／淺色／深色」切換的 App，可同時設定元件的 `theme` 屬性，讓未定義的 token 跟著切換。
+| 角色 | 頭像底色 | 文字與頭像字 | 頭像外框 | 深色模式文字 |
+|---|---|---|---|---|
+| 超級管理員 | `#fff6dc` | `#7a5600`（加粗） | `#ebd49a` | `#e8c56b` |
+| 管理員 | `#fbede4` | `#8f4523`（加粗） | `#e5c3ad` | `#e8a47f` |
+| 一般使用者 | `#f1f1f6` | `#676b7e` | `#e3e3ec` | `#b6b4cb` |
 
 ## 載入失敗時的 fallback
 

@@ -571,6 +571,6 @@ Contract 1.1.0 新增選用的單一登入：只有 CY Web（core account portal
 **相容性：BACKWARD_COMPATIBLE。** 元件是選用接口，未採用的 consumer 不受影響；最低相容版本維持 1.0.0。
 
 - 網頁 App 的右上角帳號選單**必須使用此元件**，不得複製其程式碼或另做一份；元件載入失敗時才退回自己的陽春「姓名＋登出」。
-- 載入方式：`<script type="module" src="https://<CYID origin>/ui/account-menu/v1.js">`；consumer 的 CSP `script-src` 須允許 CYID origin。路徑為大版本，同一路徑只做向下相容的新增。
+- 載入方式：consumer Worker 以 `IDENTITY` service binding 把 CYID 的 `/ui/account-menu/v1.js` 同源轉送為 `/_cyid/ui/account-menu/v1.js`（只轉送、不存副本、不附憑證），頁面以 `<script type="module" src="/_cyid/ui/account-menu/v1.js">` 載入；瀏覽器不直接連 CYID、CYID workers.dev 位址不得出現在頁面，CSP 維持 `script-src 'self'`。路徑為大版本，同一路徑只做向下相容的新增。
 - 元件只負責畫面：不讀 cookie／token／storage、不發網路請求。選單項目（`items`）與登出動作屬於各 App；登出仍依 §13，授權仍由各 App server 決定。
-- 事件：`cy-account-select`（`detail.id`）、`cy-account-logout`。主題以繼承的 `--cy-*` CSS 變數與 `theme` 屬性控制。
+- 事件：`cy-account-select`（`detail.id`）、`cy-account-logout`。顏色、字級、圓角鎖定在元件內，各網站不得變更（超級管理員金、管理員銅、一般使用者灰，所有網站相同）；只有 `theme` 屬性切換淺色／深色。
