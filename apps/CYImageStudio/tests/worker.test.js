@@ -124,3 +124,68 @@ test('私有 R2：登入後優先讀 bucket，沒有的檔案退回內建佔位�
     assert.equal(bucket.reads.length, before, path);
   }
 });
+
+test('共用帳號選單：不需登入，同源轉送 CYID 元件，只帶 If-None-Match，不帶 cookie 與憑證', async () => {
+  const t = createTestEnv();
+  const cookie = t.identity.cookieFor('0001');
+  const response = await t.call('GET', '/_cyid/ui/account-menu/v1.js', {
+    cookie, headers: {authorization: 'Bearer secret', 'x-identity-application': APPLICATION_ID, 'if-none-match': '"old"'}
+  });
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), 'export const MENU = 1;');
+  assert.equal(response.headers.get('content-type'), 'text/javascript; charset=utf-8');
+  assert.equal(response.headers.get('cache-control'), 'public, max-age=300');
+  assert.equal(response.headers.get('etag'), '"menu-v1"');
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(response.headers.get('access-control-allow-origin'), null);
+  assert.deepEqual(t.identity.uiRequests.at(-1), ['if-none-match']);
+  assert.equal(t.identity.calls.includes('/v1/identity/session/resolve'), false);
+
+  const anonymous = await t.call('GET', '/_cyid/ui/account-menu/v1.js');
+  assert.equal(anonymous.status, 200);
+  assert.deepEqual(t.identity.uiRequests.at(-1), []);
+  const head = await t.call('HEAD', '/_cyid/ui/account-menu/v1.js');
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), '');
+  assert.equal((await t.call('POST', '/_cyid/ui/account-menu/v1.js')).status, 405);
+});
+
+test('共用帳號選單：If-None-Match 命中回 304；provider 失敗、錯誤或逾時回 502', async () => {
+  const t = createTestEnv();
+  const cached = await t.call('GET', '/_cyid/ui/account-menu/v1.js', {headers: {'if-none-match': '"menu-v1"'}});
+  assert.equal(cached.status, 304);
+  assert.equal(cached.headers.get('etag'), '"menu-v1"');
+  assert.equal(await cached.text(), '');
+  for (const mode of ['down', 'error']) {
+    t.identity.state.ui = mode;
+    const response = await t.call('GET', '/_cyid/ui/account-menu/v1.js');
+    assert.equal(response.status, 502, mode);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.doesNotMatch(await response.text(), /cyid|workers\.dev/i);
+  }
+  t.identity.state.ui = 'hang';
+  const started = Date.now();
+  const timedOut = await t.call('GET', '/_cyid/ui/account-menu/v1.js');
+  assert.equal(timedOut.status, 502);
+  assert(Date.now() - started < 4500);
+  delete t.env.IDENTITY;
+  assert.equal((await t.call('GET', '/_cyid/ui/account-menu/v1.js')).status, 502);
+});
+
+test('首頁以共用元件 <cy-account-menu> 取代自製帳號選單', async () => {
+  const {readFileSync} = await import('node:fs');
+  const read = f => readFileSync(new URL('../public/' + f, import.meta.url), 'utf8');
+  const html = read('index.html');
+  assert.match(html, /<script type="module" src="\/_cyid\/ui\/account-menu\/v1\.js">/);
+  assert.match(html, /<cy-account-menu id="account-menu" compact="auto">/);
+  assert.match(html, /<form method="post" action="\/api\/auth\/logout"[^>]*id="logout-form"/);
+  assert.doesNotMatch(html, /account-trigger|account-popover|id="avatar"|popovertarget="user"/);
+  assert.doesNotMatch(html, /https?:\/\/[^"']*workers\.dev/);
+  const css = read('styles.css');
+  assert.doesNotMatch(css, /account-trigger|account-popover|account-role|\.avatar|--gold|--copper/);
+  const js = read('app.js');
+  assert.match(js, /addEventListener\('cy-account-logout'/);
+  assert.match(js, /setAttribute\('display-name',me\.displayName\)/);
+  assert.match(js, /setAttribute\('role',me\.workspaceRole\|\|'USER'\)/);
+  assert.doesNotMatch(js, /\$\('avatar'\)|\$\('account'\)/);
+});

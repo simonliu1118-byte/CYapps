@@ -1,5 +1,9 @@
 # CYImageStudio 版本紀錄
 
+## V1.0.3
+
+- 右上角帳號選單改用 CYID 共用元件 `<cy-account-menu>`（CYID consumer 1.5.0，標準 §22）：Worker 新增公開的同源轉送 `/_cyid/ui/account-menu/v1.js`，不存副本、不帶 cookie；移除本 App 自製的帳號選單程式與樣式，顏色與外觀由元件統一（超級管理員金、管理員銅、一般使用者灰）。登出流程維持原本的 POST `/api/auth/logout`；元件載入失敗時退回「姓名＋登出」。
+
 ## V1.0.2 Build 1
 
 - 縮短商品照工具列，收緊按鈕與分隔線間距，陰影面板寬度改為 200 px。右上角帳號元件依 CYPriceDesk 區分一般使用者、管理員和超級管理員的顏色。
