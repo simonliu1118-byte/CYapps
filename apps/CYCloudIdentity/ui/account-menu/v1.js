@@ -70,9 +70,10 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 .menu[data-role="SUPER_ADMIN"] .avatar { background: var(--gold-soft); color: var(--gold); border-color: var(--gold-line); }
 .menu[data-role="ADMIN"] .avatar { background: var(--copper-soft); color: var(--copper); border-color: var(--copper-line); }
-.name { min-width: 0; display: grid; line-height: 1.3; }
-.name strong { font-size: var(--fs-md); font-weight: 600; white-space: nowrap; }
-.role { font-size: var(--fs-xs); color: var(--text-muted); }
+/* 姓名與角色固定五個字寬（使用者 2026-12-21）：管理員、一般使用者、三字或五字姓名，按鈕都一樣寬；更長的姓名以 … 截斷。 */
+.name { width: calc(var(--fs-md) * 5); min-width: 0; display: grid; line-height: 1.3; }
+.name strong { font-size: var(--fs-md); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.role { font-size: var(--fs-xs); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .menu[data-role="SUPER_ADMIN"] .role { color: var(--gold); font-weight: 600; }
 .menu[data-role="ADMIN"] .role { color: var(--copper); font-weight: 600; }
 .caret { color: var(--text-muted); flex: 0 0 auto; }

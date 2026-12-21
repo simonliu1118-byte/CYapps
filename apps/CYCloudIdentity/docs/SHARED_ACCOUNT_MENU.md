@@ -21,7 +21,7 @@
 
 | 屬性 | 說明 |
 |---|---|
-| `display-name` | 姓名；頭像取第一個字，空白時顯示「人」。 |
+| `display-name` | 姓名；頭像取第一個字，空白時顯示「人」。姓名與角色欄固定五個字寬（不論「管理員」或「一般使用者」、三字或五字姓名，按鈕一樣寬），超過以 … 截斷。 |
 | `role` | `SUPER_ADMIN`／`ADMIN`／`USER`（其他值當 `USER`）。SUPER_ADMIN 金色、ADMIN 銅色，USER 中性。 |
 | `role-label` | 選用。預設與 CY Web 相同：超級管理員／管理員／一般使用者。 |
 | `compact` | 布林：手機模式只顯示頭像（`aria-label`＝「個人選單：<姓名>」）。`compact="auto"` 依 `(max-width: 820px)`（CY Web 的斷點）自動切換；`compact="false"` 等同未設。 |

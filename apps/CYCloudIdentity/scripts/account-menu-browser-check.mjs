@@ -36,6 +36,11 @@ for (const [label, viewport] of [["desktop", { width: 1440, height: 900 }], ["ph
         assert.equal(info.data, role); assert.equal(info.role, text); assert.ok(info.avatar.length >= 1);
       }
     });
+    await step(`${label}/${theme} trigger width is the same for every role (name block = 5 characters)`, async () => {
+      const widths = [];
+      for (const id of ["m-super", "m-admin", "m-user"]) widths.push(await menu(id).evaluate((el) => Math.round(el.shadowRoot.querySelector("button.trigger").getBoundingClientRect().width)));
+      assert.ok(widths.every((w) => w === widths[0]), "widths differ: " + widths.join(","));
+    });
     await step(`${label}/${theme} compact mode has aria-label and no name`, async () => {
       const t = menu("m-compact").locator("button.trigger");
       assert.equal(await t.getAttribute("aria-label"), "個人選單：劉建昌");
