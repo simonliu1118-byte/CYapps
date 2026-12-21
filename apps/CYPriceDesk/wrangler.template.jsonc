@@ -11,7 +11,8 @@
       "/api/*",
       "/",
       "/index.html",
-      "/auth/*"
+      "/auth/*",
+      "/_cyid/*"
     ]
   },
   "routes": [

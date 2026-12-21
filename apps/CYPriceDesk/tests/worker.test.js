@@ -217,3 +217,45 @@ test('未設定 CY Web 入口或 Application ID 時，起手式回 503 錯誤頁
   assert.equal(response.status, 503);assert.equal(response.headers.get('location'), null);assertSsoHeaders(response);
   assert.equal(cookieNamed(response, STATE_COOKIE), undefined);
 });
+
+// 共用帳號選單模組：CYID 的 /ui/account-menu/v1.js 經 IDENTITY 同源轉送，公開、不帶任何憑證。
+test('帳號選單模組：免登入、轉送 CYID 內容與快取標頭，只帶 If-None-Match', async () => {
+  const {env, identity} = createTestEnv();
+  const path = '/_cyid/ui/account-menu/v1.js';
+  const response = await call(env, 'GET', path, {cookie: 'cypd_session=cyid_' + 'a'.repeat(64), headers: {authorization: 'Bearer secret', 'x-identity-application': 'X'}});
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), 'export const fake = true;');
+  assert.equal(response.headers.get('content-type'), 'text/javascript; charset=utf-8');
+  assert.equal(response.headers.get('cache-control'), 'public, max-age=300');
+  assert.equal(response.headers.get('etag'), '"menu-1"');
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  const sent = identity.uiRequests.at(-1);
+  assert.equal(new URL(sent.url).pathname, '/ui/account-menu/v1.js');
+  for (const name of ['cookie', 'authorization', 'x-identity-application']) assert.equal(sent.headers.get(name), null, name);
+  assert.deepEqual(identity.calls.filter(p => p !== '/ui/account-menu/v1.js'), []);   // 沒有 resolve：完全不驗證登入
+  assert.equal((await call(env, 'HEAD', path)).status, 200);
+});
+
+test('帳號選單模組：If-None-Match 命中回 304 並轉送 ETag', async () => {
+  const {env, identity} = createTestEnv();
+  const response = await call(env, 'GET', '/_cyid/ui/account-menu/v1.js', {headers: {'if-none-match': '"menu-1"'}});
+  assert.equal(response.status, 304);
+  assert.equal(response.headers.get('etag'), '"menu-1"');
+  assert.equal(await response.text(), '');
+  assert.equal(identity.uiRequests.at(-1).headers.get('if-none-match'), '"menu-1"');
+});
+
+test('帳號選單模組：CYID 失敗或逾時回 502，且不外露任何位址', async () => {
+  const {env, identity} = createTestEnv();
+  identity.state.uiStatus = 500;
+  const failed = await call(env, 'GET', '/_cyid/ui/account-menu/v1.js');
+  assert.equal(failed.status, 502);
+  assert.doesNotMatch(await failed.text(), /workers\.dev|cyid\.internal/);
+  identity.state.uiStatus = 200;
+  identity.state.uiHang = true;
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...args) => realSetTimeout(fn, ms === 3000 ? 10 : ms, ...args);
+  try { assert.equal((await call(env, 'GET', '/_cyid/ui/account-menu/v1.js')).status, 502); }
+  finally { globalThis.setTimeout = realSetTimeout; }
+  assert.equal((await call(env, 'POST', '/_cyid/ui/account-menu/v1.js')).status, 405);
+});

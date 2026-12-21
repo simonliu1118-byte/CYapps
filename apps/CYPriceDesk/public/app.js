@@ -29,11 +29,10 @@ route();
     const me = await api('GET', '/api/me');
     const name = me.displayName || me.employeeNo;
     document.querySelectorAll('[data-user-name]').forEach(x => { x.textContent = name; });
-    document.querySelectorAll('[data-user-avatar]').forEach(x => { x.textContent = [...name][0] || ''; });
-    // Same person button as CY Web: role under the name, gold for 超級管理員, copper for 管理員.
+    // 姓名、權限交給共用的 <cy-account-menu>（顏色、金銅色都鎖在元件內）；子元素的姓名只是載入失敗時的 fallback。
     const role = ROLE_LABELS[me.workspaceRole] ? me.workspaceRole : 'USER';
-    document.querySelectorAll('[data-user-role]').forEach(x => { x.textContent = ROLE_LABELS[role]; });
-    $('account').dataset.role = role;
+    $('account').setAttribute('display-name', name);
+    $('account').setAttribute('role', role);
     await loadPending();
   } catch { /* api() already sends the browser back to / on 401 (the Worker then starts the CY Web sign-in) */ }
 })();

@@ -2,6 +2,15 @@
 
 > 本文件只記錄歷史，不是規則來源。版本來源為 `VERSION` 與 `BUILD`。
 
+## V1.13.1（Build 0）— 2026-12-21
+
+右上角帳號選單改用 CYID 共用元件 `<cy-account-menu>`（使用者 2026-12-21：所有網站的帳號選單一律相同，不得變更顏色；CYID consumer standard §22，consumer 版本 1.5.0，BACKWARD_COMPATIBLE）。不需 migration。
+
+- Worker 新增公開的 `GET／HEAD /_cyid/ui/account-menu/v1.js`，以 `IDENTITY` binding 同源轉送 CYID 的元件（只轉送 If-None-Match，不帶 cookie／Authorization；ETag／304 照傳；失敗或逾時 3 秒回 502）；`wrangler.template.jsonc` 的 `run_worker_first` 加上 `/_cyid/*`，CSP 維持同源。
+- 頁面改放 `<cy-account-menu compact="auto" theme="light">`，姓名與權限（workspaceRole）由 `/api/me` 填入；選單只有元件固定的「登出」，登出仍是原本的 `POST /api/auth/logout`。元件載入失敗時顯示「姓名＋登出」。本 App 目前只有淺色，所以固定 `theme="light"`。
+- 移除自己的帳號選單程式與樣式（`.account-*`、`.avatar`、金／銅色變數、`setMenu`）。
+- 測試：`walkthrough-fixes` 改驗元件接線；`worker.test.js` 新增轉送路由（免登入、不帶憑證、304、502、逾時）。
+
 ## V1.13.0（Build 0）— 2026-12-14
 
 頁面核對價（使用者 2026-12-14：「你如果都用我的電腦核對了，蝦皮頁面就是真正的真實數據啊」「飛比是撈資料可能會有時間差」）。需 migration `0010`（部署時自動套用）；建在 V1.12.0 之上。
