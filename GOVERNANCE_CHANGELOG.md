@@ -1,5 +1,9 @@
 # CYApps Governance Changelog
 
+## 2.3.79 — 2026/12/21
+
+- CYEnvelope `PROJECT_RULES.md` 新增 §3.2、§3.3 並補 §4（使用者 2026-12-21）：一律使用 CY ID 登入、取消本機模式；採用 CYID consumer standard，新增 `apps/CYEnvelope/CYID_CONSUMER_VERSION` 1.5.0；記錄 app-local 差異（啟動即登入、經 CYEnvelope Worker 使用 CYID、工作階段只在記憶體且離線即鎖定、首次啟動綁定雲端網址且只有管理員可變更、首次登入與密碼重設交給 CY Web）；自動更新比照 CYERPAutoInput（正式 Release tag `cyenvelope-vX.Y.Z`、zip＋`.sha256`、閒置或關閉時替換、不動 Data）；正式 Release 由 `cyenvelope-release.yml` 從 `main` 手動建立。不變更 App 版本。CYID Consumer Impact: NONE。
+
 ## 2.3.78 — 2026/12/18
 
 - CYImageStudio §5 依使用者指示比照 CYPriceDesk，授權後可手動發布 main 或快轉專用發布分支。保留遠端 main 完整 SHA 核對，取消 main 更新部署檔即發布的例外。
