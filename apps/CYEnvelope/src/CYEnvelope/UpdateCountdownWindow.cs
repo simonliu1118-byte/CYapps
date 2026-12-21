@@ -34,7 +34,7 @@ public sealed class UpdateCountdownWindow : Window
         now.IsDefault = true; now.Margin = new Thickness(0);
         actions.Children.Add(later); actions.Children.Add(now);
         panel.Children.Add(actions);
-        void Render() => _text.Text = $"{_left} 秒後自動更新並重新開啟程式。客戶資料與設定不受影響。";
+        void Render() => _text.Text = $"{_left} 秒後自動更新並重新開啟程式。\n客戶資料與設定不受影響。";
         Render();
         _tick.Tick += (_, _) =>
         {

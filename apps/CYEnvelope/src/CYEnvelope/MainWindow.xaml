@@ -4,7 +4,7 @@
         WindowStartupLocation="CenterScreen" Icon="/CYEnvelope;component/ENV.ico"
         Background="#F8FAFC" Foreground="#1F2937" FontFamily="Microsoft JhengHei UI, Microsoft JhengHei, Segoe UI" FontSize="14"
         UseLayoutRounding="True" SnapsToDevicePixels="True">
-  <Grid>
+  <Grid Background="#F8FAFC">
   <DockPanel>
     <Border KeyboardNavigation.TabIndex="30" DockPanel.Dock="Top" Background="White" BorderBrush="#E5E8EC" BorderThickness="0,0,0,1" Padding="20,12">
       <DockPanel>
