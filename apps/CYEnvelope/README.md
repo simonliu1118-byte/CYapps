@@ -1,6 +1,6 @@
 # CYEnvelope
 
-志遠專用 Windows 信封套印工具，以 C#／WPF（.NET 10）開發。目前測試版本 V0.3.1，尚未正式發行（試印通過後才發正式版）。
+志遠專用 Windows 信封套印工具，以 C#／WPF（.NET 10）開發。目前測試版本 V0.3.2，尚未正式發行（試印通過後才發正式版）。
 
 Go 版（V0.1.x）已依使用者決定停止開發，程式碼自本分支移除；歷史保留在 Git 與 `V0.1.0.txt`、`V0.1.1.txt`。不遷移 Go 版測試資料。
 
@@ -14,11 +14,11 @@ Go 版（V0.1.x）已依使用者決定停止開發，程式碼自本分支移�
 - 一家客戶可有多組地址與電話。列印時若地址或電話是該客戶沒有的新資料，會跳出視窗問「新增為另一筆」或「覆蓋」，不會默默改資料。
 - 郵件種類可在左側勾選，或直接點信封預覽左側的表格，兩種方式同步；「內附對帳單」等方框文字可維護清單，點預覽上的黑框即可選用。
 
-操作方式見 `使用說明.txt`，各版變更見 `V0.2.0.txt`、`V0.3.0.txt`、`V0.3.1.txt`，待辦見 `TODO.md`，第二階段（CY ID 與 Built-in Cloud）的設計見 `CY_ID_INTEGRATION.md`，已實作登入（V0.3.1），雲端 Worker 見 `cloud/README.md`。
+操作方式見 `使用說明.txt`，各版變更見 `V0.2.0.txt`、`V0.3.0.txt`、`V0.3.1.txt`、`V0.3.2.txt`，待辦見 `TODO.md`，第二階段（CY ID 與 Built-in Cloud）的設計見 `CY_ID_INTEGRATION.md`，已實作 CY ID 登入（必須登入，V0.3.1／V0.3.2），雲端 Worker 見 `cloud/README.md`。
 
 ## 結構
 
-- `src/CYEnvelope/`：WPF 程式。`EnvelopeRenderer.cs` 以毫米座標繪製，預覽與列印共用；`Postal.cs`＋`postal.tsv` 為離線三碼郵遞區號；`PhoneFormatting.cs` 為臺灣電話格式；`Repository.cs` 為 SQLite 保存（客戶名稱搜尋、每日備份、損毀偵測）；`ContactSaver.cs` 決定列印時如何存入客戶；`CloudClient.cs`、`LoginWindow.cs`、`MainWindow.Cloud.cs` 為雲端登入與鎖定。
+- `src/CYEnvelope/`：WPF 程式。`EnvelopeRenderer.cs` 以毫米座標繪製，預覽與列印共用；`Postal.cs`＋`postal.tsv` 為離線三碼郵遞區號；`PhoneFormatting.cs` 為臺灣電話格式；`Repository.cs` 為 SQLite 保存（客戶名稱搜尋、每日備份、損毀偵測）；`ContactSaver.cs` 決定列印時如何存入客戶；`CloudClient.cs`、`MainWindow.Cloud.cs` 為 CY ID 綁定、登入與鎖定（登入畫面在 `MainWindow.xaml` 的 `SignInPage`）；`UpdateCheck.cs`、`AppUpdate.cs`、`MainWindow.Update.cs`、`UpdateCountdownWindow.cs` 為自動更新。
 - `src/CYEnvelope.Launcher/`：可攜資料夾根目錄的原生啟動程式，開啟 `Runtime/CYEnvelope.exe`。
 - `cloud/`：CYEnvelope 雲端 Worker（TypeScript）。目前只有登入、工作階段確認與登出，轉送 CY ID，不保存資料。
 - `tests/CYEnvelope.Tests/`：核心檢查（郵遞區號、電話、保存、繪製、溢出判斷）。
@@ -70,3 +70,11 @@ Windows 125%／150% 顯示縮放、實機操作與 15K 試印仍須另行驗收�
 
 - `ENV.ico` SHA-256 `9d6f1534cb6a1e81efe96f6468db8b885b0076e10e94b85929414d86c90c6256`
 - `ENV.svg` SHA-256 `b82bdeeaf4ebde71cb1a125603dc0ee4100c35f66568c6cbb7081b8dc308cc47`
+
+## 登入（CY ID）
+
+一律使用 CY ID 員工帳號登入，沒有本機模式。第一次開啟時把這台電腦綁定到 CYEnvelope 雲端服務網址（https，程式先以 `/v1/health` 確認是 CYEnvelope 且已設定 CY ID），之後只有管理員能變更。登入畫面版面比照 CY Web 登入卡片，以桌面控制項與主題繪製。工作階段只在記憶體（離線鎖定），每次列印前與每 5 分鐘向雲端確認。依 CYID consumer 標準（`apps/CYCloudIdentity/docs/CONSUMER_INTEGRATION_STANDARD.md`）實作；該文件是身分規則的依據。
+
+## 自動更新
+
+與 CYERPAutoInput／CYERPAutoQuery 相同：開啟約 20 秒後及每 4 小時（或按左下角「檢查更新」）查詢 GitHub 上本專案（tag `cyenvelope-vX.Y.Z`）較新的正式 Release；草稿、預先發行與 Actions 測試包都不算。下載 `CYEnvelope_VX.Y.Z_Windows_x64.zip` 與 `.sha256` 並核對後解壓到 `Cache\update-V版本`。閒置時 10 秒倒數（「立即更新」／「稍後再更新」延後 30 分鐘），關閉程式後以 PowerShell 顯示「正在更新」並覆蓋程式資料夾（先備份、失敗還原），再重新開啟；工作中則在關閉時替換。`Data`、`Logs`、`Cache` 不在下載包內，保持不變。結果記在 `Logs\update.log`。測試包（`VX.Y.Z Build N`）只會更新到更高的 `X.Y.Z` 正式版。

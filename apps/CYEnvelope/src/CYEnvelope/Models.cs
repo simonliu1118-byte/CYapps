@@ -110,10 +110,10 @@ public sealed class AppSettings
     public string PrinterName { get; set; } = "";
     public bool DirectEntry { get; set; }
     public List<string> FrameTexts { get; set; } = ["內附對帳單"];
-    // Cloud mode: the program must be signed in (CY ID) before anything is shown. Local mode (default) needs no account.
-    public bool UseCloud { get; set; }
+    // CY ID sign-in is required: the cloud address this computer is bound to (entered once, changed only
+    // by an administrator). The employee number may be remembered; the password and session never are.
     public string CloudUrl { get; set; } = "";
-    // Convenience only (the employee number is not secret); the password and the session are never stored.
+    public bool RememberEmployeeNo { get; set; } = true;
     public string LastEmployeeNo { get; set; } = "";
     // The last envelope sent to the printer, kept so it can be brought back for a reprint (even after a restart).
     public PrintData? LastPrint { get; set; }

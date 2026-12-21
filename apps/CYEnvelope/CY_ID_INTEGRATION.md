@@ -1,13 +1,14 @@
 # CYEnvelope × CY ID 與 Built-in Cloud 設計草案
 
 更新日期：2026-09-30
-狀態：設計草案。**登入已實作（V0.3.1）**：雲端 Worker（`cloud/`）轉送 CY ID 登入、確認、登出；桌面程式有雲端模式、登入視窗、離線鎖定與角色顯示。其餘（共用資料庫、待確認、審核、離線天數與加密快取、Built-in Cloud）尚未實作。
+狀態：設計草案。CY ID consumer 標準（`../CYCloudIdentity/docs/CONSUMER_INTEGRATION_STANDARD.md`）是身分規則的依據，本文只寫 CYEnvelope 自己的差異。**登入已實作（V0.3.1；V0.3.2 起一律登入、無本機模式）**：雲端 Worker（`cloud/`）轉送 CY ID 登入、確認、登出；桌面程式有雲端模式、登入視窗、離線鎖定與角色顯示。其餘（共用資料庫、待確認、審核、離線天數與加密快取、Built-in Cloud）尚未實作。
 
 ## 0. 登入實作與本文的差異
 
 - 登入的 Worker 沒有資料庫：CY ID 的不透明工作階段字串由桌面程式放在記憶體，Worker 每次都向 CY ID 重新確認。第 7 節的「加密快取」與「離線天數」尚未做，等同離線天數固定為 0（離線即鎖定）。
 - 工作階段不寫入磁碟，所以每次啟動都要重新登入；記住的只有員工編號。
-- 部署所需的 CY ID 工作區識別碼與 Application 識別碼由部署環境以變數注入（`CYID_WORKSPACE_ID`、`CYID_APPLICATION_ID`），見 `cloud/README.md`。
+- 部署所需的 CY ID 工作區識別碼與 Application 識別碼由部署環境以變數注入（`IDENTITY_WORKSPACE_ID`、`IDENTITY_APPLICATION_ID`，依 consumer 標準 §6），見 `cloud/README.md`。
+- **2026-12-21 使用者決定取消本機模式**：第 1 節的三種模式改為只有 CY ID（Built-in Cloud 留待之後）；首次啟動綁定雲端網址，只有管理員可變更。
 - 目前雲端模式只管能否使用；資料仍在本機，所以還不是防止客戶資料外洩的完整方案。
 
 本檔為設計／狀態文件，不是規則；永久規則仍只放在 `REPOSITORY_RULES.md`、`REPO_POLICY.md`、`PROJECT_RULES.md`。設計定案、開始實作前，需另走 `governance/*` 分支更新 `PROJECT_RULES.md`（見第 12 節）。

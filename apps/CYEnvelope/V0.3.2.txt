@@ -1,0 +1,18 @@
+CYEnvelope V0.3.2（開發測試版，尚未正式發行）
+日期：2026/12/21
+BUILD：0
+
+一律使用 CY ID 登入（使用者 2026-12-21 決定取消本機模式）
+- 不再有「設定」裡的雲端勾選：第一次開啟就要把這台電腦綁定到 CYEnvelope 雲端服務網址（https）。程式先以雲端的健康檢查確認是 CYEnvelope、且已設定 CY ID，才記住網址。之後只有管理員能在「設定」→「雲端連線」變更（變更前會先登出）。
+- 登入畫面改為主視窗內的整頁登入卡片，版面比照 CY Web 登入頁（品牌標記、員工編號＊、密碼＊、記住員工編號、忘記密碼？、整寬「登入」），以桌面控制項與主題繪製；鎖定原因（無法連線、登入失效、權限取消、已登出）顯示在卡片上方。取代 V0.3.1 的登入對話框。
+- 忘記密碼開啟 CY Web（網址由雲端提供）；首次登入密碼一律拒絕並引導到 CY Web。
+- 依 CYID consumer 標準（apps/CYCloudIdentity/docs/CONSUMER_INTEGRATION_STANDARD.md）修正 V0.3.1：部署變數改為 IDENTITY_WORKSPACE_ID／IDENTITY_APPLICATION_ID；密碼 8–16 個字元（以 Unicode 字元計）；錯誤類別改為 AUTH_REQUIRED／AUTH_INVALID／LOGIN_RATE_LIMITED／IDENTITY_UNAVAILABLE；登入與確認時驗證 CY ID principal 的完整性與一致性（超級管理員旗標、Identity Admin 只屬管理員），不符即拒絕；工作階段字串視為不透明，不再依賴 CY ID 的內部格式。
+- 離線時放棄的工作階段，在下次登入成功後通知雲端撤銷；關閉程式時也會撤銷目前的工作階段。鎖定時 Ctrl+P／Ctrl+R 不作用。
+
+自動更新（與 CYERPAutoInput／CYERPAutoQuery 相同）
+- 開啟約 20 秒後與每 4 小時檢查 GitHub 正式 Release（tag cyenvelope-vX.Y.Z），左下角「檢查更新」可立即檢查。下載並核對 SHA-256 後，閒置時 10 秒倒數更新並重新開啟；工作中則在關閉時替換。Data 不受影響；失敗會還原並於 8 小時後再試。
+- 需等正式 Release 存在才會有更新；CI 與畫面檢查不連 GitHub。
+
+驗證
+- Worker 16 項自動測試；桌面核心檢查（雲端用戶端、更新判斷）；Windows 畫面檢查涵蓋綁定、登入、錯誤、離線鎖定、撤銷、權限取消、登出、變更網址、更新提示與倒數視窗。
+- 尚未驗收：真實 CY ID／Worker 串接（尚未部署）、實際從 GitHub Release 自動更新（尚無正式 Release）。

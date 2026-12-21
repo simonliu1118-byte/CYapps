@@ -19,6 +19,9 @@ public sealed record CloudPrincipal(string EmployeeNo, string DisplayName, strin
 
 public sealed record CloudSession(CloudPrincipal Principal, string Token, DateTimeOffset ExpiresAt);
 
+// What /v1/health says about an address: used when a computer is bound to the cloud.
+public sealed record CloudHealth(bool IsCyEnvelope, bool IdentityConfigured, string? AccountPortalUrl);
+
 public sealed record CloudResult<T>(T? Value, CloudFailure Failure, int? RetryAfterSeconds = null)
 {
     public bool Succeeded => Failure == CloudFailure.None;
@@ -31,6 +34,7 @@ public interface ICloudClient
     Task<CloudResult<CloudSession>> LoginAsync(string employeeNo, string password, CancellationToken cancel = default);
     Task<CloudResult<CloudPrincipal>> ResolveAsync(string token, CancellationToken cancel = default);
     Task<bool> LogoutAsync(string token, CancellationToken cancel = default);
+    Task<CloudResult<CloudHealth>> HealthAsync(CancellationToken cancel = default);
 }
 
 public static class CloudMessages
@@ -38,16 +42,24 @@ public static class CloudMessages
     // User-facing wording for each failure; provider text is never shown.
     public static string For(CloudFailure failure, int? retryAfter = null) => failure switch
     {
-        CloudFailure.InvalidInput => "請輸入 4 碼員工編號與密碼。",
+        CloudFailure.InvalidInput => "請輸入 4 碼員工編號與 8–16 個字元的密碼。",
         CloudFailure.LoginFailed => "員工編號或密碼不正確。",
         CloudFailure.AccessDenied => "這個帳號沒有 CYEnvelope 使用權限，請洽管理員。",
         CloudFailure.FirstLoginRequired => "請先到 CY Web 完成首次登入設定（設定正式密碼），再回來登入。",
         CloudFailure.RateLimited => retryAfter is > 0 ? $"嘗試次數過多，請 {retryAfter} 秒後再試。" : "嘗試次數過多，請稍後再試。",
         CloudFailure.SessionInvalid => "登入已失效，請重新登入。",
-        CloudFailure.Unavailable => "無法連線到雲端服務，請確認網路與服務網址。雲端模式離線時無法使用。",
+        CloudFailure.Unavailable => "無法連線到雲端服務，請確認網路。離線時無法使用。",
         CloudFailure.InvalidResponse => "雲端服務回應格式不正確，請稍後再試或洽管理員。",
         _ => ""
     };
+}
+
+public static class CloudInput
+{
+    public static bool EmployeeNoOk(string employeeNo) => employeeNo.Length == 4 && employeeNo.All(char.IsAsciiDigit);
+
+    // Shared permanent-password boundary of the CYID consumer standard: 8-16 Unicode characters.
+    public static bool PasswordLengthOk(string password) => password.EnumerateRunes().Count() is >= 8 and <= 16;
 }
 
 public static class CloudUrl
@@ -106,6 +118,18 @@ public sealed class HttpCloudClient : ICloudClient
         return CloudResult<CloudPrincipal>.Fail(Map(status, root), retry);
     }
 
+    public async Task<CloudResult<CloudHealth>> HealthAsync(CancellationToken cancel = default)
+    {
+        var (status, root, _) = await SendAsync(HttpMethod.Get, "/v1/health", null, null, cancel);
+        if (status == 0) return CloudResult<CloudHealth>.Fail(CloudFailure.Unavailable);
+        if (status != 200 || root is not { ValueKind: JsonValueKind.Object } ok) return CloudResult<CloudHealth>.Fail(CloudFailure.InvalidResponse);
+        var service = ok.TryGetProperty("service", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() : null;
+        var configured = ok.TryGetProperty("identityConfigured", out var c) && c.ValueKind == JsonValueKind.True;
+        string? portal = ok.TryGetProperty("accountPortalUrl", out var u) && u.ValueKind == JsonValueKind.String
+            && Uri.TryCreate(u.GetString(), UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps ? uri.AbsoluteUri : null;
+        return CloudResult<CloudHealth>.Ok(new(service == "cyenvelope-cloud", configured, portal));
+    }
+
     public async Task<bool> LogoutAsync(string token, CancellationToken cancel = default)
     {
         var (status, _, _) = await SendAsync(HttpMethod.Post, "/v1/auth/logout", token, "{}", cancel);
@@ -145,14 +169,14 @@ public sealed class HttpCloudClient : ICloudClient
             && error.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
         return code switch
         {
+            // Stable classes of the CYID consumer standard (section 15) plus FIRST_LOGIN_REQUIRED.
             "FIRST_LOGIN_REQUIRED" => CloudFailure.FirstLoginRequired,
             "LOGIN_FAILED" => CloudFailure.LoginFailed,
             "ACCESS_DENIED" => CloudFailure.AccessDenied,
-            "SESSION_INVALID" => CloudFailure.SessionInvalid,
-            "RATE_LIMITED" => CloudFailure.RateLimited,
+            "AUTH_REQUIRED" or "AUTH_INVALID" => CloudFailure.SessionInvalid,
+            "LOGIN_RATE_LIMITED" => CloudFailure.RateLimited,
             "INVALID_LOGIN_REQUEST" => CloudFailure.InvalidInput,
-            "IDENTITY_UNAVAILABLE" or "IDENTITY_NOT_CONFIGURED" => CloudFailure.Unavailable,
-            "IDENTITY_INVALID_RESPONSE" => CloudFailure.InvalidResponse,
+            "IDENTITY_UNAVAILABLE" => CloudFailure.Unavailable,
             _ => status switch
             {
                 (int)HttpStatusCode.TooManyRequests => CloudFailure.RateLimited,

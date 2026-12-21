@@ -1,14 +1,17 @@
-// CYEnvelope cloud Worker, login slice.
+// CYEnvelope cloud Worker, login slice. Implements the CYID consumer contract
+// (apps/CYCloudIdentity/docs/CONSUMER_INTEGRATION_STANDARD.md); that document is the authority.
 //
 // The desktop program cannot call CY ID directly (CY ID only accepts private Service Binding
 // calls), so this Worker is the only CY ID consumer. It keeps no state: the opaque CY ID session
-// token lives in the desktop program, and every protected request is re-resolved against CY ID.
-// Passwords and tokens are passed through and are never logged or stored here.
+// token lives in the desktop program's memory, and every protected request is re-resolved against
+// CY ID (standard section 11). Passwords and tokens are passed through and never logged or stored.
 
 export interface Env {
   IDENTITY: Fetcher;
-  CYID_WORKSPACE_ID: string;
-  CYID_APPLICATION_ID: string;
+  IDENTITY_WORKSPACE_ID: string;
+  IDENTITY_APPLICATION_ID: string;
+  // Optional: CY Web address shown for "forgot password" and first-time setup (standard sections 8, 14).
+  ACCOUNT_PORTAL_URL?: string;
   APP_ENV?: string;
 }
 
@@ -42,7 +45,7 @@ export default {
 async function route(request: Request, env: Env, requestId: string): Promise<Response> {
   const { pathname } = new URL(request.url);
   const routes: Record<string, { method: string; run: () => Promise<Response> }> = {
-    "/v1/health": { method: "GET", run: async () => ok(requestId, { service: "cyenvelope-cloud" }) },
+    "/v1/health": { method: "GET", run: async () => health(env, requestId) },
     "/v1/auth/login": { method: "POST", run: () => login(request, env, requestId) },
     "/v1/auth/logout": { method: "POST", run: () => logout(request, env, requestId) },
     "/v1/session": { method: "GET", run: () => session(request, env, requestId) },
@@ -55,10 +58,29 @@ async function route(request: Request, env: Env, requestId: string): Promise<Res
   return entry.run();
 }
 
+// Lets the desktop program confirm, when it is bound, that the address really is a CYEnvelope Worker.
+// Nothing here is secret: no workspace or application id is returned.
+async function health(env: Env, requestId: string): Promise<Response> {
+  return ok(requestId, {
+    service: "cyenvelope-cloud",
+    identityConfigured: configured(env) !== null,
+    accountPortalUrl: portalUrl(env.ACCOUNT_PORTAL_URL),
+  });
+}
+
+function portalUrl(value: string | undefined): string | null {
+  try {
+    const url = new URL((value ?? "").trim());
+    return url.protocol === "https:" && !url.username && !url.password ? url.origin + url.pathname.replace(/\/+$/, "") : null;
+  } catch {
+    return null;
+  }
+}
+
 function configured(env: Env): { workspaceId: string; applicationId: string } | null {
-  const workspaceId = (env.CYID_WORKSPACE_ID ?? "").trim();
+  const workspaceId = (env.IDENTITY_WORKSPACE_ID ?? "").trim();
   // CY ID compares application ids upper-cased; send exactly that form.
-  const applicationId = (env.CYID_APPLICATION_ID ?? "").trim().toUpperCase();
+  const applicationId = (env.IDENTITY_APPLICATION_ID ?? "").trim().toUpperCase();
   if (!env.IDENTITY || typeof env.IDENTITY.fetch !== "function") return null;
   if (workspaceId.length < 5 || !/^[A-Z0-9_-]{2,64}$/.test(applicationId)) return null;
   return { workspaceId, applicationId };
@@ -66,12 +88,14 @@ function configured(env: Env): { workspaceId: string; applicationId: string } | 
 
 async function login(request: Request, env: Env, requestId: string): Promise<Response> {
   const config = configured(env);
-  if (!config) return fail(requestId, 503, "IDENTITY_NOT_CONFIGURED", "Identity service is not configured.");
+  if (!config) return fail(requestId, 503, "IDENTITY_UNAVAILABLE", "Identity service is not configured.");
 
   const body = await readJson(request);
   const employeeNo = typeof body?.employeeNo === "string" ? body.employeeNo.trim() : "";
   const password = typeof body?.password === "string" ? body.password : "";
-  if (!/^\d{4}$/.test(employeeNo) || password.length < 1 || password.length > 200) {
+  // Shared permanent-password boundary: 8-16 Unicode characters (standard section 7).
+  const passwordLength = Array.from(password).length;
+  if (!/^\d{4}$/.test(employeeNo) || passwordLength < 8 || passwordLength > 16) {
     return fail(requestId, 400, "INVALID_LOGIN_REQUEST", "Employee number or password is invalid.");
   }
 
@@ -94,8 +118,8 @@ async function login(request: Request, env: Env, requestId: string): Promise<Res
     const principal = toPrincipal(reply.json?.principal);
     const token = reply.json?.session?.token;
     const expiresAt = reply.json?.session?.expiresAt;
-    if (!principal || typeof token !== "string" || typeof expiresAt !== "string") {
-      return fail(requestId, 502, "IDENTITY_INVALID_RESPONSE", "Identity service returned an invalid response.");
+    if (!principal || !isToken(token) || !isTimestamp(expiresAt)) {
+      return fail(requestId, 502, "IDENTITY_UNAVAILABLE", "Identity service returned an invalid response.");
     }
     return ok(requestId, { principal, session: { token, expiresAt }, serverTime: new Date().toISOString() });
   }
@@ -104,9 +128,9 @@ async function login(request: Request, env: Env, requestId: string): Promise<Res
 
 async function session(request: Request, env: Env, requestId: string): Promise<Response> {
   const config = configured(env);
-  if (!config) return fail(requestId, 503, "IDENTITY_NOT_CONFIGURED", "Identity service is not configured.");
+  if (!config) return fail(requestId, 503, "IDENTITY_UNAVAILABLE", "Identity service is not configured.");
   const token = bearer(request);
-  if (!token) return fail(requestId, 401, "SESSION_INVALID", "Session is missing or invalid.");
+  if (!token) return fail(requestId, 401, "AUTH_REQUIRED", "Sign in first.");
 
   const reply = await callIdentity(env, "/v1/identity/session/resolve", {
     method: "POST",
@@ -117,8 +141,8 @@ async function session(request: Request, env: Env, requestId: string): Promise<R
   if (reply.status === 200) {
     const principal = toPrincipal(reply.json?.principal);
     const expiresAt = reply.json?.session?.expiresAt;
-    if (!principal || typeof expiresAt !== "string") {
-      return fail(requestId, 502, "IDENTITY_INVALID_RESPONSE", "Identity service returned an invalid response.");
+    if (!principal || !isTimestamp(expiresAt)) {
+      return fail(requestId, 502, "IDENTITY_UNAVAILABLE", "Identity service returned an invalid response.");
     }
     return ok(requestId, { principal, session: { expiresAt }, serverTime: new Date().toISOString() });
   }
@@ -127,7 +151,7 @@ async function session(request: Request, env: Env, requestId: string): Promise<R
 
 async function logout(request: Request, env: Env, requestId: string): Promise<Response> {
   const config = configured(env);
-  if (!config) return fail(requestId, 503, "IDENTITY_NOT_CONFIGURED", "Identity service is not configured.");
+  if (!config) return fail(requestId, 503, "IDENTITY_UNAVAILABLE", "Identity service is not configured.");
   const token = bearer(request);
   if (!token) return ok(requestId, { loggedOut: true });
 
@@ -141,26 +165,26 @@ async function logout(request: Request, env: Env, requestId: string): Promise<Re
   return ok(requestId, { loggedOut: true });
 }
 
-// Maps a CY ID refusal to a stable code. Provider messages are never passed on.
+// Maps a CY ID refusal to the standard's stable consumer classes (section 15). Provider messages
+// are never passed on. Anything unexpected fails closed as IDENTITY_UNAVAILABLE (section 12).
 function identityFailure(requestId: string, reply: IdentityReply, kind: "login" | "session"): Response {
-  const code = typeof reply.json?.error?.code === "string" ? reply.json.error.code : "";
   switch (reply.status) {
     case 400:
-      return fail(requestId, 400, "INVALID_LOGIN_REQUEST", "Employee number or password is invalid.");
+      return kind === "login"
+        ? fail(requestId, 400, "INVALID_LOGIN_REQUEST", "Employee number or password is invalid.")
+        : fail(requestId, 401, "AUTH_INVALID", "Session is no longer authorized.");
     case 401:
       return kind === "login"
         ? fail(requestId, 401, "LOGIN_FAILED", "Employee number or password is incorrect.")
-        : fail(requestId, 401, "SESSION_INVALID", "Session is missing or no longer authorized.");
+        : fail(requestId, 401, "AUTH_INVALID", "Session is no longer authorized.");
     case 403:
       return fail(requestId, 403, "ACCESS_DENIED", "This account may not use CYEnvelope.");
     case 429: {
       const retry = reply.retryAfter ? { "Retry-After": reply.retryAfter } : undefined;
-      return fail(requestId, 429, "RATE_LIMITED", "Too many attempts. Try again later.", retry);
+      return fail(requestId, 429, "LOGIN_RATE_LIMITED", "Too many attempts. Try again later.", retry);
     }
     default:
-      return code === "AUTH_RATE_LIMITER_UNAVAILABLE" || reply.status >= 500
-        ? fail(requestId, 503, "IDENTITY_UNAVAILABLE", "Identity service is unavailable.")
-        : fail(requestId, 502, "IDENTITY_INVALID_RESPONSE", "Identity service returned an invalid response.");
+      return fail(requestId, 503, "IDENTITY_UNAVAILABLE", "Identity service is unavailable.");
   }
 }
 
@@ -181,12 +205,21 @@ async function callIdentity(env: Env, path: string, init: RequestInit): Promise<
   }
 }
 
+// Validates the provider principal before any login state exists (standard sections 7, 4 and 9):
+// every normalized field present, and the role / capability consistency rules hold.
 function toPrincipal(value: unknown): Principal | null {
   if (!value || typeof value !== "object") return null;
   const source = value as Record<string, unknown>;
   const role = source.workspaceRole;
   if (role !== "SUPER_ADMIN" && role !== "ADMIN" && role !== "USER") return null;
-  if (typeof source.employeeNo !== "string" || typeof source.displayName !== "string") return null;
+  if (typeof source.workspaceId !== "string" || typeof source.employeeId !== "string") return null;
+  if (typeof source.employeeNo !== "string" || !/^\d{4}$/.test(source.employeeNo)) return null;
+  if (typeof source.displayName !== "string" || source.displayName.trim().length === 0) return null;
+  if (typeof source.isIdentityAdmin !== "boolean" || typeof source.emailVerified !== "boolean"
+      || typeof source.isWorkspaceSuperAdmin !== "boolean") return null;
+  if (source.isWorkspaceSuperAdmin !== (role === "SUPER_ADMIN")) return null;
+  if (source.isIdentityAdmin && role !== "ADMIN") return null;
+  if (!positiveInteger(source.credentialVersion) || !positiveInteger(source.employeeRevision)) return null;
   return {
     employeeNo: source.employeeNo,
     displayName: source.displayName,
@@ -198,12 +231,27 @@ function toPrincipal(value: unknown): Principal | null {
   };
 }
 
+function positiveInteger(value: unknown): boolean {
+  return typeof value === "number" && Number.isInteger(value) && value > 0;
+}
+
+// Provider session tokens are opaque: only a sane shape is required, never a provider-specific format.
+function isToken(value: unknown): value is string {
+  return typeof value === "string" && /^[\x21-\x7e]{16,512}$/.test(value);
+}
+
+function isTimestamp(value: unknown): value is string {
+  return typeof value === "string" && !Number.isNaN(Date.parse(value));
+}
+
 function bearer(request: Request): string | null {
   const match = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization")?.trim() ?? "");
-  return match && /^cyid_[0-9a-f]{64}$/.test(match[1]) ? match[1] : null;
+  return match && isToken(match[1]) ? match[1] : null;
 }
 
 async function readJson(request: Request): Promise<Record<string, unknown> | null> {
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (declared > MAX_BODY_BYTES) return null;
   const text = await request.text();
   if (text.length === 0 || new TextEncoder().encode(text).length > MAX_BODY_BYTES) return null;
   try {
@@ -221,6 +269,7 @@ function respond(requestId: string, status: number, payload: unknown, extra?: Re
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
       "x-request-id": requestId,
       ...extra,
     },

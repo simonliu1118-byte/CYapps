@@ -15,6 +15,12 @@
     <Setter Property="VerticalContentAlignment" Value="Center"/>
     <Style.Triggers><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="#60A5FA"/></Trigger></Style.Triggers>
   </Style>
+  <Style TargetType="PasswordBox">
+    <Setter Property="Padding" Value="7,5"/><Setter Property="Background" Value="White"/>
+    <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+    <Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Style.Triggers><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="#60A5FA"/></Trigger></Style.Triggers>
+  </Style>
   <!-- Flat drop-down for the read-only ComboBoxes (the control, its keyboard/wheel behaviour and popup are the
        standard ComboBox; only the surface and arrow are drawn here). The app has no editable ComboBox: an
        editable one would need its text box part added to this template first. -->

@@ -59,6 +59,7 @@ public partial class MainWindow : Window
         ApplyEntryMode();
         Refresh();
         InitCloud();
+        StartUpdateChecks(appRoot, version);
     }
 
     // A damaged database is never opened or overwritten: offer the newest daily backup instead.
@@ -343,7 +344,7 @@ public partial class MainWindow : Window
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         base.OnPreviewKeyDown(e);
-        if (Keyboard.Modifiers != ModifierKeys.Control) return;
+        if (_locked || Keyboard.Modifiers != ModifierKeys.Control) return;
         if (e.Key == Key.P) { PrintClick(this, new RoutedEventArgs()); e.Handled = true; }
         else if (e.Key == Key.R && ReprintButton.IsEnabled) { ReprintLast(); e.Handled = true; }
     }
@@ -648,12 +649,10 @@ public partial class MainWindow : Window
     }
     private void SettingsClick(object sender, RoutedEventArgs e)
     {
-        var (wasCloud, wasUrl) = (_settings.UseCloud, _settings.CloudUrl);
-        var dialog = new SettingsWindow(_settings) { Owner = this };
+        var dialog = new SettingsWindow(_settings, _session?.Principal.CanAdminister == true) { Owner = this };
         if (dialog.ShowDialog() != true) return;
         _repository.SaveSettings(_settings);
-        if (wasCloud != _settings.UseCloud || (_settings.UseCloud && wasUrl != _settings.CloudUrl))
-            Notifier(this, "雲端設定", "雲端帳號設定已儲存，下次啟動程式時生效。");
+        if (dialog.RebindRequested) { RequestRebind(); return; }
         ApplyEntryMode();
         Refresh();
     }
