@@ -14,6 +14,7 @@ import {
   logoutCyid,
   resolveIdentitySession
 } from './identity-adapter.js';
+import { handleAccountMenuAsset } from './identity-ui.js';
 import { handleSsoRoute, ssoServiceUnavailablePage, startSsoLogin } from './sso.js';
 
 const SUMMARY_MAX_UNITS = 40;
@@ -53,6 +54,9 @@ export default {
     try {
       const httpsRedirect = enforceHttps(request, url);
       if (httpsRedirect) return httpsRedirect;
+      // Public shared-component asset: answered before any session or SSO handling.
+      const accountMenuAsset = await handleAccountMenuAsset(request, env, url);
+      if (accountMenuAsset) return accountMenuAsset;
       if (url.pathname.startsWith('/auth/sso/')) {
         return await handleSsoRoute(request, env, url);
       }

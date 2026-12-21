@@ -1,8 +1,12 @@
 # CYAccountingWeb 工作交接
 
-更新：2026/12/07（台灣時間）。現行正式基準與交接摘要在本節；下列舊版段落全屬**歷史工作紀錄**，不代表目前部署狀態。永久規則依根 `REPOSITORY_RULES.md`、`REPO_POLICY.md` 及專案 `PROJECT_RULES.md`，本文件不另立規則。
+更新：2026/12/21（台灣時間）。現行正式基準與交接摘要在本節；下列舊版段落全屬**歷史工作紀錄**，不代表目前部署狀態。永久規則依根 `REPOSITORY_RULES.md`、`REPO_POLICY.md` 及專案 `PROJECT_RULES.md`，本文件不另立規則。
 
-## 最新工作：V1.2.1 Build 1 待確認桌機介面返修
+## 最新工作：V1.2.2 右上角帳號選單改用 CYID 共用元件
+
+帳號選單改為共用 `<cy-account-menu>`，Worker 同源轉送 `/_cyid/ui/account-menu/v1.js`（CYID 契約見 `apps/CYCloudIdentity/docs/SHARED_ACCOUNT_MENU.md`），採用 CYID consumer 1.5.0；無 API 或資料庫變更。正式發布狀態以對應 Deploy Run 為準。
+
+## V1.2.1 Build 1 待確認桌機介面返修
 
 摘要的「確認」使用獨立小按鈕，保留在待確認文字旁；科目及摘要標籤與欄位對齊記帳區 16px。沿用既有確認動作與權限；無 API 或資料庫變更。
 

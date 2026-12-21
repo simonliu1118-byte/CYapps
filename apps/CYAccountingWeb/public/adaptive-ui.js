@@ -77,8 +77,6 @@ function setupAdaptiveHeaderLayout() {
   const status = document.querySelector('#connectionStatus');
   const actions = document.querySelector('.topbar-actions');
   const settings = document.querySelector('#settingsButton');
-  const currentUser = document.querySelector('#currentUser');
-  const logout = document.querySelector('#logoutButton');
   if (!topbar || !brand || !heading || !actions) return;
 
   let brandLine = brand.querySelector('.cy-brand-line');
@@ -89,22 +87,7 @@ function setupAdaptiveHeaderLayout() {
     brandLine.append(heading);
   }
   if (status && status.parentElement !== brandLine) brandLine.append(status);
-
-  let accountCluster = actions.querySelector('.cy-account-menu');
-  if (!accountCluster) {
-    accountCluster = document.createElement('div');
-    accountCluster.className = 'cy-account-menu';
-  }
-
-  if (currentUser && currentUser.parentElement !== accountCluster) accountCluster.append(currentUser);
-  if (logout && logout.parentElement !== accountCluster) accountCluster.append(logout);
-  accountCluster.dataset.identityReady = String(Boolean(currentUser?.querySelector('.current-user-main')?.textContent) && !currentUser.classList.contains('hidden'));
-  if (accountCluster.parentElement !== actions) actions.append(accountCluster);
-  if (settings) {
-    if (settings.parentElement !== actions) actions.append(settings);
-    actions.insertBefore(settings, accountCluster);
-  }
-  window.cyaccRefreshAccountMenu?.();
+  if (settings && settings.parentElement !== actions) actions.append(settings);
 }
 
 function setupTabletStatisticsEntry() {
@@ -694,7 +677,6 @@ window.addEventListener('load', syncMobileWorkspaceAfterLoad, { once: true });
 function startMobileWorkspace() {
   if (cyMobileWorkspaceStarted) return;
   cyMobileWorkspaceStarted = true;
-  runMobileWorkspaceStep('mobile-app-bar', setupMobileWorkspaceMobileAppBar);
   runMobileWorkspaceStep('mobile-navigation', setupMobileWorkspaceMobileNavigation);
   runMobileWorkspaceStep('account-sheet', setupMobileWorkspaceAccountSheet);
   runMobileWorkspaceStep('confirmation-policy', setupMobileWorkspaceConfirmationPolicy);
@@ -711,144 +693,8 @@ function runMobileWorkspaceStep(name, task) {
 
 function syncMobileWorkspaceAfterLoad() {
   startMobileWorkspace();
-  syncMobileWorkspaceMobileIdentity();
   syncMobileWorkspaceMobileNavigation();
   syncMobileWorkspaceConfirmationPolicy();
-}
-
-
-
-function usesMobileAccountMenuIdentity() {
-  return window.matchMedia(CY_MOBILE_WORKSPACE_MOBILE).matches && !isTabletWorkspace();
-}
-
-function setupMobileWorkspaceMobileAppBar() {
-  const topbar = document.querySelector('.topbar');
-  const currentUser = document.querySelector('#currentUser');
-  const logoutButton = document.querySelector('#logoutButton');
-  const actions = topbar?.querySelector('.topbar-actions');
-  if (!topbar || !currentUser || !logoutButton || !actions) return;
-
-  let trigger = document.querySelector('#mobileAccountMenuButton');
-  if (!trigger) {
-    trigger = document.createElement('button');
-    trigger.id = 'mobileAccountMenuButton';
-    trigger.className = 'cy-mobile-account-menu-button';
-    trigger.type = 'button';
-    trigger.setAttribute('aria-haspopup', 'true');
-    trigger.setAttribute('aria-expanded', 'false');
-    trigger.hidden = true;
-    trigger.innerHTML = '<span class="cy-mobile-account-name"></span><span aria-hidden="true">›</span>';
-    topbar.append(trigger);
-  }
-
-  let menu = document.querySelector('#mobileAccountMenu');
-  if (!menu) {
-    menu = document.createElement('div');
-    menu.id = 'mobileAccountMenu';
-    menu.className = 'cy-mobile-account-menu';
-    menu.hidden = true;
-    menu.innerHTML = `
-      <div class="cy-mobile-account-menu-identity">
-        <strong id="mobileAccountMenuName"></strong>
-        <span id="mobileAccountMenuRole"></span>
-      </div>
-      <button type="button" class="danger-lite" data-mobile-account-action="logout">登出</button>`;
-    document.body.append(menu);
-  }
-
-  const close = () => {
-    menu.hidden = true;
-    trigger.setAttribute('aria-expanded', 'false');
-    document.body.classList.remove('cy-mobile-account-menu-open');
-  };
-
-  trigger.addEventListener('click', event => {
-    if (!usesMobileAccountMenuIdentity()) return;
-    event.stopPropagation();
-    const open = menu.hidden;
-    menu.hidden = !open;
-    trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
-    document.body.classList.toggle('cy-mobile-account-menu-open', open);
-    if (open) syncMobileWorkspaceMobileIdentity();
-  });
-
-  menu.addEventListener('click', event => {
-    const action = event.target.closest('[data-mobile-account-action]')?.dataset.mobileAccountAction;
-    if (!action) return;
-    close();
-    if (action === 'logout') logoutButton.click();
-  });
-
-  document.addEventListener('pointerdown', event => {
-    if (menu.hidden || trigger.contains(event.target) || menu.contains(event.target)) return;
-    close();
-  });
-
-  document.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || menu.hidden) return;
-    close();
-    trigger.focus();
-  });
-
-  window.addEventListener('cyacc:session-ready', syncMobileWorkspaceMobileIdentity);
-
-  const mobile = window.matchMedia(CY_MOBILE_WORKSPACE_MOBILE);
-  const syncMode = () => {
-    document.body.classList.toggle('cy-mobile-app', mobile.matches);
-    if (!usesMobileAccountMenuIdentity()) close();
-    syncMobileWorkspaceMobileIdentity();
-  };
-  if (typeof mobile.addEventListener === 'function') mobile.addEventListener('change', syncMode);
-  else mobile.addListener?.(syncMode);
-  syncMode();
-}
-
-function syncMobileWorkspaceMobileIdentity() {
-  const source = document.querySelector('#currentUser');
-  const trigger = document.querySelector('#mobileAccountMenuButton');
-  const triggerName = trigger?.querySelector('.cy-mobile-account-name');
-  const menu = document.querySelector('#mobileAccountMenu');
-  const menuName = document.querySelector('#mobileAccountMenuName');
-  const menuRole = document.querySelector('#mobileAccountMenuRole');
-  if (!source || !trigger || !triggerName || !menu || !menuName || !menuRole) return;
-
-  const main = String(source.querySelector('.current-user-main')?.textContent || '').trim();
-  const role = String(source.querySelector('.current-user-role')?.textContent || '').trim();
-  const mobileAccountMenu = usesMobileAccountMenuIdentity();
-  const ready = Boolean(main) && !source.classList.contains('hidden');
-  const cluster = source.closest('.cy-account-menu');
-  if (cluster) cluster.dataset.identityReady = String(ready);
-  const superAdmin = source.classList.contains('role-super-admin') || role === '超級管理員';
-  const admin = source.classList.contains('role-admin') || role === '管理員';
-
-  cluster?.classList.toggle('role-super-admin', superAdmin);
-  cluster?.classList.toggle('role-admin', admin);
-  cluster?.classList.toggle('role-user', ready && !superAdmin && !admin);
-
-
-  if (!mobileAccountMenu || !ready) {
-    trigger.hidden = true;
-    menu.hidden = true;
-    trigger.setAttribute('aria-expanded', 'false');
-    document.body.classList.remove('cy-mobile-account-menu-open');
-    return;
-  }
-
-  if (trigger.parentElement !== document.querySelector('.topbar')) {
-    document.querySelector('.topbar')?.append(trigger);
-  }
-
-  triggerName.textContent = main;
-  menuName.textContent = main;
-  menuRole.textContent = role;
-  trigger.hidden = false;
-
-
-  trigger.classList.toggle('role-super-admin', superAdmin);
-  trigger.classList.toggle('role-admin', admin);
-  menu.classList.toggle('role-super-admin', superAdmin);
-  menu.classList.toggle('role-admin', admin);
 }
 
 function setupMobileWorkspaceMobileNavigation() {
@@ -991,36 +837,29 @@ function setupDesktopIsolationDesktopIsolation() {
 
 function syncDesktopIsolationDesktopIsolation(desktop = window.matchMedia(CY_DESKTOP_ISOLATION_DESKTOP).matches) {
   desktop = Boolean(desktop && !isTabletWorkspace());
-  const accountTrigger = document.querySelector('#mobileAccountMenuButton');
   const ledgerMore = document.querySelector('#ledgerMoreButton');
 
-  if (accountTrigger && desktop) accountTrigger.hidden = true;
   if (ledgerMore) ledgerMore.hidden = Boolean(desktop);
 
   if (!desktop) {
     const mobile = window.matchMedia(CY_MOBILE_WORKSPACE_MOBILE).matches && !isTabletWorkspace();
     document.body.classList.toggle('cy-mobile-app', mobile);
-    syncMobileWorkspaceMobileIdentity();
     return;
   }
 
   document.body.classList.remove(
     'cy-mobile-app',
-    'cy-mobile-account-menu-open',
     'cy-mobile-account-sheet-open',
     'cy-mobile-ledger-tools-open'
   );
 
-  const accountMenu = document.querySelector('#mobileAccountMenu');
   const accountBackdrop = document.querySelector('#mobileAccountSheetBackdrop');
   const ledgerBackdrop = document.querySelector('#ledgerToolsBackdrop');
   const ledgerSheet = document.querySelector('#ledgerToolsSheet');
-  if (accountMenu) accountMenu.hidden = true;
   if (accountBackdrop) accountBackdrop.hidden = true;
   if (ledgerBackdrop) ledgerBackdrop.hidden = true;
   if (ledgerSheet) ledgerSheet.hidden = true;
 
-  accountTrigger?.setAttribute('aria-expanded', 'false');
   ledgerMore?.setAttribute('aria-expanded', 'false');
 }
 
@@ -1544,7 +1383,6 @@ installDesktopUiConfirmInterceptors();
 const runDesktopUiPatch = () => {
   setupDesktopUiDatePickers();
   auditDesktopUiMonthPickers();
-  refineDesktopUiHeaderIdentity();
 };
 
 if (document.readyState === 'loading') {
@@ -1978,13 +1816,6 @@ function desktopUiReadDate(input) {
 function desktopUiToday() {
   const now = new Date();
   return { year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() };
-}
-
-function refineDesktopUiHeaderIdentity() {
-  const user = document.querySelector('#currentUser');
-  if (!user) return;
-  user.style.removeProperty('padding-top');
-  user.style.removeProperty('padding-bottom');
 }
 
 let settingsManagerDialogState = null;
@@ -3908,8 +3739,12 @@ function setupEntryTransactionEditing() {
   });
   document.addEventListener('click', event => {
     if (!isDesktopInteractionWorkspace() || !cyEntryTransactionEdit) return;
-    const navigation = event.target.closest('#settingsButton, #headerAccountManagerButton, #headerCategoryManagerButton, #logoutButton, [data-statistics-open], #ledgerOpeningBalanceButton, #ledgerQuickLockButton, #ledgerExcelExport, [data-delete-id], [data-confirm-transaction]');
+    const navigation = event.target.closest('#settingsButton, #headerAccountManagerButton, #headerCategoryManagerButton, [data-statistics-open], #ledgerOpeningBalanceButton, #ledgerQuickLockButton, #ledgerExcelExport, [data-delete-id], [data-confirm-transaction]');
     if (navigation) cancelEntryTransactionEdit({ restoreDraftOnly: true });
+  }, true);
+  // Signing out leaves the page; drop the unfinished edit draft first (the shared account menu reports it as an event).
+  document.addEventListener('cy-account-logout', () => {
+    if (isDesktopInteractionWorkspace() && cyEntryTransactionEdit) cancelEntryTransactionEdit({ restoreDraftOnly: true });
   }, true);
   let desktop = isDesktopInteractionWorkspace();
   window.addEventListener('resize', () => {
@@ -4284,7 +4119,6 @@ function setupTabletWorkspace() {
     document.documentElement.dataset.viewport = window.innerWidth < 768 ? 'mobile' : tablet ? 'tablet' : 'desktop';
     syncTabletPickerOwnership(orientation);
     syncLedgerToolbarPlacement(orientation);
-    if (typeof syncMobileWorkspaceMobileIdentity === 'function') syncMobileWorkspaceMobileIdentity();
     if (typeof syncMobileWorkspaceConfirmationPolicy === 'function') syncMobileWorkspaceConfirmationPolicy();
     if (!tablet && !wasTablet) return;
     const quickHost = document.querySelector('.quick-entry-tools');

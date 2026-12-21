@@ -20,12 +20,18 @@ function startCyaccAuth() {
   if (cyaccAuthStarted) return;
   cyaccAuthStarted = true;
 
-  const currentUser = document.querySelector('#currentUser');
-  const logoutButton = document.querySelector('#logoutButton');
+  const accountMenu = document.querySelector('#cyAccountMenu');
+  const fallbackName = document.querySelector('#cyAccountFallbackName');
+  const fallbackLogout = document.querySelector('#cyAccountFallbackLogout');
   const readOnlyNotice = document.querySelector('#readOnlyNotice');
 
-  logoutButton?.addEventListener('click', async () => {
-    logoutButton.disabled = true;
+  // The shared <cy-account-menu> only reports the click; logging out stays this App's own flow.
+  let signingOut = false;
+  async function signOut() {
+    if (signingOut) return;
+    signingOut = true;
+    accountMenu?.setAttribute('signing-out', '');
+    if (fallbackLogout) fallbackLogout.disabled = true;
     try {
       await fetchWithTimeout('/api/auth/logout', {
         method: 'POST',
@@ -35,14 +41,15 @@ function startCyaccAuth() {
     } finally {
       location.replace(CYACC_SIGNED_OUT_URL);
     }
-  });
+  }
+  accountMenu?.addEventListener('cy-account-logout', signOut);
+  fallbackLogout?.addEventListener('click', signOut);
 
   window.cyaccSessionPromise = checkSessionFallback();
   window.cyaccSessionPromise
     .then(user => {
       window.cyaccCurrentUser = user;
       applyUser(user);
-      window.dispatchEvent(new CustomEvent('cyacc:session-ready', { detail: { user } }));
     })
     .catch(() => {});
 
@@ -99,32 +106,11 @@ function startCyaccAuth() {
 
   function applyUser(user) {
     const role = String(user.role || '');
-    const roleLabels = {
-      SUPER_ADMIN: '超級管理員',
-      ADMIN: '管理員',
-      USER: '使用者'
-    };
-
-    if (currentUser) {
-      currentUser.replaceChildren();
-      const main = document.createElement('span');
-      main.className = 'current-user-main';
-      main.textContent = [user.employeeNo, user.name].filter(Boolean).join(' ').trim();
-      const roleBadge = document.createElement('span');
-      roleBadge.className = 'current-user-role';
-      roleBadge.textContent = roleLabels[role] || role;
-      currentUser.append(main, roleBadge);
-      currentUser.classList.remove('hidden', 'role-super-admin', 'role-admin', 'role-user');
-      if (role === 'SUPER_ADMIN') currentUser.classList.add('role-super-admin');
-      else if (role === 'ADMIN') currentUser.classList.add('role-admin');
-      else currentUser.classList.add('role-user');
-      const cluster = currentUser.closest('.cy-account-menu');
-      if (cluster) cluster.dataset.identityReady = 'true';
-    }
-
-    logoutButton?.classList.remove('hidden');
-    window.cyaccRefreshAccountMenu = () => renderCyaccAccountMenu(user, roleLabels[role] || role, currentUser, logoutButton);
-    window.cyaccRefreshAccountMenu();
+    const displayName = String(user.name || user.employeeNo || '使用者');
+    if (fallbackName) fallbackName.textContent = displayName;
+    // Attributes only: the component derives the avatar, role label and colours itself.
+    accountMenu?.setAttribute('role', role);
+    accountMenu?.setAttribute('display-name', displayName);
     document.body.dataset.cyaccRole = role;
     if (user.canWriteAccounting === false || role === 'USER') {
       document.body.dataset.cyaccReadOnly = 'true';
@@ -180,75 +166,4 @@ async function fetchWithTimeout(input, init = {}, timeoutMs = 8_000) {
   } finally {
     if (timeoutId !== undefined) window.clearTimeout(timeoutId);
   }
-}
-
-function renderCyaccAccountMenu(user, roleLabel, currentUser, logoutButton) {
-  // Auth renders the person controls; the existing topbar layout only mounts the slot.
-  const root = currentUser?.closest('.cy-account-menu');
-  if (!root || !logoutButton) return;
-  root.dataset.role = String(user.role || 'USER');
-  root.dataset.identityReady = 'true';
-  let trigger = root.querySelector('.cy-account-trigger');
-  let popover = root.querySelector('.cy-account-popover');
-  if (!trigger) {
-    trigger = document.createElement('button');
-    trigger.type = 'button';
-    trigger.className = 'cy-account-trigger';
-    trigger.setAttribute('aria-haspopup', 'menu');
-    trigger.setAttribute('aria-expanded', 'false');
-    trigger.setAttribute('aria-controls', 'cyaccAccountPopover');
-    popover = document.createElement('div');
-    popover.id = 'cyaccAccountPopover';
-    popover.className = 'cy-account-popover';
-    popover.setAttribute('role', 'menu');
-    popover.setAttribute('aria-label', '個人選單');
-    popover.hidden = true;
-    const logout = document.createElement('button');
-    logout.type = 'button';
-    logout.className = 'danger';
-    logout.setAttribute('role', 'menuitem');
-    logout.textContent = '登出';
-    logout.addEventListener('click', () => { close(); logoutButton.click(); });
-    popover.append(logout);
-    const close = () => {
-      popover.hidden = true;
-      trigger.setAttribute('aria-expanded', 'false');
-    };
-    trigger.addEventListener('click', () => {
-      popover.hidden = !popover.hidden;
-      trigger.setAttribute('aria-expanded', String(!popover.hidden));
-    });
-    document.addEventListener('pointerdown', event => { if (!root.contains(event.target)) close(); });
-    document.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && !popover.hidden) { close(); trigger.focus(); }
-    });
-    root.append(trigger, popover);
-  }
-  const displayName = String(user.name || user.employeeNo || '使用者');
-  const avatar = document.createElement('span');
-  avatar.className = 'cy-account-avatar';
-  avatar.setAttribute('aria-hidden', 'true');
-  avatar.textContent = displayName.slice(0, 1);
-  const nameWrap = document.createElement('span');
-  nameWrap.className = 'cy-account-name';
-  const name = document.createElement('strong');
-  name.textContent = displayName;
-  const role = document.createElement('span');
-  role.className = 'cy-account-role';
-  role.textContent = roleLabel;
-  nameWrap.append(name, role);
-  const caret = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  caret.classList.add('cy-account-caret');
-  caret.setAttribute('viewBox', '0 0 24 24');
-  caret.setAttribute('width', '14');
-  caret.setAttribute('height', '14');
-  caret.setAttribute('fill', 'none');
-  caret.setAttribute('stroke', 'currentColor');
-  caret.setAttribute('stroke-width', '2');
-  caret.setAttribute('aria-hidden', 'true');
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  path.setAttribute('d', 'm6 9 6 6 6-6');
-  caret.append(path);
-  trigger.replaceChildren(avatar, nameWrap, caret);
-  trigger.setAttribute('aria-label', '個人選單：' + displayName);
 }

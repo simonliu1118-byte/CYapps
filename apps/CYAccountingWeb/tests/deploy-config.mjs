@@ -55,7 +55,7 @@ try {
   assert.equal(rendered.vars.CYID_APPLICATION_ID, env.CF_CYID_APPLICATION_ID);
   assert.equal(rendered.vars.CYID_WORKSPACE_ID, env.CF_CYID_WORKSPACE_ID);
   assert.equal(rendered.vars.CYWEB_PORTAL_URL, env.CF_CYWEB_PORTAL_URL);
-  assert.deepEqual(rendered.assets.run_worker_first, ['/api/*', '/recovery', '/', '/index.html', '/login', '/login.html', '/auth/*']);
+  assert.deepEqual(rendered.assets.run_worker_first, ['/api/*', '/recovery', '/', '/index.html', '/login', '/login.html', '/auth/*', '/_cyid/*']);
   assert.deepEqual(rendered.triggers.crons, ['*/5 * * * *']);
   assert.equal(/__CF_[A-Z0-9_]+__/.test(renderedText), false);
 
@@ -91,6 +91,7 @@ try {
   assert.equal(devRendered.services[0].service, devEnv.CF_IDENTITY_SERVICE);
   assert.equal(devRendered.vars.CYID_APPLICATION_ID, devEnv.CF_CYID_APPLICATION_ID);
   assert.equal(devRendered.vars.CYID_WORKSPACE_ID, devEnv.CF_CYID_WORKSPACE_ID);
+  assert.ok(devRendered.assets.run_worker_first.includes('/_cyid/*'), 'development Worker must also answer the shared account-menu forward before static assets');
   assert.equal('routes' in devRendered, false);
   assert.equal('r2_buckets' in devRendered, false);
   assert.equal('triggers' in devRendered, false);

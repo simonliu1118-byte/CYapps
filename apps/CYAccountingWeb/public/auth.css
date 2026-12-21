@@ -1,33 +1,4 @@
-.current-user {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-  font-weight: 700;
-  color: #344054;
-  white-space: nowrap;
-}
 
-.current-user-main {
-  min-width: 0;
-}
-
-.current-user-role {
-  display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  padding: 2px 8px;
-  border: 1px solid #d0d5dd;
-  border-radius: 999px;
-  background: #f8fafc;
-  color: #475467;
-  font-size: 12px;
-  font-weight: 800;
-}
-
-.topbar-actions .logout-button {
-  padding-inline: 12px;
-}
 
 .read-only-banner {
   width: min(1180px, calc(100% - 32px));
@@ -71,9 +42,6 @@ body[data-cyacc-read-only="true"] #mobileMainNav {
 }
 
 @media (max-width: 640px) {
-  .current-user {
-    display: none !important;
-  }
 
   .read-only-banner {
     width: calc(100% - 24px);

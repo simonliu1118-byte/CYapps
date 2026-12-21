@@ -40,31 +40,35 @@
     }, 12000);
   </script>
   <link rel="stylesheet" href="/app.css?rev=app-shell">
-  <link rel="stylesheet" href="/accounting-ui.css?rev=marker-target-style">
+  <link rel="stylesheet" href="/accounting-ui.css?rev=shared-account-menu">
   <link rel="stylesheet" href="/quick-entry-settings.css?rev=settings-general">
   <link rel="stylesheet" href="/category-management.css?rev=category-management">
   <link rel="stylesheet" href="/excel-export.css?rev=excel-export">
   <link rel="stylesheet" href="/excel-import.css?rev=excel-import">
   <link rel="stylesheet" href="/backup.css?rev=backup-refresh-feedback">
   <link rel="stylesheet" href="/desktop-migration.css?rev=desktop-data-panel">
-  <link rel="stylesheet" href="/adaptive-ui.css?rev=pending-checkbox-inline">
+  <link rel="stylesheet" href="/adaptive-ui.css?rev=shared-account-menu">
   <link rel="stylesheet" href="/ledger-search.css?rev=pending-confirmation-button">
   <link rel="stylesheet" href="/opening-balances.css?rev=compact-white-list">
   <link rel="stylesheet" href="/statistics.css?rev=transfer-settings-density">
-  <link rel="stylesheet" href="/cyacc-appearance.css?rev=cyweb-account-light">
+  <link rel="stylesheet" href="/cyacc-appearance.css?rev=shared-account-menu">
+  <script type="module" src="/_cyid/ui/account-menu/v1.js"></script>
 </head>
 <body class="cyacc-booting">
   <header class="topbar">
     <div>
       <h1>志遠記帳系統</h1>
-      <p>CYAccounting Web <span class="version">V1.2.1 Build 1</span></p>
+      <p>CYAccounting Web <span class="version">V1.2.2</span></p>
     </div>
     <div class="topbar-actions">
-      <span id="currentUser" class="current-user hidden"></span>
-      <button id="logoutButton" class="secondary compact logout-button hidden" type="button">登出</button>
       <button id="settingsButton" class="secondary compact" type="button">設定</button>
       <div id="connectionStatus" class="status">連線檢查中</div>
     </div>
+    <!-- Shared CYID account menu (docs/SHARED_ACCOUNT_MENU.md). Children are the fallback until the module upgrades the element. -->
+    <cy-account-menu id="cyAccountMenu" compact="auto" theme="light">
+      <span id="cyAccountFallbackName"></span>
+      <button id="cyAccountFallbackLogout" type="button">登出</button>
+    </cy-account-menu>
   </header>
 
   <div id="cyaccBootStatus" role="status" aria-live="polite">正在載入介面…</div>
@@ -182,7 +186,7 @@
     <div id="archivedAccountsMessage" class="dialog-message" role="status"></div>
   </dialog>
 
-  <script src="/auth.js?rev=cyweb-theme-owner" defer></script>
+  <script src="/auth.js?rev=shared-account-menu" defer></script>
   <script src="/app.js?rev=pending-confirmation-mutation" defer></script>
   <script src="/quick-entry.js?rev=summary-selection-guard" defer></script>
   <script src="/ledger-tools.js?rev=pending-confirmation-button" defer></script>
@@ -193,7 +197,7 @@
   <script src="/excel-import-ui.js?rev=excel-import-template" defer></script>
   <script src="/backup-ui.js?rev=backup-external-fallback" defer></script>
   <script src="/desktop-migration-ui.js?rev=desktop-data-panel" defer></script>
-  <script src="/adaptive-ui.js?rev=pending-entry-state" defer></script>
+  <script src="/adaptive-ui.js?rev=shared-account-menu" defer></script>
   <script src="/statistics-ui.js?rev=transfer-settings-density" type="module"></script>
 </body>
 </html>
