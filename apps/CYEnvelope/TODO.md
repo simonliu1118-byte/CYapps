@@ -2,7 +2,7 @@
 
 本檔為狀態文件（非規則）；規則見 `PROJECT_RULES.md`。用途與範圍見 `README.md`。
 
-## 目前狀態（V0.3.0，尚未正式發行）
+## 目前狀態（V0.3.1，尚未正式發行）
 
 已完成：C#／WPF 主線、客戶資料庫（名稱查詢、多地址多電話、列印即存、新增／覆蓋詢問）、郵件種類與方框文字點選、每日備份與損毀偵測、校正列印、15K 預設版面（收件人／電話／地址）。
 
@@ -36,7 +36,14 @@
 - [ ] Release 說明加上版權聲明（共通規則 §10 與 REPO_POLICY §7）。
 - [ ] PROJECT_RULES §4 的發行驗證項目逐項完成。
 
-## 第二階段（Local 版 release 後）：CYID 與 Built-in Cloud 的已定案方向
+## 第二階段進度（雲端登入已做，其餘待後續）
+
+- [x] 雲端登入（V0.3.1）：Worker 轉送 CY ID 登入／確認／登出；桌面登入視窗、離線鎖定（登入只在記憶體）、登出、角色顯示。
+- [ ] 真實串接驗收：在 CY ID 登錄 CYEnvelope Application、部署 Worker，以真實員工帳號登入、停用員工、撤銷工作階段、離線鎖定。
+- [ ] 資料存取抽象（LocalStore／CloudStore）、共用 D1（`env_` 前綴）、待確認提案與審核、依角色限制功能、離線天數設定（0–7，SUPER_ADMIN）與加密快取、Built-in Cloud、R2 備份。
+- [ ] 實作雲端模式前先走治理分支更新 `PROJECT_RULES.md`（見 `CY_ID_INTEGRATION.md` 第 12 節）。
+
+### 已定案方向（第二階段，Local 版 release 後）
 
 設計草案見 `CY_ID_INTEGRATION.md`；實作等 Local 版試印並發正式版之後，屆時再走治理分支更新 `PROJECT_RULES.md`。以下為已定案方向摘要。
 - 三種模式（比照 CYInvoice）：Local（無登入）／Built-in Cloud（自行部署、自有帳號）／CY ID。與 CYInvoice 的差異：CYEnvelope 要求先登入，CYInvoice 只在關鍵操作驗證權限。

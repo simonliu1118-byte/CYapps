@@ -196,6 +196,75 @@ internal static class Program
             Assert(editor.FontSize * scale >= 13.9 && editor.ActualHeight * scale >= 33.9, "Direct editor remains readable at fitted preview scale");
             Capture(main, "09-direct-edit");
             main.Close();
+            // Cloud mode: locked until signed in; offline or a revoked session locks the window again.
+            {
+                var fake = new FakeCloud();
+                MainWindow.CloudClientFactory = _ => fake;
+                CloudSession? scripted = null;
+                MainWindow.LoginPrompt = (_, _, _, _) => scripted;
+                CloudSession SessionFor(CloudPrincipal p) => new(p, "cyid_" + new string('b', 64), DateTimeOffset.UtcNow.AddHours(8));
+                var staff = new CloudPrincipal("0007", "王小明", "USER", false, false);
+                var cloudSettings = repository.Settings();
+                cloudSettings.UseCloud = true; cloudSettings.CloudUrl = "https://env.example.com"; repository.SaveSettings(cloudSettings);
+                var cloudMain = new MainWindow(); cloudMain.Show(); Flush();
+                var overlay = (Border)cloudMain.FindName("LockOverlay");
+                Assert(cloudMain.IsLocked && overlay.Visibility == Visibility.Visible, "Cloud mode starts locked until someone signs in");
+                Capture(cloudMain, "17-locked");
+                Invoke(cloudMain, "LockSignInClick", null!, null!); Flush();
+                Assert(cloudMain.IsLocked, "Cancelling the sign-in dialog keeps the window locked");
+                scripted = SessionFor(staff);
+                Invoke(cloudMain, "LockSignInClick", null!, null!); Flush();
+                var accountText = (TextBlock)cloudMain.FindName("AccountText");
+                Assert(!cloudMain.IsLocked && overlay.Visibility == Visibility.Collapsed && accountText.Text == "王小明（使用者）" &&
+                       ((UIElement)cloudMain.FindName("AccountPanel")).Visibility == Visibility.Visible, "Signing in unlocks and shows who is signed in");
+                Assert(repository.Settings().LastEmployeeNo == "0007", "The employee number (not the password) is remembered");
+                Capture(cloudMain, "17b-signed-in");
+                // Printing asks CY ID again; a role change shows up, an unchanged answer prints on.
+                fake.Resolved = CloudResult<CloudPrincipal>.Ok(staff with { WorkspaceRole = "ADMIN", CanAdminister = true });
+                Invoke(cloudMain, "PrintClick", null!, null!); Flush();
+                Assert(fake.ResolveCalls == 1 && !cloudMain.IsLocked && accountText.Text == "王小明（管理員）", "Printing re-checks the session and picks up a role change");
+                // Offline: locked, and printing is refused without asking again.
+                fake.Resolved = CloudResult<CloudPrincipal>.Fail(CloudFailure.Unavailable);
+                Invoke(cloudMain, "PrintClick", null!, null!); Flush();
+                Assert(cloudMain.IsLocked && ((TextBlock)cloudMain.FindName("LockTitle")).Text == "已鎖定" &&
+                       ((TextBlock)cloudMain.FindName("LockMessage")).Text.Contains("離線"), "A lost connection locks the window (offline lock)");
+                Capture(cloudMain, "17c-offline-locked");
+                var calls = fake.ResolveCalls;
+                Invoke(cloudMain, "PrintClick", null!, null!); Flush();
+                Assert(fake.ResolveCalls == calls, "A locked window does not print or ask CY ID");
+                // Revoked session.
+                Invoke(cloudMain, "LockSignInClick", null!, null!); Flush();
+                fake.Resolved = CloudResult<CloudPrincipal>.Fail(CloudFailure.SessionInvalid);
+                Invoke(cloudMain, "PrintClick", null!, null!); Flush();
+                Assert(cloudMain.IsLocked && ((TextBlock)cloudMain.FindName("LockTitle")).Text == "登入已失效", "A revoked session locks with its own message");
+                // The periodic check locks an idle window too.
+                Invoke(cloudMain, "LockSignInClick", null!, null!); Flush();
+                fake.Resolved = CloudResult<CloudPrincipal>.Fail(CloudFailure.SessionInvalid);
+                Invoke(cloudMain, "RecheckTick", null!, EventArgs.Empty); Flush();
+                Assert(cloudMain.IsLocked, "The periodic check locks when the session is gone");
+                // Sign out tells CY ID and locks.
+                fake.Resolved = CloudResult<CloudPrincipal>.Ok(staff);
+                Invoke(cloudMain, "LockSignInClick", null!, null!); Flush();
+                Invoke(cloudMain, "LogoutClick", null!, null!); Flush();
+                Assert(cloudMain.IsLocked && fake.LoggedOut.Count == 1 && ((TextBlock)cloudMain.FindName("LockTitle")).Text == "已登出", "Signing out revokes the session and locks");
+                // The sign-in dialog.
+                var login = new LoginWindow(fake, "0007") { Owner = cloudMain }; login.Show(); Flush();
+                Capture(login, "18-login"); AssertNoDialogIcon(login);
+                var password = (PasswordBox)Field(login, "_password"); var employee = (TextBox)Field(login, "_employee"); var error = (TextBlock)Field(login, "_error");
+                Assert(!login.SubmitAsync().GetAwaiter().GetResult() && error.Text.Contains("密碼"), "An empty password is refused on the spot");
+                employee.Text = "12"; password.Password = "x";
+                Assert(!login.SubmitAsync().GetAwaiter().GetResult() && error.Text.Contains("4 碼"), "A malformed employee number is refused on the spot");
+                employee.Text = "0007"; fake.LoginResult = CloudResult<CloudSession>.Fail(CloudFailure.LoginFailed); password.Password = "wrong";
+                Assert(!login.SubmitAsync().GetAwaiter().GetResult() && error.Text.Contains("不正確") && password.Password.Length == 0, "A wrong password shows the message and clears the field");
+                Capture(login, "18b-login-error");
+                fake.LoginResult = CloudResult<CloudSession>.Fail(CloudFailure.RateLimited, 30); password.Password = "wrong";
+                Assert(!login.SubmitAsync().GetAwaiter().GetResult() && error.Text.Contains("30"), "A rate limit says how long to wait");
+                fake.LoginResult = CloudResult<CloudSession>.Ok(SessionFor(staff)); password.Password = "right";
+                Assert(login.SubmitAsync().GetAwaiter().GetResult() && login.Session?.Principal.EmployeeNo == "0007" && fake.LastPassword == "right", "A correct password signs in");
+                Flush(); Assert(!login.IsVisible, "The sign-in dialog closes after signing in");
+                cloudMain.Close();
+                cloudSettings.UseCloud = false; repository.SaveSettings(cloudSettings);
+            }
             // Actual final published EXEs: validate native RT_GROUP_ICON and payload against canonical ICO.
             if (args.Length > 1)
             {
@@ -206,6 +275,19 @@ internal static class Program
             app.Shutdown(); return Results.Any(r => r.StartsWith("FAIL ", StringComparison.Ordinal)) ? 1 : 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); File.WriteAllText(Path.Combine(Output, "failure.txt"), ex.ToString()); app.Shutdown(); return 1; }
+    }
+    private sealed class FakeCloud : ICloudClient
+    {
+        public CloudResult<CloudPrincipal> Resolved { get; set; } = CloudResult<CloudPrincipal>.Fail(CloudFailure.Unavailable);
+        public CloudResult<CloudSession> LoginResult { get; set; } = CloudResult<CloudSession>.Fail(CloudFailure.LoginFailed);
+        public int ResolveCalls { get; private set; }
+        public string? LastPassword { get; private set; }
+        public List<string> LoggedOut { get; } = [];
+        public Task<CloudResult<CloudSession>> LoginAsync(string employeeNo, string password, CancellationToken cancel = default)
+        { LastPassword = password; return Task.FromResult(LoginResult); }
+        public Task<CloudResult<CloudPrincipal>> ResolveAsync(string token, CancellationToken cancel = default)
+        { ResolveCalls++; return Task.FromResult(Resolved); }
+        public Task<bool> LogoutAsync(string token, CancellationToken cancel = default) { LoggedOut.Add(token); return Task.FromResult(true); }
     }
     private static string? FirstText(DependencyObject? root)
     {

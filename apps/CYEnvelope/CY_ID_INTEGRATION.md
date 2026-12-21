@@ -1,7 +1,14 @@
 # CYEnvelope × CY ID 與 Built-in Cloud 設計草案
 
 更新日期：2026-09-30
-狀態：**設計草案，尚未實作。** 實作等第一階段（Local 版 V0.3.0）完成試印並發布正式版之後才開始。
+狀態：設計草案。**登入已實作（V0.3.1）**：雲端 Worker（`cloud/`）轉送 CY ID 登入、確認、登出；桌面程式有雲端模式、登入視窗、離線鎖定與角色顯示。其餘（共用資料庫、待確認、審核、離線天數與加密快取、Built-in Cloud）尚未實作。
+
+## 0. 登入實作與本文的差異
+
+- 登入的 Worker 沒有資料庫：CY ID 的不透明工作階段字串由桌面程式放在記憶體，Worker 每次都向 CY ID 重新確認。第 7 節的「加密快取」與「離線天數」尚未做，等同離線天數固定為 0（離線即鎖定）。
+- 工作階段不寫入磁碟，所以每次啟動都要重新登入；記住的只有員工編號。
+- 部署所需的 CY ID 工作區識別碼與 Application 識別碼由部署環境以變數注入（`CYID_WORKSPACE_ID`、`CYID_APPLICATION_ID`），見 `cloud/README.md`。
+- 目前雲端模式只管能否使用；資料仍在本機，所以還不是防止客戶資料外洩的完整方案。
 
 本檔為設計／狀態文件，不是規則；永久規則仍只放在 `REPOSITORY_RULES.md`、`REPO_POLICY.md`、`PROJECT_RULES.md`。設計定案、開始實作前，需另走 `governance/*` 分支更新 `PROJECT_RULES.md`（見第 12 節）。
 

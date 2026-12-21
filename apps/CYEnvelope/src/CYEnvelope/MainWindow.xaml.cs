@@ -58,6 +58,7 @@ public partial class MainWindow : Window
         RebuildOptions();
         ApplyEntryMode();
         Refresh();
+        InitCloud();
     }
 
     // A damaged database is never opened or overwritten: offer the newest daily backup instead.
@@ -419,6 +420,7 @@ public partial class MainWindow : Window
 
     private void PrintClick(object sender, RoutedEventArgs e)
     {
+        if (!EnsureSignedIn()) return;
         UpdatePostalFromAddress();
         FormatPhone();
         var data = CurrentData();
@@ -646,9 +648,12 @@ public partial class MainWindow : Window
     }
     private void SettingsClick(object sender, RoutedEventArgs e)
     {
+        var (wasCloud, wasUrl) = (_settings.UseCloud, _settings.CloudUrl);
         var dialog = new SettingsWindow(_settings) { Owner = this };
         if (dialog.ShowDialog() != true) return;
         _repository.SaveSettings(_settings);
+        if (wasCloud != _settings.UseCloud || (_settings.UseCloud && wasUrl != _settings.CloudUrl))
+            Notifier(this, "雲端設定", "雲端帳號設定已儲存，下次啟動程式時生效。");
         ApplyEntryMode();
         Refresh();
     }

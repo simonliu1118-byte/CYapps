@@ -4,8 +4,14 @@
         WindowStartupLocation="CenterScreen" Icon="/CYEnvelope;component/ENV.ico"
         Background="#F8FAFC" Foreground="#1F2937" FontFamily="Microsoft JhengHei UI, Microsoft JhengHei, Segoe UI" FontSize="14"
         UseLayoutRounding="True" SnapsToDevicePixels="True">
+  <Grid>
   <DockPanel>
     <Border KeyboardNavigation.TabIndex="30" DockPanel.Dock="Top" Background="White" BorderBrush="#E5E8EC" BorderThickness="0,0,0,1" Padding="20,12">
+      <DockPanel>
+      <StackPanel x:Name="AccountPanel" DockPanel.Dock="Right" Orientation="Horizontal" Visibility="Collapsed">
+        <TextBlock x:Name="AccountText" VerticalAlignment="Center" Margin="0,0,12,0" Foreground="#667085"/>
+        <Button x:Name="LogoutButton" Content="登出" Style="{StaticResource ToolbarButton}" Click="LogoutClick"/>
+      </StackPanel>
       <StackPanel Orientation="Horizontal">
         <Button Content="聯絡人資料" Style="{StaticResource ToolbarButton}" Click="ContactsClick"/>
         <Button Content="列印設定" Style="{StaticResource ToolbarButton}" Click="PrinterClick"/>
@@ -14,6 +20,7 @@
         <Button Content="方框文字" Style="{StaticResource ToolbarButton}" Click="FrameClick"/>
         <Button Content="設定" Style="{StaticResource ToolbarButton}" Click="SettingsClick"/>
       </StackPanel>
+      </DockPanel>
     </Border>
     <Border KeyboardNavigation.TabIndex="20" DockPanel.Dock="Bottom" Background="White" BorderBrush="#E5E8EC" BorderThickness="0,1,0,0" Padding="20,12">
       <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -100,4 +107,17 @@
       </DockPanel>
     </Grid>
   </DockPanel>
+  <!-- Cloud mode: nothing of the customer database is shown until signed in; also used when the session is lost. -->
+  <Border x:Name="LockOverlay" Visibility="Collapsed" Background="#F8FAFC">
+    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460">
+      <TextBlock x:Name="LockTitle" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,10" Text="已鎖定"/>
+      <TextBlock x:Name="LockMessage" TextWrapping="Wrap" Foreground="#667085" Margin="0,0,0,20"/>
+      <StackPanel Orientation="Horizontal">
+        <Button x:Name="LockSignIn" Content="登入" MinWidth="96" Margin="0,0,8,0" Style="{StaticResource PrimaryButton}" Click="LockSignInClick"/>
+        <Button x:Name="LockUseLocal" Content="改用本機模式" Margin="0,0,8,0" Visibility="Collapsed" Click="LockUseLocalClick"/>
+        <Button x:Name="LockExit" Content="離開" MinWidth="84" Click="LockExitClick"/>
+      </StackPanel>
+    </StackPanel>
+  </Border>
+  </Grid>
 </Window>

@@ -1,6 +1,6 @@
 # CYEnvelope
 
-志遠專用 Windows 信封套印工具，以 C#／WPF（.NET 10）開發。目前測試版本 V0.3.0，尚未正式發行（試印通過後才發正式版）。
+志遠專用 Windows 信封套印工具，以 C#／WPF（.NET 10）開發。目前測試版本 V0.3.1，尚未正式發行（試印通過後才發正式版）。
 
 Go 版（V0.1.x）已依使用者決定停止開發，程式碼自本分支移除；歷史保留在 Git 與 `V0.1.0.txt`、`V0.1.1.txt`。不遷移 Go 版測試資料。
 
@@ -14,12 +14,13 @@ Go 版（V0.1.x）已依使用者決定停止開發，程式碼自本分支移�
 - 一家客戶可有多組地址與電話。列印時若地址或電話是該客戶沒有的新資料，會跳出視窗問「新增為另一筆」或「覆蓋」，不會默默改資料。
 - 郵件種類可在左側勾選，或直接點信封預覽左側的表格，兩種方式同步；「內附對帳單」等方框文字可維護清單，點預覽上的黑框即可選用。
 
-操作方式見 `使用說明.txt`，各版變更見 `V0.2.0.txt`、`V0.3.0.txt`，待辦見 `TODO.md`，第二階段（CY ID 與 Built-in Cloud）的設計草案見 `CY_ID_INTEGRATION.md`（尚未實作）。
+操作方式見 `使用說明.txt`，各版變更見 `V0.2.0.txt`、`V0.3.0.txt`、`V0.3.1.txt`，待辦見 `TODO.md`，第二階段（CY ID 與 Built-in Cloud）的設計見 `CY_ID_INTEGRATION.md`，已實作登入（V0.3.1），雲端 Worker 見 `cloud/README.md`。
 
 ## 結構
 
-- `src/CYEnvelope/`：WPF 程式。`EnvelopeRenderer.cs` 以毫米座標繪製，預覽與列印共用；`Postal.cs`＋`postal.tsv` 為離線三碼郵遞區號；`PhoneFormatting.cs` 為臺灣電話格式；`Repository.cs` 為 SQLite 保存（客戶名稱搜尋、每日備份、損毀偵測）；`ContactSaver.cs` 決定列印時如何存入客戶。
+- `src/CYEnvelope/`：WPF 程式。`EnvelopeRenderer.cs` 以毫米座標繪製，預覽與列印共用；`Postal.cs`＋`postal.tsv` 為離線三碼郵遞區號；`PhoneFormatting.cs` 為臺灣電話格式；`Repository.cs` 為 SQLite 保存（客戶名稱搜尋、每日備份、損毀偵測）；`ContactSaver.cs` 決定列印時如何存入客戶；`CloudClient.cs`、`LoginWindow.cs`、`MainWindow.Cloud.cs` 為雲端登入與鎖定。
 - `src/CYEnvelope.Launcher/`：可攜資料夾根目錄的原生啟動程式，開啟 `Runtime/CYEnvelope.exe`。
+- `cloud/`：CYEnvelope 雲端 Worker（TypeScript）。目前只有登入、工作階段確認與登出，轉送 CY ID，不保存資料。
 - `tests/CYEnvelope.Tests/`：核心檢查（郵遞區號、電話、保存、繪製、溢出判斷）。
 - `tests/CYEnvelope.VisualReview/`：Windows 上的實際視窗擷取、表單可見性、圖示與最終 EXE 資源驗證。
 - `tools/fetch-fonts.ps1`＋`tools/fonts.json`：下載內建字體（固定網址、驗證大小與 SHA-256；字體檔不進 Git）。

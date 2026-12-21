@@ -1,0 +1,20 @@
+{
+  // Template only: real names and identifiers are injected by the deployment environment
+  // (REPO_POLICY section 3) and must never be committed.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "__CYENV_WORKER_NAME__",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-09-25",
+  "workers_dev": false,
+  "services": [
+    {
+      "binding": "IDENTITY",
+      "service": "__CYENV_IDENTITY_SERVICE__"
+    }
+  ],
+  "vars": {
+    "APP_ENV": "development",
+    "CYID_WORKSPACE_ID": "__CYENV_CYID_WORKSPACE_ID__",
+    "CYID_APPLICATION_ID": "__CYENV_CYID_APPLICATION_ID__"
+  }
+}
