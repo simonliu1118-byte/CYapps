@@ -44,6 +44,10 @@ Implementation review evidence: `docs/COMPATIBILITY_REVIEW.md` records obsolete 
 
 架構以可用免費額度為預設，不自動啟用付費方案。實際 quota、deployment state 與 rollout gate 只記錄在 `TODO.md`／deployment docs。
 
+### 0.5.1 帳號選單：提早設定的選單項目不再遺失、下拉選單改窄
+
+App 在元件載入前就設定 `items` 時，該值會變成元素上的一般屬性而蓋過元件設定（CY Web 正式站只剩「登出」）；元件連線時改為接收提早設定的值。桌機下拉選單寬度改為與帳號按鈕同寬（最寬 260px）。無 API、contract 或 migration 變更。
+
 ### 0.5.0 共用帳號選單元件
 
 新增公開、免登入的 `GET /ui/account-menu/v1.js`：framework-free Web Component `<cy-account-menu>`，所有 CYID consumer 右上角帳號選單共用（以 CY Web 為標準）。元件不碰 cookie／token／網路；選單項目與登出屬各 App。API、CSP 與版本政策見 `docs/SHARED_ACCOUNT_MENU.md`；consumer contract 1.5.0（向下相容，最低 1.0.0）。
