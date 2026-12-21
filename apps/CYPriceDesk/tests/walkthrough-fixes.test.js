@@ -52,12 +52,28 @@ test('選單：操作紀錄和資料庫合併成「系統」，資料庫頁籤�
   assert.match(tabs[1], /data-tab-href="#database" data-admin-only hidden class="active" aria-selected="true"/);
 });
 
-test('右上角使用者：和 CY Web 一樣，名字下面有權限', async () => {
+test('右上角帳號選單：改用 CYID 共用元件，沒有自己的一份', async () => {
   const {readFile} = await import('node:fs/promises');
   const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
-  assert.match(html, /<span class="account-name"><strong data-user-name><\/strong><span class="account-role" data-user-role><\/span><\/span>/);
+  assert.match(html, /<script type="module" src="\/_cyid\/ui\/account-menu\/v1\.js"><\/script>/);
+  assert.match(html, /<cy-account-menu class="topbar-end" id="account" compact="auto" theme="light">/);
+  assert.match(html, /<button type="button" id="account-fallback-logout">登出<\/button>/);
+  assert.match(html, /<form id="logout-form" action="\/api\/auth\/logout" method="post" hidden><\/form>/);
+  assert.doesNotMatch(html, /account-trigger|account-popover|data-user-avatar|data-user-role/);
+  assert.doesNotMatch(html, /workers\.dev/);
   const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
   assert.match(app, /SUPER_ADMIN: '超級管理員', ADMIN: '管理員', USER: '一般使用者'/);
+  assert.match(app, /\$\('account'\)\.setAttribute\('display-name', name\)/);
+  assert.match(app, /\$\('account'\)\.setAttribute\('role', role\)/);
+  const shell = await readFile(new URL('../public/shell.js', import.meta.url), 'utf8');
+  assert.match(shell, /addEventListener\('cy-account-logout', logout\)/);
+  assert.match(shell, /setAttribute\('signing-out', ''\)/);
+  assert.match(shell, /\$\('logout-form'\)\.submit\(\)/);
+  assert.doesNotMatch(shell, /account-popover|account-trigger|setMenu/);
+  const css = await readFile(new URL('../public/styles.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(css, /\.account-|\.avatar|--gold|--copper/);   // 顏色鎖在元件內，頁面不再有自己的一份
+  const template = await readFile(new URL('../wrangler.template.jsonc', import.meta.url), 'utf8');
+  assert.match(template, /"\/_cyid\/\*"/);   // 這條路由要先進 Worker，不能被靜態資產搶走
 });
 
 test('手機操作紀錄：和垃圾桶一樣改成卡片，不左右捲動（V1.10.4）', async () => {

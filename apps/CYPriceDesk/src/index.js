@@ -11,6 +11,7 @@ import {handleTrashApi, isAdmin, purgeExpired} from './trash.js';
 import {handleAdminApi, runRetention} from './retention.js';
 import {handleOwnStoresApi} from './own-stores.js';
 
+import {ACCOUNT_MENU_PUBLIC_PATH, handleAccountMenuModule} from './identity-ui.js';
 import {handleGrokApi} from './grok-api.js';
 import {handleGrokTasks} from './grok-tasks.js';
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -29,6 +30,9 @@ export default {
     if (method === 'GET' && pathname === SSO_CALLBACK_PATH) return handleSsoCallback(request, env, url);
     if (method === 'GET' && pathname === SSO_START_PATH) return startSso(env, safeReturnPath(url.searchParams.get('next')));
     if (method === 'GET' && pathname === SIGNED_OUT_PATH) return signedOutPage();
+
+    // Shared account menu module from CYID, same-origin and public (it carries no data), so it comes before any sign-in check.
+    if (pathname === ACCOUNT_MENU_PUBLIC_PATH) return handleAccountMenuModule(request, env);
 
     if ((pathname === '/' || pathname === '/index.html') && method === 'GET') {
       const resolved = await resolveIdentitySession(request, env);

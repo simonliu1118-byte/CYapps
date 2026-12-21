@@ -6,7 +6,7 @@
   <meta name="description" content="私有的競品價格觀測工具：查價、追蹤商品、三平台比價與價格走勢。">
   <title>價格觀測室 · Price Desk</title>
   <link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="apple-touch-icon" href="/icon-256.png">
-  <link rel="stylesheet" href="/styles.css"><script type="module" src="/shell.js"></script><script type="module" src="/app.js"></script><script type="module" src="/search.js"></script><script type="module" src="/tracked.js"></script><script type="module" src="/pending.js"></script><script type="module" src="/trash.js"></script><script type="module" src="/database.js"></script>
+  <link rel="stylesheet" href="/styles.css"><script type="module" src="/_cyid/ui/account-menu/v1.js"></script><script type="module" src="/shell.js"></script><script type="module" src="/app.js"></script><script type="module" src="/search.js"></script><script type="module" src="/tracked.js"></script><script type="module" src="/pending.js"></script><script type="module" src="/trash.js"></script><script type="module" src="/database.js"></script>
 </head>
 <body>
 <div class="app-shell">
@@ -27,10 +27,11 @@
     <header class="topbar">
       <button class="menu-toggle" id="menu-toggle" type="button" aria-label="開啟選單"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
       <h1 id="page-title">查價</h1>
-      <div class="account topbar-end" id="account">
-        <button class="account-trigger" id="account-trigger" type="button" aria-haspopup="menu" aria-expanded="false"><span class="avatar" data-user-avatar></span><span class="account-name"><strong data-user-name></strong><span class="account-role" data-user-role></span></span><svg class="account-caret" viewBox="0 0 24 24" width="14" height="14"><path d="m6 9 6 6 6-6"/></svg></button>
-        <div class="account-popover" id="account-popover" role="menu" hidden><form action="/api/auth/logout" method="post"><button type="submit" role="menuitem">登出</button></form></div>
-      </div>
+      <!-- 共用帳號選單（CYID <cy-account-menu>）；子元素只在元件載入前或載入失敗時顯示 -->
+      <cy-account-menu class="topbar-end" id="account" compact="auto" theme="light">
+        <span data-user-name></span> <button type="button" id="account-fallback-logout">登出</button>
+      </cy-account-menu>
+      <form id="logout-form" action="/api/auth/logout" method="post" hidden></form>
     </header>
 
     <main class="page" id="search">

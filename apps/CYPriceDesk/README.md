@@ -3,7 +3,7 @@
 價格觀測室：查詢 momo、蝦皮、酷澎的市場價格，並追蹤自己的商品——系統每 7～14 天自動查價一次，依同規格比較自己在三個平台的售價與市場最低價，作為調整定價的依據。正式站 https://price.chihyuancm.com/（V1.3.2 起上線；V1.5.0 起經 CY Web 登入）。業務資料全站只有一份，有 CYPriceDesk Application Access 的人都能使用全部功能，每次寫入都留下 append-only 操作紀錄。各版內容見 `CHANGELOG.md`，路線見 `docs/work-orders/README.md`。
 
 - 正式原始碼位置：`simonliu1118-byte/CYapps` 的 `apps/CYPriceDesk/`。
-- 版本來源：`VERSION`（`1.5.0`）、`BUILD`（`0`）；`CYID_CONSUMER_VERSION` 為 `1.2.0`。這只是工程識別，不表示已有正式 GitHub Release 或產品驗收。
+- 版本來源：`VERSION`（`1.5.0`）、`BUILD`（`0`）；`CYID_CONSUMER_VERSION` 為 `1.5.0`。這只是工程識別，不表示已有正式 GitHub Release 或產品驗收。
 - 規則依根 `REPOSITORY_RULES.md`、`REPO_POLICY.md` 與 `PROJECT_RULES.md`；本文件只描述現況。
 
 ## 架構
@@ -25,6 +25,7 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 | `src/index.js` | Worker 入口：路由、登入閘門（未登入頁面 303 到 CY Web、`/api/*` 401） |
 | `src/sso.js` | 經 CY Web 登入：state／回跳路徑 cookie、`/auth/sso/*`、錯誤與已登出頁 |
 | `src/identity.js` | CYID 交換碼兌換／resolve／logout 與 `cypd_session` cookie，由 CYAccountingWeb 的 adapter 移植 |
+| `src/identity-ui.js` | `GET／HEAD /_cyid/ui/account-menu/v1.js`：把 CYID 共用帳號選單元件 `<cy-account-menu>` 經 `IDENTITY` 同源轉送（免登入、只轉送 If-None-Match、不帶任何憑證、失敗或逾時 502）；頁面不存副本，右上角選單的外觀全由元件負責，本 App 只綁登出 |
 | `src/audit.js` | `auditStmt`（每個寫入與其 audit 在同一個 `DB.batch()`）與 `GET /api/audit` |
 | `src/manual.js`、`src/pending.js` | 手動比價 CRUD（revision＋audit）；`GET /api/pending` 待確認清單 |
 | `src/search.js`、`src/fetcher-client.js` | `GET /api/search`：D1 快取、間隔、冷卻，再以簽章呼叫 fetcher |

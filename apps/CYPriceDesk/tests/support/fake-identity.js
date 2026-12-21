@@ -10,7 +10,8 @@ export function createFakeIdentity() {
   const codes = new Map();
   const calls = [];
   const redeemHeaders = [];
-  const state = {rateLimited: false, unavailable: false};
+  const state = {rateLimited: false, unavailable: false, uiStatus: 200, uiHang: false};
+  const uiRequests = [];
   const principal = (employeeNo, workspaceRole = 'USER') => ({
     workspaceId: WORKSPACE_ID, employeeId: `emp-${employeeNo}`, employeeNo, displayName: '測試員工',
     workspaceRole, isIdentityAdmin: false, emailVerified: true, isWorkspaceSuperAdmin: false,
@@ -21,6 +22,7 @@ export function createFakeIdentity() {
     calls,
     sessions,
     redeemHeaders,
+    uiRequests,
     state,
     // A ready-made Session for tests that are not about sign-in; returns the cookie header value.
     // workspaceRole lets a test sign in as ADMIN / SUPER_ADMIN (垃圾桶只給管理員).
@@ -37,6 +39,15 @@ export function createFakeIdentity() {
     async fetch(request) {
       const path = new URL(request.url).pathname;
       calls.push(path);
+      // Public UI asset of CYID (shared account menu module): no application header, no auth.
+      if (path === '/ui/account-menu/v1.js') {
+        uiRequests.push(request);
+        if (state.uiHang) return new Promise(() => {});
+        if (state.uiStatus !== 200) return new Response('x', {status: state.uiStatus});
+        const headers = {'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=300', etag: '"menu-1"', 'access-control-allow-origin': '*'};
+        if (request.headers.get('if-none-match') === '"menu-1"') return new Response(null, {status: 304, headers});
+        return new Response('export const fake = true;', {status: 200, headers});
+      }
       if (path === '/v1/identity/sso/handoff/redeem') {
         redeemHeaders.push(request.headers.get('x-identity-application'));
         if (state.rateLimited) return reply(429, {error: {code: 'AUTH_RATE_LIMITED'}});

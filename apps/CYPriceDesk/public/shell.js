@@ -1,5 +1,5 @@
 // App shell: hash-based page switching (a hash like #tracked/<id> belongs to the #tracked page), page title,
-// phone navigation drawer and the account menu.
+// phone navigation drawer and sign-out wiring for the shared account menu.
 const $ = id => document.getElementById(id);
 const PAGES = ['search', 'tracked', 'pending', 'audit', 'trash', 'database'];
 
@@ -24,8 +24,10 @@ for (const b of document.querySelectorAll('[data-tab-href]')) b.onclick = () => 
 $('menu-toggle').onclick = () => { $('nav').classList.add('open'); $('nav-backdrop').classList.add('open'); };
 $('nav-backdrop').onclick = closeNav;
 
-const setMenu = open => { $('account-popover').hidden = !open; $('account-trigger').setAttribute('aria-expanded', String(open)); };
-$('account-trigger').onclick = () => setMenu($('account-popover').hidden);
-document.addEventListener('click', e => { if (!$('account').contains(e.target)) setMenu(false); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') setMenu(false); });
+// The account menu itself is the shared CYID <cy-account-menu> (loaded from /_cyid/ui/account-menu/v1.js); only sign-out is ours:
+// the same POST /api/auth/logout form for the component's 登出 and for the plain fallback button shown if the module cannot load.
+const account = $('account');
+const logout = () => { account.setAttribute('signing-out', ''); $('logout-form').submit(); };
+account.addEventListener('cy-account-logout', logout);
+$('account-fallback-logout').onclick = logout;
 showPage();
