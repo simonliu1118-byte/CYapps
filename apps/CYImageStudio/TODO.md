@@ -8,6 +8,8 @@
 - 發布前須補上 Environment secret `CF_CYIMAGESTUDIO_CUSTOM_DOMAIN`。不可改用 Variables。
 - 正式驗收須在私有環境以完整素材及舊版成品做像素比對。未設定的四個平台保持停用。
 - 舊版共用背景與個人存檔需要先確認歸屬再匯入，不自動散發。
+- 部署後在正式環境確認 `/_cyid/ui/account-menu/v1.js` 回 200、帳號選單顯示正常且 Chrome console 無 CSP 錯誤。
+
 ## 等使用者決定
 
 - 部署後依工單第 7 節驗證正式素材、蝦皮遮擋與注音選字。

@@ -10,7 +10,8 @@ export function createFakeIdentity() {
   const codes = new Map();
   const calls = [];
   const redeemHeaders = [];
-  const state = {rateLimited: false, unavailable: false};
+  const uiRequests = [];
+  const state = {rateLimited: false, unavailable: false, ui: 'ok'};
   const principal = (employeeNo, workspaceRole = 'USER') => ({
     workspaceId: WORKSPACE_ID, employeeId: `emp-${employeeNo}`, employeeNo, displayName: `員工${employeeNo}`,
     workspaceRole, isIdentityAdmin: false, emailVerified: true, isWorkspaceSuperAdmin: workspaceRole === 'SUPER_ADMIN',
@@ -21,6 +22,7 @@ export function createFakeIdentity() {
     calls,
     sessions,
     redeemHeaders,
+    uiRequests,
     state,
     // A ready-made Session for tests that are not about sign-in; returns the cookie header value.
     cookieFor(employeeNo = '0001', workspaceRole = 'USER') {
@@ -36,6 +38,15 @@ export function createFakeIdentity() {
     async fetch(request) {
       const path = new URL(request.url).pathname;
       calls.push(path);
+      if (path === '/ui/account-menu/v1.js') {
+        uiRequests.push([...request.headers.keys()]);
+        if (state.ui === 'down') throw new Error('provider down');
+        if (state.ui === 'hang') return new Promise(() => {});
+        if (state.ui === 'error') return reply(500, {});
+        const headers = {'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=300', etag: '"menu-v1"', 'access-control-allow-origin': '*'};
+        if (request.headers.get('if-none-match') === '"menu-v1"') return new Response(null, {status: 304, headers});
+        return new Response('export const MENU = 1;', {status: 200, headers});
+      }
       if (path === '/v1/identity/sso/handoff/redeem') {
         redeemHeaders.push(request.headers.get('x-identity-application'));
         if (state.rateLimited) return reply(429, {error: {code: 'AUTH_RATE_LIMITED'}});

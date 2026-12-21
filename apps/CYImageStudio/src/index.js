@@ -4,6 +4,7 @@
 // What the Worker gates (wrangler.template.jsonc lists the same paths in assets.run_worker_first):
 // - `/` and `/index.html`: signed out → redirect to CY Web;
 // - `/api/*`: signed out → 401 JSON;
+// - `/_cyid/ui/account-menu/v1.js`: public same-origin forward of the shared account menu from CYID (src/identity-ui.js);
 // - `/templates/*`: shared base images, badges and default layouts, served only after the session resolves.
 //   CYapps is a public repository, so real company artwork is not in Git: it lives in a private R2 bucket (binding
 //   `TEMPLATE_BUCKET`, read only) under the same key as the path after `/templates/`, e.g. `manifest.json`. A key that
@@ -11,6 +12,7 @@
 //   keeps working before (and after) artwork is uploaded. An uploaded `manifest.json` replaces the bundled one.
 // Everything else under public/ (shell script, styles, icon, release.json) is generic and served directly.
 import {clearProviderSessionCookie, logoutCyid, resolveIdentitySession} from './identity.js';
+import {ACCOUNT_MENU_PUBLIC_PATH, handleAccountMenuRoute} from './identity-ui.js';
 import {SIGNED_OUT_PATH, SSO_CALLBACK_PATH, SSO_START_PATH, errorPage, handleSsoCallback, safeReturnPath, signedOutPage, startSso} from './sso.js';
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -30,6 +32,7 @@ export default {
     const {pathname} = url;
     const method = request.method;
 
+    if (pathname === ACCOUNT_MENU_PUBLIC_PATH) return handleAccountMenuRoute(request, env);
     if (method === 'GET' && pathname === SSO_CALLBACK_PATH) return handleSsoCallback(request, env, url);
     if (method === 'GET' && pathname === SSO_START_PATH) return startSso(env, safeReturnPath(url.searchParams.get('next')));
     if (method === 'GET' && pathname === SIGNED_OUT_PATH) return signedOutPage();

@@ -12,6 +12,8 @@
 </script>
 <script src="/vendor/jszip.min.js" defer>
 </script>
+<script type="module" src="/_cyid/ui/account-menu/v1.js">
+</script>
 <script type="module" src="/app.js">
 </script>
 </head>
@@ -73,25 +75,10 @@
 </button>
 </h1>
 <span class="desc" id="desc">主圖：主標題、最大賣點與四大賣點</span>
-<div class="account">
-<button class="account-trigger" id="account" aria-haspopup="menu" popovertarget="user">
-<span class="avatar" id="avatar">
-</span>
-<span class="account-name">
-<strong id="name">
-</strong>
-<span class="account-role" id="role">
-</span>
-</span>
-<svg viewBox="0 0 24 24" class="account-caret">
-<path d="m6 9 6 6 6-6"/>
-</svg></button>
-<div popover id="user" role="menu" class="popover account-popover">
-<form method="post" action="/api/auth/logout">
-<button role="menuitem" class="danger">登出</button>
-</form>
-</div>
-</div>
+<cy-account-menu id="account-menu" compact="auto">
+<span id="account-fallback-name"></span>
+<form method="post" action="/api/auth/logout" class="account-fallback-logout" id="logout-form"><button type="submit" class="btn">登出</button></form>
+</cy-account-menu>
 </header>
 <div class="editor">
 <section class="panel">

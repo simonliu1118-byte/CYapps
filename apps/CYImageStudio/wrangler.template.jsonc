@@ -21,6 +21,7 @@
       "/",
       "/index.html",
       "/auth/*",
+      "/_cyid/*",
       "/templates/*"
     ]
   },

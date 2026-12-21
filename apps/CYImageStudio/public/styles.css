@@ -32,29 +32,11 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .topbar{height:var(--topbar-h);display:flex;align-items:center;gap:12px;padding:0 var(--gutter);border-bottom:1px solid var(--border);background:var(--surface)}
 .topbar h1{font-size:var(--fs-2xl);font-weight:700}
 .topbar .desc{color:var(--text-muted);font-size:var(--fs-sm)}
-.account{margin-left:auto;position:relative;--accent:#3d63d2}
-.account #account:hover{background:var(--surface)}
-.account #user button:hover{background:var(--surface-muted)}
-.account-trigger { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 3px 10px 3px 4px; color: var(--text); text-align: left; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); }
-.account-trigger:hover { border-color: var(--accent); }
-.avatar { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--border); background: var(--surface-sunken); color: var(--text-muted); font-size: var(--fs-sm); font-weight: 700; }
-.account-trigger strong { font-weight: 600; white-space: nowrap; }
-.account-popover form { margin: 0; }
-.account-popover button { width: 100%; min-height: 40px; padding: 0 10px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--danger); text-align: left; }
-.account-popover button:hover { background: var(--surface-muted); }
-:root { --gold: #7a5600; --gold-soft: #fff6dc; --gold-line: #ebd49a; --copper: #8f4523; --copper-soft: #fbede4; --copper-line: #e5c3ad; }
-
-.account-name { min-width: 0; display: grid; line-height: 1.3; }
-.account-name strong { font-size: var(--fs-md); }
-.account-role { font-size: var(--fs-xs); color: var(--text-muted); }
-.account-role:empty { display: none; }
-.account-caret { width: 14px; height: 14px; color: var(--text-muted); fill: none; stroke: currentColor; stroke-width: 2; }
-.account[data-role="SUPER_ADMIN"] .avatar { background: var(--gold-soft); color: var(--gold); border-color: var(--gold-line); }
-.account[data-role="ADMIN"] .avatar { background: var(--copper-soft); color: var(--copper); border-color: var(--copper-line); }
-.account[data-role="SUPER_ADMIN"] .account-role { color: var(--gold); font-weight: 600; }
-.account[data-role="ADMIN"] .account-role { color: var(--copper); font-weight: 600; }
-.account-popover{width:200px}
 .caret{width:14px;height:14px}
+/* 右上角帳號選單是 CYID 共用元件 <cy-account-menu>，樣式鎖在元件內，這裡只放位置。 */
+cy-account-menu{margin-left:auto}
+cy-account-menu:not(:defined){display:inline-flex;align-items:center;gap:8px;min-height:40px}
+.account-fallback-logout{margin:0}
 .popover{position:absolute;z-index:30;padding:6px;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface);box-shadow:var(--shadow-lg)}
 .popover button{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:0 10px;border:0;border-radius:var(--radius-sm);background:transparent;text-align:left}
 .popover button.hover{background:var(--surface-muted)}
@@ -217,7 +199,7 @@ td img{width:70px}.drop{border:2px dashed var(--border-strong);padding:12px}text
 @media(max-width:1100px){.editor{grid-template-columns:310px minmax(0,1fr)}.app{grid-template-columns:170px minmax(0,1fr)}}
 @media(max-width:820px){
 .app,.editor{display:block;height:auto}.nav{display:none}.nav.open{display:flex;position:fixed;left:0;top:56px;width:235px;z-index:12;box-shadow:var(--shadow-lg)}
-.account-trigger{padding:3px;border-color:transparent}.mobile{display:block}.account-trigger .account-name,.desc,.caret,.account-caret,.vsep,.canvas-foot>span{display:none}#page:after{content:" ▾"}
+.mobile{display:block}.desc,.caret,.vsep,.canvas-foot>span{display:none}#page:after{content:" ▾"}
 .editor{display:flex;flex-direction:column;padding:8px;gap:10px}.canvas-panel{order:-1}
 .stage{order:-1;height:min(94vw,58dvh);flex:none;padding:8px}
 #bar{padding:6px;gap:4px}.btn,.input,.select,.segmented button,.tabs button,.canvas-panel .panel-head .btn,.objbar .btn,.btn.small,.nav-item{min-height:44px}
@@ -241,7 +223,7 @@ td img{width:70px}.drop{border:2px dashed var(--border-strong);padding:12px}text
   #lock{grid-area:1/3}
   #bar .long-label,#download svg,#state{display:none}
   .bgdot{width:22px;height:22px}
-  .select,.check,.account-trigger,#page,.popover button{min-height:44px}
+  .select,.check,#page,.popover button{min-height:44px}
   .opt-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .opt{padding:6px;gap:4px;flex-wrap:wrap}
   .dialog-body>.stack{grid-template-columns:minmax(0,1fr)}
