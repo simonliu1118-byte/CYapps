@@ -78,12 +78,12 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .menu[data-role="ADMIN"] .role { color: var(--copper); font-weight: 600; }
 .caret { color: var(--text-muted); flex: 0 0 auto; }
 .popover {
-  position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; width: 260px; display: grid; padding: 6px;
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; width: max-content; min-width: 100%; max-width: 260px; display: grid; padding: 6px;
   border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-lg);
 }
 .popover > button {
   min-height: 40px; padding: 0 10px; border: 0; border-radius: var(--radius-sm); background: transparent;
-  color: var(--text); font-size: var(--fs-md); text-align: left;
+  color: var(--text); font-size: var(--fs-md); text-align: left; white-space: nowrap;
 }
 .popover > button:hover:not(:disabled) { background: var(--surface-muted); }
 .popover > button.danger { color: var(--danger); }
@@ -155,6 +155,9 @@ export class CyAccountMenu extends HTMLElement {
   close() { this._setOpen(false); }
 
   connectedCallback() {
+    // A host may set `items` before this module is loaded (runtime import): that value is a plain own property that
+    // would hide the accessor. Take it over once (standard custom-element "upgrade property" pattern).
+    if (Object.prototype.hasOwnProperty.call(this, "items")) { const early = this.items; delete this.items; this.items = early; }
     if (!this._built) this._build();
     this._bindMedia();
     document.addEventListener("pointerdown", this._onDocPointer);

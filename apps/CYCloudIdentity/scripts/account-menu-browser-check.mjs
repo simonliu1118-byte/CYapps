@@ -110,6 +110,24 @@ for (const [label, viewport] of [["desktop", { width: 1440, height: 900 }], ["ph
     await page.context().close();
   }
 }
+// A host that imports the module at runtime may set `items` before the element is defined (CY Web V0.34.7 lost its entries).
+await step("items set before the module loads are kept; desktop popover is no wider than needed", async () => {
+  const page = await (await browser.newContext({ viewport: { width: 1440, height: 600 } })).newPage();
+  await page.route(base.replace("demo.html", "blank.html"), (route) => route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: "<!doctype html><html><head></head><body></body></html>" }));
+  await page.goto(base.replace("demo.html", "blank.html"));
+  await page.setContent('<div style="display:flex;justify-content:flex-end;padding:20px"><cy-account-menu id="late" display-name="劉建昌" role="ADMIN"></cy-account-menu></div>');
+  await page.evaluate(() => { document.getElementById("late").items = [{ id: "todos", label: "我的待辦事項" }, { id: "account", label: "我的資料" }]; });
+  await page.addScriptTag({ type: "module", url: base.replace("demo.html", "v1.js") });
+  await page.waitForFunction(() => !!customElements.get("cy-account-menu"));
+  await page.locator("#late").locator("button.trigger").click();
+  const info = await page.locator("#late").evaluate((el) => {
+    const pop = el.shadowRoot.querySelector(".popover"), trigger = el.shadowRoot.querySelector("button.trigger");
+    return { labels: [...pop.querySelectorAll("button")].map((b) => b.textContent.trim()), pop: pop.getBoundingClientRect().width, trigger: trigger.getBoundingClientRect().width };
+  });
+  assert.deepEqual(info.labels, ["我的待辦事項", "我的資料", "登出"]);
+  assert.ok(Math.round(info.pop) === Math.round(info.trigger), `popover ${info.pop} vs trigger ${info.trigger}`);
+  await page.context().close();
+});
 await browser.close(); server.close();
 if (failed) { console.log(`${failed} check(s) failed`); process.exit(1); }
 console.log("all browser checks passed");
