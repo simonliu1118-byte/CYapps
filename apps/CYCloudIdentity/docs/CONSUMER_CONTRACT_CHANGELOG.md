@@ -2,6 +2,10 @@
 
 This changelog tracks consumer-visible CYCloud Identity contract revisions. It is a technical compatibility record, not a fourth permanent-rule layer.
 
+## 1.5.0 — 2026-12-21
+
+CYID Consumer Impact: **BACKWARD_COMPATIBLE**. 新增共用帳號選單 Web Component `<cy-account-menu>`，由 CYID 以公開、免登入、帶 CORS 的 `GET /ui/account-menu/v1.js` 提供（`Cache-Control: public, max-age=300`；大版本入路徑，同路徑只做向下相容新增）。網頁 App 右上角帳號選單應改用此元件而非複製程式碼（consumer standard §22；API 見 CYID `docs/SHARED_ACCOUNT_MENU.md`）。元件只負責畫面，不碰 cookie／token／網路；選單項目與登出屬各 App。Consumer 採用時 CSP `script-src` 須允許 CYID origin。Provider 0.5.0，無 migration。既有欄位與接口不變；未採用的 consumer 不需變更；最低相容版本維持 1.0.0。CY Web 須同步 canonical 鏡像。
+
 ## 1.4.0 — 2026-11-25
 
 CYID Consumer Impact: **BACKWARD_COMPATIBLE**. `POST /v1/identity/session/resolve` 的 `principal` 新增選填 `email`（字串，員工目前已驗證的登入 Email）。**只有 core account portal（CY Web）以自己的 Session 呼叫時才會出現**；其他 App 的回應與 1.3.0 完全相同（沒有 `email` 鍵）；員工沒有已驗證 Email 時也省略該鍵。見 `AUTH_CONTRACT.md` §2、§7。Provider 0.4.3，無 migration。既有欄位與接口不變；未採用的 consumer 不需變更；最低相容版本維持 1.0.0。CY Web 須同步 canonical 鏡像（CY Web 已將 `principal.email` 視為選填字串，長度上限 320）。

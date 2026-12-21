@@ -28,6 +28,7 @@ import {
 import { json, requestIdFrom } from "./http";
 import { enforceLoginRateLimit } from "./rate-limit";
 import { handlePutDirectApplicationAccess, handleRoleAccessSnapshot, handleRegisterWorkspaceApplication } from "./role-admin";
+import { handleUiAsset } from "./ui-assets";
 import { handleGetSecurityPolicy, handleUpdateSecurityPolicy } from "./security-policy";
 import { handleIssueSsoHandoff, handleListSsoApplications, handlePreviewSsoHandoff, handleRedeemSsoHandoff } from "./sso";
 import type { Env } from "./types";
@@ -48,6 +49,11 @@ export default {
     const url = new URL(request.url);
 
     try {
+      if (url.pathname.startsWith("/ui/")) {
+        const asset = handleUiAsset(request, url.pathname);
+        if (asset) return asset;
+      }
+
       if (request.method === "GET" && url.pathname === "/v1/health") {
         return json(env, requestId, 200, { status: "ok", identity: "ready" });
       }

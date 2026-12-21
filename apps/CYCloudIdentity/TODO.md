@@ -2,6 +2,11 @@
 
 > 本文件只記錄 **current implementation status 與下一步**；不是永久規則來源。永久規則讀 `PROJECT_RULES.md`，產品/API/UI contract 讀 `README.md` 所列 active documents。
 
+## 共用帳號選單元件（CYID 0.5.0）— 2026-12-21
+
+- Source **0.5.0 Build 0／consumer contract 1.5.0**（minimum 1.0.0，**BACKWARD_COMPATIBLE**）：`/ui/account-menu/v1.js`（`<cy-account-menu>`）。
+- [ ] PR exact-head CI、合併、部署 CYID 0.5.0；CY Web 同步 canonical 鏡像並改用元件；CYACCweb／CYPriceDesk／CYImageStudio 逐一改用（CSP 加 CYID origin）。
+
 ## 入口顯示登入 Email（CYID 0.4.3）— 2026-11-25
 
 - Source **0.4.3 Build 0／consumer contract 1.4.0**（minimum 1.0.0，**BACKWARD_COMPATIBLE**）：`session/resolve` 的 `principal` 對 core portal（CY Web）多選填 `email`（已驗證登入 Email）；其他 App 回應不變（`AUTH_CONTRACT.md` §7）。另更新 `SSO_PORTAL_DESIGN.md` 第 5 階段為已完成與登入規則。

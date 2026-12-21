@@ -1,6 +1,6 @@
 # CYCloud Identity Consumer Integration Standard
 
-> **Contract version:** `1.4.0`
+> **Contract version:** `1.5.0`
 >
 > **Minimum compatible consumer version:** `1.0.0`
 >
@@ -563,3 +563,14 @@ Contract 1.1.0 新增選用的單一登入：只有 CY Web（core account portal
 - 兌換時重新檢查員工、Workspace、App、Application Access、憑證版本與發碼用的入口 Session；發碼後被停用、撤銷權限、改密碼或登出入口的人換不到 Session。
 - 兌換失敗一律 `SSO_HANDOFF_INVALID`；失敗次數依 App 限制。
 - Audit 記錄發碼與兌換的成功／失敗（App、員工、結果、原因代碼），不記交換碼或 token。
+
+## 22. 共用帳號選單（1.5.0）
+
+右上角帳號選單（頭像＋姓名＋角色＋選單）是所有 CYID consumer 共用的單一元件 `<cy-account-menu>`，由 CYID 在 runtime 提供（`/ui/account-menu/v1.js`），視覺與行為以 CY Web 為標準。完整 API 見 CYID 的 `docs/SHARED_ACCOUNT_MENU.md`。
+
+**相容性：BACKWARD_COMPATIBLE。** 元件是選用接口，未採用的 consumer 不受影響；最低相容版本維持 1.0.0。
+
+- 網頁 App 的右上角帳號選單**必須使用此元件**，不得複製其程式碼或另做一份；元件載入失敗時才退回自己的陽春「姓名＋登出」。
+- 載入方式：`<script type="module" src="https://<CYID origin>/ui/account-menu/v1.js">`；consumer 的 CSP `script-src` 須允許 CYID origin。路徑為大版本，同一路徑只做向下相容的新增。
+- 元件只負責畫面：不讀 cookie／token／storage、不發網路請求。選單項目（`items`）與登出動作屬於各 App；登出仍依 §13，授權仍由各 App server 決定。
+- 事件：`cy-account-select`（`detail.id`）、`cy-account-logout`。主題以繼承的 `--cy-*` CSS 變數與 `theme` 屬性控制。

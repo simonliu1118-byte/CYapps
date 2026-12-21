@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cy-account-menu v1 示範</title>
+<!-- 開發示範頁：需以 HTTP 服務（例如 npx wrangler dev 或任何靜態伺服器）開啟，ES module 無法由 file:// 載入。 -->
+<style>
+  /* 示範用宿主 token（取自 CY Web）；未定義時元件使用相同預設值。 */
+  :root { color-scheme: light; --cy-bg:#f6f6f9; --cy-text:#282a3a; }
+  :root[data-theme="dark"] { color-scheme: dark; --cy-bg:#17171f; --cy-text:#efedf8; }
+  body { margin:0; padding:16px; background:var(--cy-bg); color:var(--cy-text); font:14px/1.55 "Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif; }
+  .bar { display:flex; align-items:center; gap:12px; justify-content:space-between; padding:8px 12px; margin-bottom:12px; border:1px dashed #8884; border-radius:10px; min-height:230px; align-items:flex-start; }
+  .bar b { font-size:12px; opacity:.7; }
+  /* 載入前顯示的 fallback：避免版面跳動 */
+  cy-account-menu:not(:defined) { display:inline-flex; min-height:40px; align-items:center; gap:8px; }
+</style>
+</head>
+<body>
+<div class="bar" data-case="super"><b>SUPER_ADMIN</b>
+  <cy-account-menu id="m-super" display-name="劉建昌" role="SUPER_ADMIN"><span>劉建昌</span> <button type="button">登出</button></cy-account-menu></div>
+<div class="bar" data-case="admin"><b>ADMIN</b>
+  <cy-account-menu id="m-admin" display-name="王小明" role="ADMIN"><span>王小明</span> <button type="button">登出</button></cy-account-menu></div>
+<div class="bar" data-case="user"><b>USER</b>
+  <cy-account-menu id="m-user" display-name="陳美玲" role="USER"><span>陳美玲</span> <button type="button">登出</button></cy-account-menu></div>
+<div class="bar" data-case="compact"><b>compact="auto"（≤820px 只顯示頭像；此例強制 compact）</b>
+  <cy-account-menu id="m-compact" display-name="劉建昌" role="SUPER_ADMIN" compact>
+    <button type="button" slot="appearance" style="width:44px;height:44px;border:0;background:transparent;color:inherit;font-size:20px" aria-label="外觀">◐</button>
+  </cy-account-menu></div>
+<div id="log" aria-live="polite" style="font:12px ui-monospace,monospace;opacity:.8"></div>
+<script type="module">
+  import "./v1.js";
+  const q = new URLSearchParams(location.search);
+  const theme = q.get("theme");
+  if (theme === "light" || theme === "dark") {
+    document.documentElement.dataset.theme = theme;
+    for (const m of document.querySelectorAll("cy-account-menu")) m.setAttribute("theme", theme);
+  }
+  const items = [{ id: "todos", label: "我的待辦事項" }, { id: "account", label: "我的資料" }];
+  for (const m of document.querySelectorAll("cy-account-menu")) m.items = items;
+  document.addEventListener("cy-account-select", (e) => { log.textContent = "select: " + e.detail.id; });
+  document.addEventListener("cy-account-logout", () => { log.textContent = "logout"; });
+  const log = document.getElementById("log");
+</script>
+</body>
+</html>
