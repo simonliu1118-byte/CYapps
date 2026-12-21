@@ -85,12 +85,6 @@
     gap: 6px;
   }
 
-  .current-user {
-    margin-right: auto;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
   .status {
     min-height: 32px;
     display: inline-flex;
@@ -639,19 +633,6 @@
     gap: 7px;
   }
 
-  .current-user {
-    max-width: 220px;
-    padding: 6px 10px;
-    overflow: hidden;
-    border: 1px solid #e7ebf1;
-    border-radius: 999px;
-    background: #f8fafc;
-    color: #526071;
-    font-size: 12px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
   .status {
     position: relative;
     min-height: 30px;
@@ -1158,7 +1139,6 @@
    Desktop-only. Approved income/expense slider and mode colors remain untouched. */
 
 @media (min-width: 1024px) {
-  /* Role identity: subtle medal-inspired cues without changing the account cluster structure. */
 
 
 
@@ -2061,104 +2041,6 @@
     white-space: nowrap;
   }
 
-  .cy-mobile-account-menu-button {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    max-width: 156px;
-    min-height: 34px;
-    padding: 0 9px;
-    border: 1px solid #d7dfe7;
-    border-radius: 8px;
-    background: #fff;
-    color: #39495a;
-    font-size: 12px;
-    font-weight: 600;
-    line-height: 1;
-  }
-
-  .cy-mobile-account-menu-button .cy-mobile-account-name {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .cy-mobile-account-menu-button.role-super-admin {
-    border-color: #ddc789;
-    background: linear-gradient(180deg, #fffdf7, #fff4d6);
-    color: #6d5317;
-  }
-
-  .cy-mobile-account-menu-button.role-admin {
-    border-color: #d7b79e;
-    background: linear-gradient(180deg, #fffaf6, #f7e8dc);
-    color: #70472f;
-  }
-
-  .cy-mobile-account-menu {
-    position: fixed;
-    z-index: 92;
-    top: 58px;
-    right: 8px;
-    width: min(250px, calc(100vw - 16px));
-    overflow: hidden;
-    border: 1px solid #d8e0e7;
-    border-radius: 12px;
-    background: #fff;
-    box-shadow: 0 12px 34px rgba(31, 42, 55, .18);
-  }
-
-  .cy-mobile-account-menu[hidden] {
-    display: none !important;
-  }
-
-  .cy-mobile-account-menu-identity {
-    display: grid;
-    gap: 3px;
-    padding: 12px 13px;
-    border-bottom: 1px solid #e5e9ed;
-  }
-
-  .cy-mobile-account-menu-identity strong {
-    color: #2b3948;
-    font-size: 14px;
-  }
-
-  .cy-mobile-account-menu-identity span {
-    color: #718091;
-    font-size: 12px;
-  }
-
-  .cy-mobile-account-menu.role-super-admin .cy-mobile-account-menu-identity {
-    background: #fff8e8;
-  }
-
-  .cy-mobile-account-menu.role-admin .cy-mobile-account-menu-identity {
-    background: #fbefe6;
-  }
-
-  .cy-mobile-account-menu > button {
-    width: 100%;
-    min-height: 44px;
-    padding: 0 13px;
-    border: 0;
-    border-bottom: 1px solid #edf0f2;
-    border-radius: 0;
-    background: #fff;
-    color: #344252;
-    font-size: 14px;
-    text-align: left;
-  }
-
-  .cy-mobile-account-menu > button:last-child {
-    border-bottom: 0;
-  }
-
-  .cy-mobile-account-menu > button.danger-lite {
-    color: #a34b45;
-  }
-
   /* Bottom task navigation */
   .cy-mobile-main-nav.cy-mobile-bottom-nav {
     position: fixed !important;
@@ -2808,12 +2690,6 @@
     font-size: 17px !important;
   }
 
-  .cy-mobile-account-menu-button {
-    max-width: 126px;
-    padding-inline: 8px;
-    font-size: 11.5px;
-  }
-
   .entry-account-choice-row,
   .entry-grid > label,
   .entry-grid > .date-field,
@@ -2839,8 +2715,6 @@
 
 /* Mobile-only controls must never participate in Tablet/Desktop layout. */
 @media (min-width: 768px) {
-  #mobileAccountMenuButton,
-  #mobileAccountMenu,
   #ledgerMoreButton,
   #ledgerToolsSheet,
   #ledgerToolsBackdrop,
@@ -4209,12 +4083,6 @@
     flex-wrap: nowrap;
   }
 
-  .current-user {
-    min-width: 0;
-    font-size: 12px;
-    white-space: nowrap;
-  }
-
   .status {
     flex: 0 0 auto;
     min-height: 34px;
@@ -4432,11 +4300,6 @@
   .topbar-actions {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto;
-  }
-
-  .current-user {
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
   .status {
@@ -4838,35 +4701,6 @@
   .topbar-actions {
     align-items: center;
     gap: 5px;
-  }
-
-  .current-user {
-    display: grid;
-    gap: 1px;
-    max-width: 240px;
-    padding: 2px 8px;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    color: var(--cy-text);
-    line-height: 1.25;
-  }
-
-  .current-user-main {
-    overflow: hidden;
-    font-size: 12.5px;
-    font-weight: 500;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .current-user-role {
-    overflow: hidden;
-    color: #8a94a3;
-    font-size: 10.5px;
-    font-weight: 400;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .topbar .secondary.compact {
@@ -5416,28 +5250,8 @@
   }
 
   #settingsButton { order: 1; }
-  #currentUser { order: 2; }
-  #logoutButton { order: 3; }
 
-  .current-user {
-    gap: 4px;
-    padding: 1px 3px;
-    line-height: 1.1;
-  }
-
-  .current-user-main {
-    font-size: 12.5px;
-    line-height: 1.15;
-  }
-
-  .current-user-role {
-    margin-top: 1px;
-    font-size: 10.5px;
-    line-height: 1.2;
-  }
-
-  .topbar #settingsButton,
-  .topbar #logoutButton {
+  .topbar #settingsButton {
     min-height: 29px;
     padding: 4px 10px;
     border: 1px solid #e1e6ec;
@@ -5448,8 +5262,7 @@
     font-weight: 500;
   }
 
-  .topbar #settingsButton:hover:not(:disabled),
-  .topbar #logoutButton:hover:not(:disabled) {
+  .topbar #settingsButton:hover:not(:disabled) {
     border-color: #d3dae3;
     background: #eef1f4;
     color: #344054;
@@ -5545,11 +5358,11 @@
   }
 }
 
-/* compact desktop dialog and header account cluster.
+/* compact desktop dialog and header actions.
    Desktop-only. Approved quick-entry mode colors, slider, ledger structure and accounting behavior stay unchanged. */
 
 @media (min-width: 1024px) {
-  /* Header: Settings stays independent; identity + logout read as one account cluster. */
+  /* Header: Settings stays independent; the account menu is the shared CYID component. */
   .topbar-actions {
     display: flex;
     align-items: center;
@@ -5600,7 +5413,7 @@
    Desktop-only. Keeps approved quick-entry colors, slider, ledger behavior and accounting semantics unchanged. */
 
 @media (min-width: 1024px) {
-  /* Header order and account cluster alignment. */
+  /* Header order and alignment. */
   .topbar-actions {
     display: flex;
     align-items: center;
@@ -7039,23 +6852,6 @@
     padding-top: 0 !important;
     padding-bottom: 0 !important;
     line-height: 1 !important;
-  }
-  #currentUser.current-user {
-    display: inline-flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    min-height: var(--account-identity-height, 30px) !important;
-    height: var(--account-identity-height, 30px) !important;
-    padding-top: 0 !important;
-    padding-bottom: 0 !important;
-    line-height: 1 !important;
-    box-sizing: border-box;
-  }
-  #currentUser .current-user-main,
-  #currentUser .current-user-role {
-    display: inline-flex !important;
-    align-items: center !important;
-    line-height: var(--account-identity-line-height, 1) !important;
   }
 
   /* Settings managers use one canonical semantic renderer. */
@@ -9018,13 +8814,6 @@ html[data-tablet-layout]:not([data-tablet-layout=""]) .topbar #settingsButton {
   font-size: 12px !important;
   font-weight: 600 !important;
   line-height: 1 !important;
-}
-.topbar-actions #currentUser.hidden,
-.topbar-actions #logoutButton.hidden { visibility: hidden !important; }
-
-html[data-tablet-layout]:not([data-tablet-layout=""]) .topbar #mobileAccountMenuButton,
-html[data-tablet-layout]:not([data-tablet-layout=""]) .cy-mobile-account-menu {
-  display: none !important;
 }
 
 

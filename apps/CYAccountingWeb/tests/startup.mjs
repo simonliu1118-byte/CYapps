@@ -43,7 +43,7 @@ assert.match(app, /12_000/);
 assert.match(app, /Promise\.race\(\[request, timeout\]\)/);
 assert.match(app, /error\?\.message \|\| '載入失敗，請重新整理後再試。'/);
 assert.match(ledger, /window\.cyaccRefreshLedgerView = loadLedgerOpeningAndRender/);
-assert.match(html, /auth\.js\?rev=cyweb-theme-owner/);
+assert.match(html, /auth\.js\?rev=shared-account-menu/);
 const appAsset = /src="(\/app\.js\?rev=[^"]+)"/.exec(html)?.[1];
 assert.ok(appAsset, 'the current app asset must have a cache revision');
 const deployWorkflow = fs.readFileSync(path.resolve(ROOT, '../../.github/workflows/cyaccountingweb-deploy.yml'), 'utf8');
@@ -54,7 +54,7 @@ assert.doesNotMatch(bootstrapSource, /Promise\.all\(/);
 assert.equal((auth.match(/\/api\/auth\/me/g) || []).length, 1);
 assert.doesNotMatch(features, /\/api\/auth\/me/);
 assert.match(features, /mobileMainNav/);
-assert.match(features, /mobileAccountMenuButton/);
+assert.doesNotMatch(features, /mobileAccountMenuButton/, 'phone account menu is the shared component');
 assert.match(features, /ledgerMoreButton/);
 
 console.log('Deterministic startup checks passed.');
@@ -98,35 +98,41 @@ await assert.rejects(browserContext.window.cyaccSessionPromise, /帳號驗證逾
 assert.equal(bootStatus.textContent, '帳號驗證逾時，請重新整理後再試。');
 assert.equal(classNames.has('cyacc-boot-failed'), true);
 
-// A pending session never reveals a placeholder; only Auth constructs the identity once.
-let resolveUser, identityWrites = 0;
-const identityClasses = new Set(['hidden']);
-const cluster = { dataset: { identityReady: 'false' } };
-const identity = {
-  classList: { contains: name => identityClasses.has(name), add: name => identityClasses.add(name), remove: (...names) => names.forEach(name => identityClasses.delete(name)) },
-  replaceChildren() { identityWrites++; }, append(...children) { this.children = children; }, closest() { return cluster; }
-};
+// A pending session leaves the shared account menu without a name (CSS keeps it hidden); Auth only sets attributes once.
+let resolveUser;
+const menuAttrs = {};
+const menuListeners = {};
+const accountMenu = { setAttribute: (name, value) => { menuAttrs[name] = value; }, addEventListener: (type, fn) => { menuListeners[type] = fn; } };
+const fallbackName = { textContent: '' };
+const fallbackLogout = { disabled: false, addEventListener: (type, fn) => { fallbackLogout[type] = fn; } };
 const listeners = {};
+const logoutCalls = [], redirects2 = [];
 const identityScope = vm.createContext({
-  AbortController, CustomEvent: browserContext.CustomEvent, console, location: { replace() {} },
-  fetch: () => new Promise(resolve => { resolveUser = resolve; }),
+  AbortController, CustomEvent: browserContext.CustomEvent, console, location: { replace: url => redirects2.push(url) },
+  fetch: (url) => url === '/api/auth/logout' ? (logoutCalls.push(url), Promise.resolve({ ok: true })) : new Promise(resolve => { resolveUser = resolve; }),
   document: { readyState: 'loading', body: { dataset: {} }, addEventListener: (type, listener) => { listeners[type] = listener; },
-    querySelector: selector => selector === '#currentUser' ? identity : null, createElement: () => ({}) },
+    querySelector: selector => ({ '#cyAccountMenu': accountMenu, '#cyAccountFallbackName': fallbackName, '#cyAccountFallbackLogout': fallbackLogout })[selector] || null, createElement: () => ({}) },
   window: { setTimeout, clearTimeout, dispatchEvent() {}, matchMedia: () => ({ matches: false }) }
 });
 vm.runInContext(auth, identityScope);
 listeners.DOMContentLoaded();
-assert.equal(identityWrites, 0);
-assert.equal(cluster.dataset.identityReady, 'false');
+assert.equal(menuAttrs['display-name'], undefined);
 await Promise.resolve();
 resolveUser({ ok: true, status: 200, json: async () => ({ ok: true, user: { employeeNo: '0123', name: '測試', role: 'SUPER_ADMIN', canWriteAccounting: true } }) });
 await identityScope.window.cyaccSessionPromise;
 await Promise.resolve();
-assert.equal(identityWrites, 1);
-assert.equal(identity.children[0].textContent, '0123 測試');
-assert.equal(identity.children[1].textContent, '超級管理員');
-assert.equal(cluster.dataset.identityReady, 'true');
-assert.equal(identityClasses.has('hidden'), false);
+assert.equal(menuAttrs['display-name'], '測試');
+assert.equal(menuAttrs.role, 'SUPER_ADMIN');
+assert.equal(fallbackName.textContent, '測試');
+// Both the component event and the fallback button run the App's own logout flow once.
+assert.equal(typeof menuListeners['cy-account-logout'], 'function');
+menuListeners['cy-account-logout']();
+menuListeners['cy-account-logout']();
+await new Promise(resolve => setTimeout(resolve, 10));
+assert.deepEqual(logoutCalls, ['/api/auth/logout']);
+assert.equal(menuAttrs['signing-out'], '');
+assert.equal(fallbackLogout.disabled, true);
+assert.deepEqual(redirects2, ['/auth/sso/signed-out']);
 
 // Expiry navigation uses the provider timestamp and catches revocation on API calls.
 const redirects = [], expiryTimers = [], expiryListeners = {};

@@ -16,7 +16,8 @@
       "/index.html",
       "/login",
       "/login.html",
-      "/auth/*"
+      "/auth/*",
+      "/_cyid/*"
     ]
   },
   "routes": [

@@ -4,6 +4,12 @@
 >
 > 目前文件入口： [README.md](README.md)、[WORK_HANDOFF.md](WORK_HANDOFF.md)、[TODO.md](TODO.md)、[BACKUP_ARCHITECTURE_HANDOFF.md](BACKUP_ARCHITECTURE_HANDOFF.md)。
 
+## V1.2.2 — 2026/12/21（右上角帳號選單改用 CYID 共用元件）
+
+- 桌機、平板與手機的右上角帳號選單改用 CYID 提供的共用元件 `<cy-account-menu>`（`compact="auto"` 在手機只顯示頭像）；顏色、字級與鍵盤行為由元件鎖定，與其他網站一致（超級管理員金、管理員銅、一般使用者灰）。移除 App 自己的桌機選單與手機帳號下拉及其 CSS／JS，沒有保留第二份。選單項目與先前相同（只有「登出」，由元件固定提供）；登出仍走本 App 原流程（呼叫 CYID 登出、清 Cookie、顯示「已登出」頁）。本 App 固定淺色，元件 `theme="light"`。元件載入失敗時退回「姓名＋登出」。
+- Worker 新增公開 `GET`／`HEAD` `/_cyid/ui/account-menu/v1.js`：以 `IDENTITY` service binding 同源轉送到 CYID，只轉送 `If-None-Match`，不帶 Cookie 或任何憑證，回傳 Content-Type、Cache-Control、ETag（含 304）與 `nosniff`；失敗或逾時（約 3 秒）回 502；不存副本、不暴露 CYID 位址。兩份 wrangler 範本的 `run_worker_first` 均加入 `/_cyid/*`。
+- `CYID_CONSUMER_VERSION` 由 1.0.6 升為 1.5.0。無 migration，schema 維持 16。
+
 ## V1.2.1 Build 1 — 2026/12/07（待確認介面返修）
 
 - 摘要旁的「確認」恢復為有外框的小按鈕，使用淡藍底色，與粉色標記分開並保留鍵盤焦點提示。

@@ -120,12 +120,8 @@ assert.match(source, /if \(!isDesktopInteractionWorkspace\(\)\) return;/, 'table
 assert.match(source, /syncTabletPickerOwnership\(orientation\)/, 'tablet orientation owns date and month picker presentation');
 assert.match(css, /data-tablet-layout="landscape"\] \.shell\.cy-split-layout \{[\s\S]*?minmax\(250px, 28%\)/, 'landscape entry rail is reduced another ten percent');
 assert.match(css, /data-tablet-layout\]:not\(\[data-tablet-layout=""\]\) #ledgerMonthDisplay/, 'both tablet orientations reuse the shared mobile month display layer');
-assert.match(source, /accountCluster\.className = 'cy-account-menu'/, 'tablet uses the same account component as CY Web');
-assert.match(read('cyacc-appearance.css'), /\.cy-account-menu\[data-role="SUPER_ADMIN"\] \.cy-account-avatar/, 'super admin avatar uses canonical gold theme token');
-assert.match(read('cyacc-appearance.css'), /\.cy-account-menu\[data-role="ADMIN"\] \.cy-account-avatar/, 'admin avatar uses canonical copper theme token');
-assert.match(css, /data-tablet-layout\]:not\(\[data-tablet-layout=""\]\) \.topbar #mobileAccountMenuButton,[\s\S]*?cy-mobile-account-menu[\s\S]*?display:\s*none !important/, 'tablet does not reuse the phone dropdown account owner');
-assert.doesNotMatch(css, /cy-account-cluster/, 'legacy tablet cluster CSS is retired');
-assert.doesNotMatch(css, /data-tablet-layout[^\n]*#mobileAccountMenuButton[^\{]*\{[^\}]*display:\s*(?:block|flex|inline-flex) !important/, 'tablet must never show the phone account trigger');
+assert.doesNotMatch(source, /accountCluster|cy-account-menu|mobileAccountMenu/, 'tablet uses the shared CYID account menu, not an app-local one');
+assert.doesNotMatch(css, /cy-account-cluster|mobileAccountMenuButton|cy-mobile-account-menu/, 'legacy account menu CSS is retired');
 assert.match(css, /data-tablet-layout="portrait"[\s\S]*?\.cy-entry-rail \.entry-card \{[\s\S]*?grid-template-columns:\s*46px minmax\(0, 1fr\)/, 'portrait entry rail reserves a slimmer left mode switch column');
 assert.match(css, /data-tablet-layout="portrait"[\s\S]*?\.entry-kind-switch \{[\s\S]*?grid-template-columns:\s*1fr[\s\S]*?grid-template-rows:\s*repeat\(2, minmax\(0, 1fr\)\)/, 'income and expense are a vertical two-segment switch');
 assert.match(css, /data-tablet-layout="portrait"[\s\S]*?\.entry-grid \{[\s\S]*?grid-template-columns:\s*repeat\(12,[\s\S]*?grid-template-rows:\s*repeat\(3, 40px\)/, 'portrait entry form uses three equal compact rows');

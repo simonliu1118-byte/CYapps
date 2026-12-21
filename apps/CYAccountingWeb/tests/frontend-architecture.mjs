@@ -24,7 +24,12 @@ const adaptiveCss = read('public/adaptive-ui.css');
 const accountingUiCss = read('public/accounting-ui.css');
 const bootStyles = [...html.matchAll(/<link\b[^>]*href="\/([^"?]+)(?:\?[^" ]*)?"[^>]*>/g)]
   .map(match => match[1]).filter(name => name.endsWith('.css')).map(name => read('public/' + name)).join('\n');
-assert.match(bootStyles, /\.cy-account-menu:not\(\[data-identity-ready="true"\]\)[^{]*\{[^}]*visibility:\s*hidden/, 'pending identity must be hidden by the canonical account stylesheet loaded at startup');
+assert.match(bootStyles, /cy-account-menu:not\(\[display-name\]\)[^{]*\{[^}]*visibility:\s*hidden/, 'the shared account menu stays hidden until the session names the person');
+assert.match(html, /<cy-account-menu id="cyAccountMenu" compact="auto" theme="light">/, 'one shared account menu element, phone-compact by the component, light-only like this App');
+assert.match(html, /<script type="module" src="\/_cyid\/ui\/account-menu\/v1\.js"><\/script>/, 'component module loads once from the same-origin forward');
+assert.equal((html.match(/<cy-account-menu\b/g) || []).length, 1, 'no second account menu');
+assert.doesNotMatch(html, /id="currentUser"|id="logoutButton"/, 'old account controls are retired');
+assert.doesNotMatch(bootStyles + read('public/adaptive-ui.js'), /cy-mobile-account-menu|mobileAccountMenu|cy-account-(trigger|popover|avatar)|current-user|#logoutButton/, 'no app-local copy of the account menu remains');
 
 const accountingTools = read('src/accounting-tools.js');
 const coreApi = read('src/index.js');
