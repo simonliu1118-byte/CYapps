@@ -16,6 +16,7 @@ CYCloud Identity（CYID）是志遠 Cloud App 共用的 Identity authority，負
 6. `docs/ROLE_AND_ACCESS_MODEL.md` — Workspace Role、Identity Admin、Application Access 與 lifecycle product contract。
 7. `docs/AUTH_CONTRACT.md` — provider login/session/first-login/Email verification API contract。
 8. `docs/UI_ACCESS.md` — account-management UI terminology、visible actions 與權限矩陣。
+   - `docs/SHARED_ACCOUNT_MENU.md` — 共用帳號選單 `<cy-account-menu>` 的 API、CSP、版本政策（consumer 義務摘要在 standard §22）。
 9. `docs/ARCHITECTURE.md` — technical architecture、data/runtime ownership 與 migration boundary。
 10. `docs/OTP_SECURITY.md` — OTP/security-policy contract。
 11. `docs/EMAIL_OTP_BOOTSTRAP.md` — first Workspace bootstrap 專用流程。
@@ -42,6 +43,10 @@ Implementation review evidence: `docs/COMPATIBILITY_REVIEW.md` records obsolete 
 ## Cost mode
 
 架構以可用免費額度為預設，不自動啟用付費方案。實際 quota、deployment state 與 rollout gate 只記錄在 `TODO.md`／deployment docs。
+
+### 0.5.0 共用帳號選單元件
+
+新增公開、免登入的 `GET /ui/account-menu/v1.js`：framework-free Web Component `<cy-account-menu>`，所有 CYID consumer 右上角帳號選單共用（以 CY Web 為標準）。元件不碰 cookie／token／網路；選單項目與登出屬各 App。API、CSP 與版本政策見 `docs/SHARED_ACCOUNT_MENU.md`；consumer contract 1.5.0（向下相容，最低 1.0.0）。
 
 ### 0.4.3 入口顯示登入 Email
 
