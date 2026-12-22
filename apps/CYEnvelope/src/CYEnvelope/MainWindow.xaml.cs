@@ -58,6 +58,8 @@ public partial class MainWindow : Window
         RebuildOptions();
         ApplyEntryMode();
         Refresh();
+        InitCloud();
+        StartUpdateChecks(appRoot, version);
     }
 
     // A damaged database is never opened or overwritten: offer the newest daily backup instead.
@@ -342,7 +344,7 @@ public partial class MainWindow : Window
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         base.OnPreviewKeyDown(e);
-        if (Keyboard.Modifiers != ModifierKeys.Control) return;
+        if (_locked || Keyboard.Modifiers != ModifierKeys.Control) return;
         if (e.Key == Key.P) { PrintClick(this, new RoutedEventArgs()); e.Handled = true; }
         else if (e.Key == Key.R && ReprintButton.IsEnabled) { ReprintLast(); e.Handled = true; }
     }
@@ -419,12 +421,13 @@ public partial class MainWindow : Window
 
     private void PrintClick(object sender, RoutedEventArgs e)
     {
+        if (!EnsureSignedIn()) return;
         UpdatePostalFromAddress();
         FormatPhone();
         var data = CurrentData();
         if (data.Recipient.Length == 0 || data.Address.Length == 0)
         {
-            MessageBox.Show(this, "請輸入收件人及地址。", "資料不足", MessageBoxButton.OK, MessageBoxImage.Information);
+            Notifier(this, "資料不足", "請輸入收件人及地址。");
             return;
         }
         // A three-digit postal code is required: without one nothing is saved or printed.
@@ -646,9 +649,10 @@ public partial class MainWindow : Window
     }
     private void SettingsClick(object sender, RoutedEventArgs e)
     {
-        var dialog = new SettingsWindow(_settings) { Owner = this };
+        var dialog = new SettingsWindow(_settings, _session?.Principal.CanAdminister == true) { Owner = this };
         if (dialog.ShowDialog() != true) return;
         _repository.SaveSettings(_settings);
+        if (dialog.RebindRequested) { RequestRebind(); return; }
         ApplyEntryMode();
         Refresh();
     }

@@ -18,6 +18,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  cloud-worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/CYEnvelope/cloud
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Install Worker development dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Type-check Worker
+        run: npm run check
+      - name: Run Worker tests
+        run: npm test
+
   windows-x64:
     runs-on: windows-latest
     timeout-minutes: 25

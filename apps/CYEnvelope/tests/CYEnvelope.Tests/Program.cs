@@ -1,5 +1,6 @@
 using CYEnvelope;
 using System.IO;
+using System.Net.Http;
 
 static void Check(bool condition, string message)
 {
@@ -203,4 +204,114 @@ finally
 {
     try { Directory.Delete(Path.GetDirectoryName(Path.GetDirectoryName(path)!)!, true); } catch (IOException) { }
 }
+// Cloud sign-in client against a scripted server (no network).
+{
+    Check(CloudUrl.TryNormalize(" https://env.example.workers.dev/ ", out var normalizedUrl) && normalizedUrl == "https://env.example.workers.dev", "cloud URL is trimmed and loses its trailing slash");
+    Check(!CloudUrl.TryNormalize("http://env.example.com", out _), "plain http to a remote host is refused");
+    Check(CloudUrl.TryNormalize("http://localhost:8787", out _), "plain http is allowed for a Worker on this computer");
+    Check(!CloudUrl.TryNormalize("https://user:pw@env.example.com", out _) && !CloudUrl.TryNormalize("https://env.example.com/?a=1", out _) && !CloudUrl.TryNormalize("not a url", out _),
+        "credentials, query strings and non-URLs are refused");
+
+    var seen = new List<(string Method, string Path, string? Auth, string Body)>();
+    HttpCloudClient Client(Func<string, HttpResponseMessage> reply) => new("https://env.example.com", new HttpClient(new FakeHandler(async request =>
+    {
+        seen.Add((request.Method.Method, request.RequestUri!.AbsolutePath, request.Headers.Authorization?.ToString(), request.Content is null ? "" : await request.Content.ReadAsStringAsync()));
+        return reply(request.RequestUri.AbsolutePath);
+    })));
+    HttpResponseMessage Json(System.Net.HttpStatusCode code, string body, int? retryAfter = null)
+    {
+        var response = new HttpResponseMessage(code) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+        if (retryAfter is { } seconds) response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(seconds));
+        return response;
+    }
+    const string principalJson = "{\"employeeNo\":\"0007\",\"displayName\":\"王小明\",\"workspaceRole\":\"ADMIN\",\"canAdminister\":true,\"isSuperAdmin\":false}";
+    var token = "cyid_" + new string('a', 64);
+
+    var login = await Client(_ => Json(System.Net.HttpStatusCode.OK,
+        $"{{\"ok\":true,\"principal\":{principalJson},\"session\":{{\"token\":\"{token}\",\"expiresAt\":\"2026-12-22T00:00:00Z\"}}}}")).LoginAsync("0007", "p@ss\"word");
+    Check(login.Succeeded && login.Value!.Token == token && login.Value.Principal.DisplayName == "王小明" && login.Value.Principal.CanAdminister
+          && login.Value.Principal.RoleLabel == "管理員" && login.Value.ExpiresAt == DateTimeOffset.Parse("2026-12-22T00:00:00Z"), "login result is read from the Worker answer");
+    Check(seen[0].Method == "POST" && seen[0].Path == "/v1/auth/login" && seen[0].Auth is null &&
+          System.Text.Json.JsonDocument.Parse(seen[0].Body).RootElement.GetProperty("password").GetString() == "p@ss\"word", "login posts the employee number and password as JSON");
+
+    foreach (var (status, code, expected) in new[]
+    {
+        (System.Net.HttpStatusCode.Unauthorized, "LOGIN_FAILED", CloudFailure.LoginFailed),
+        (System.Net.HttpStatusCode.Forbidden, "ACCESS_DENIED", CloudFailure.AccessDenied),
+        (System.Net.HttpStatusCode.Forbidden, "FIRST_LOGIN_REQUIRED", CloudFailure.FirstLoginRequired),
+        (System.Net.HttpStatusCode.BadRequest, "INVALID_LOGIN_REQUEST", CloudFailure.InvalidInput),
+        (System.Net.HttpStatusCode.ServiceUnavailable, "IDENTITY_UNAVAILABLE", CloudFailure.Unavailable),
+        (System.Net.HttpStatusCode.BadGateway, "IDENTITY_UNAVAILABLE", CloudFailure.Unavailable)
+    })
+    {
+        var failed = await Client(_ => Json(status, $"{{\"ok\":false,\"error\":{{\"code\":\"{code}\",\"message\":\"provider text\"}}}}")).LoginAsync("0007", "p");
+        Check(!failed.Succeeded && failed.Failure == expected, $"login {code} maps to {expected}, got {failed.Failure}");
+        Check(!CloudMessages.For(failed.Failure).Contains("provider text") && CloudMessages.For(failed.Failure).Length > 0, $"{expected} has its own message");
+    }
+    var limited = await Client(_ => Json((System.Net.HttpStatusCode)429, "{\"ok\":false,\"error\":{\"code\":\"LOGIN_RATE_LIMITED\"}}", 30)).LoginAsync("0007", "p");
+    Check(limited.Failure == CloudFailure.RateLimited && limited.RetryAfterSeconds == 30 && CloudMessages.For(limited.Failure, 30).Contains("30"), "rate limit keeps the wait time");
+    var html = await Client(_ => new HttpResponseMessage(System.Net.HttpStatusCode.BadGateway) { Content = new StringContent("<html>") }).LoginAsync("0007", "p");
+    Check(html.Failure == CloudFailure.Unavailable, "a non-JSON 5xx page is an outage");
+    var odd = await Client(_ => Json(System.Net.HttpStatusCode.OK, "{\"ok\":true,\"principal\":{\"workspaceRole\":\"ROOT\"}}")).LoginAsync("0007", "p");
+    Check(odd.Failure == CloudFailure.InvalidResponse, "an unknown role or missing session is not trusted");
+    var offline = await new HttpCloudClient("https://env.example.com", new HttpClient(new FakeHandler(_ => throw new HttpRequestException("no network")))).LoginAsync("0007", "p");
+    Check(offline.Failure == CloudFailure.Unavailable && CloudMessages.For(offline.Failure).Contains("離線"), "no network is reported as unavailable (offline lock)");
+
+    seen.Clear();
+    var resolved = await Client(_ => Json(System.Net.HttpStatusCode.OK, $"{{\"ok\":true,\"principal\":{principalJson},\"session\":{{\"expiresAt\":\"x\"}}}}")).ResolveAsync(token);
+    Check(resolved.Succeeded && resolved.Value!.WorkspaceRole == "ADMIN" && seen[0].Method == "GET" && seen[0].Path == "/v1/session" && seen[0].Auth == $"Bearer {token}",
+        "session check sends the bearer token and reads the principal");
+    var revoked = await Client(_ => Json(System.Net.HttpStatusCode.Unauthorized, "{\"ok\":false,\"error\":{\"code\":\"AUTH_INVALID\"}}")).ResolveAsync(token);
+    Check(revoked.Failure == CloudFailure.SessionInvalid, "a revoked session is SessionInvalid, not an outage");
+    seen.Clear();
+    Check(await Client(_ => Json(System.Net.HttpStatusCode.OK, "{\"ok\":true,\"loggedOut\":true}")).LogoutAsync(token) && seen[0].Path == "/v1/auth/logout" && seen[0].Auth == $"Bearer {token}",
+        "logout revokes the session at the Worker");
+    var required = await Client(_ => Json(System.Net.HttpStatusCode.Unauthorized, "{\"ok\":false,\"error\":{\"code\":\"AUTH_REQUIRED\"}}")).ResolveAsync(token);
+    Check(required.Failure == CloudFailure.SessionInvalid, "AUTH_REQUIRED means sign in again");
+    var health = await Client(_ => Json(System.Net.HttpStatusCode.OK, "{\"ok\":true,\"service\":\"cyenvelope-cloud\",\"identityConfigured\":true,\"accountPortalUrl\":\"https://admin.example.com\"}")).HealthAsync();
+    Check(health.Succeeded && health.Value!.IsCyEnvelope && health.Value.IdentityConfigured && health.Value.AccountPortalUrl == "https://admin.example.com/",
+        "health identifies a CYEnvelope cloud and its account portal");
+    var stranger = await Client(_ => Json(System.Net.HttpStatusCode.OK, "{\"ok\":true,\"service\":\"something-else\",\"accountPortalUrl\":\"http://plain.example.com\"}")).HealthAsync();
+    Check(stranger.Succeeded && !stranger.Value!.IsCyEnvelope && !stranger.Value.IdentityConfigured && stranger.Value.AccountPortalUrl is null,
+        "another service is not taken for CYEnvelope, and a plain-http portal is ignored");
+    Check(CloudInput.PasswordLengthOk("12345678") && CloudInput.PasswordLengthOk("志遠企業管理系統") && !CloudInput.PasswordLengthOk("1234567")
+          && !CloudInput.PasswordLengthOk(new string('x', 17)) && CloudInput.PasswordLengthOk("😀😀😀😀😀😀😀😀"), "password length counts Unicode characters (8-16)");
+    Check(CloudInput.EmployeeNoOk("0007") && !CloudInput.EmployeeNoOk("７７７７") && !CloudInput.EmployeeNoOk("12345"), "employee number is 4 ASCII digits");
+    var role = new CloudPrincipal("0001", "A", "SUPER_ADMIN", true, true);
+    Check(role.RoleLabel == "超級管理員" && new CloudPrincipal("0002", "B", "USER", false, false).RoleLabel == "使用者", "role labels");
+}
+// Automatic update: which GitHub Release counts (no network).
+{
+    const string repo = "https://github.com/simonliu1118-byte/CYapps/releases/download/";
+    string Release(string tag, bool draft = false, bool pre = false, string? zip = null, bool checksum = true, string? host = null)
+    {
+        var version = tag.Replace("cyenvelope-v", "");
+        var name = zip ?? $"CYEnvelope_V{version}_Windows_x64.zip";
+        var assets = $"{{\"name\":\"{name}\",\"browser_download_url\":\"{host ?? repo}{tag}/{name}\"}}" +
+            (checksum ? $",{{\"name\":\"{name}.sha256\",\"browser_download_url\":\"{host ?? repo}{tag}/{name}.sha256\"}}" : "");
+        return $"{{\"tag_name\":\"{tag}\",\"draft\":{draft.ToString().ToLowerInvariant()},\"prerelease\":{pre.ToString().ToLowerInvariant()},\"assets\":[{assets}]}}";
+    }
+    var current = new Version(0, 3, 1);
+    var list = "[" + string.Join(",", Release("cyenvelope-v0.3.2"), Release("cyenvelope-v0.4.0"), Release("cyenvelope-v0.5.0", draft: true),
+        Release("cyenvelope-v0.6.0", pre: true), Release("cyinvoice-v9.9.9"), Release("cyenvelope-v0.7.0", checksum: false),
+        Release("cyenvelope-v0.8.0", host: "https://example.com/"), Release("cyenvelope-v0.3.0")) + "]";
+    var offer = UpdateCheck.Newest(list, current);
+    Check(offer?.Version == new Version(0, 4, 0) && offer.ZipName == "CYEnvelope_V0.4.0_Windows_x64.zip" && offer.Tag == "cyenvelope-v0.4.0",
+        $"newest formal release with zip and checksum from this repository wins, got {offer?.Version}");
+    Check(UpdateCheck.Newest("[" + Release("cyenvelope-v0.3.1") + "]", current) is null, "the same version is not an update (a Build waits for a higher X.Y.Z)");
+    Check(UpdateCheck.Newest("{}", current) is null, "an unexpected answer is no update");
+    Check(UpdateCheck.ExpectedSha256(new string('A', 64) + "  CYEnvelope_V0.4.0_Windows_x64.zip\n", "CYEnvelope_V0.4.0_Windows_x64.zip") == new string('a', 64)
+          && UpdateCheck.ExpectedSha256(new string('a', 64) + " *other.zip", "CYEnvelope_V0.4.0_Windows_x64.zip") is null
+          && UpdateCheck.ExpectedSha256("short  CYEnvelope_V0.4.0_Windows_x64.zip", "CYEnvelope_V0.4.0_Windows_x64.zip") is null, "checksum file is read for the right zip only");
+    Check(UpdateCheck.ParseVersion("0.3.1\n") == current && UpdateCheck.ParseVersion("0.3") is null, "VERSION parses as X.Y.Z");
+    var done = UpdateOutcome.Parse("\uFEFFok\r\n0.4.0\r\n\r\n");
+    var failed = UpdateOutcome.Parse("failed\n0.4.0\n複製失敗\n已還原");
+    Check(done is { Ok: true, Version: "0.4.0" } && failed is { Ok: false, Detail: "複製失敗 已還原" } && UpdateOutcome.Parse("maybe\n0.4.0") is null,
+        "update outcome file is read back");
+}
 Console.WriteLine("CYEnvelope core checks passed.");
+
+sealed class FakeHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> reply) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel) => reply(request);
+}

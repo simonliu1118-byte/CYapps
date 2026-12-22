@@ -4,8 +4,14 @@
         WindowStartupLocation="CenterScreen" Icon="/CYEnvelope;component/ENV.ico"
         Background="#F8FAFC" Foreground="#1F2937" FontFamily="Microsoft JhengHei UI, Microsoft JhengHei, Segoe UI" FontSize="14"
         UseLayoutRounding="True" SnapsToDevicePixels="True">
+  <Grid Background="#F8FAFC">
   <DockPanel>
     <Border KeyboardNavigation.TabIndex="30" DockPanel.Dock="Top" Background="White" BorderBrush="#E5E8EC" BorderThickness="0,0,0,1" Padding="20,12">
+      <DockPanel>
+      <StackPanel x:Name="AccountPanel" DockPanel.Dock="Right" Orientation="Horizontal" Visibility="Collapsed">
+        <TextBlock x:Name="AccountText" VerticalAlignment="Center" Margin="0,0,12,0" Foreground="#667085"/>
+        <Button x:Name="LogoutButton" Content="登出" Style="{StaticResource ToolbarButton}" Click="LogoutClick"/>
+      </StackPanel>
       <StackPanel Orientation="Horizontal">
         <Button Content="聯絡人資料" Style="{StaticResource ToolbarButton}" Click="ContactsClick"/>
         <Button Content="列印設定" Style="{StaticResource ToolbarButton}" Click="PrinterClick"/>
@@ -14,10 +20,24 @@
         <Button Content="方框文字" Style="{StaticResource ToolbarButton}" Click="FrameClick"/>
         <Button Content="設定" Style="{StaticResource ToolbarButton}" Click="SettingsClick"/>
       </StackPanel>
+      </DockPanel>
+    </Border>
+    <!-- Automatic update in progress / done / failed (same behaviour as the other CY desktop programs). -->
+    <Border x:Name="UpdateBanner" DockPanel.Dock="Top" Visibility="Collapsed" Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="0,0,0,1" Padding="20,8">
+      <DockPanel>
+        <Button x:Name="UpdateBannerClose" DockPanel.Dock="Right" Content="✕" Padding="8,2" MinWidth="0" Click="UpdateBannerCloseClick" ToolTip="關閉提示" IsTabStop="False"/>
+        <ProgressBar x:Name="UpdateBannerProgress" DockPanel.Dock="Left" IsIndeterminate="True" Width="56" Height="4" Margin="0,0,12,0" VerticalAlignment="Center"/>
+        <TextBlock x:Name="UpdateBannerText" VerticalAlignment="Center" TextWrapping="Wrap"/>
+      </DockPanel>
     </Border>
     <Border KeyboardNavigation.TabIndex="20" DockPanel.Dock="Bottom" Background="White" BorderBrush="#E5E8EC" BorderThickness="0,1,0,0" Padding="20,12">
       <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <TextBlock x:Name="StatusText" Style="{StaticResource SecondaryText}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,16,0" Text="請核對收件資料，再列印至預印信封。"/>
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,14,0" FontSize="13">
+            <Hyperlink x:Name="CheckUpdateLink" Click="CheckUpdateClick" Foreground="#2563EB" TextDecorations="{x:Null}" ToolTip="立即檢查是否有新版">檢查更新</Hyperlink>
+          </TextBlock>
+          <TextBlock x:Name="StatusText" Style="{StaticResource SecondaryText}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,16,0" Text="請核對收件資料，再列印至預印信封。"/>
+        </DockPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal">
           <Button x:Name="ReprintButton" Content="重印上一筆" MinWidth="104" Margin="0,0,8,0" IsEnabled="False" Click="ReprintClick"
                   ToolTip="帶回剛才列印的資料；仍需自己按「列印信封」（Ctrl+R）"/>
@@ -100,4 +120,48 @@
       </DockPanel>
     </Grid>
   </DockPanel>
+  <!-- Sign-in page (CY ID is required): laid out like the CY Web sign-in card, drawn with the desktop
+       controls and theme. Nothing of the customer database is shown until signed in; also shown again
+       when the session is lost (offline lock). -->
+  <Grid x:Name="SignInPage" Visibility="Collapsed" Background="#F5F6F8">
+    <Border Width="400" HorizontalAlignment="Center" VerticalAlignment="Center" Background="White"
+            BorderBrush="#E2E4E9" BorderThickness="1" CornerRadius="2" Padding="32,28,32,24">
+      <StackPanel>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,22">
+          <Border Width="40" Height="40" CornerRadius="2" Background="#2563EB">
+            <TextBlock Text="CY" Foreground="White" FontWeight="Bold" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <TextBlock Text="CYEnvelope 信封套印" FontSize="20" VerticalAlignment="Center" Margin="12,0,0,0"/>
+        </StackPanel>
+        <TextBlock x:Name="SignInNotice" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#92400E" Background="#FEF3C7"
+                   Padding="10,8" Margin="0,0,0,16"/>
+        <StackPanel x:Name="BindPanel" Visibility="Collapsed">
+          <TextBlock Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,0,0,14"
+                     Text="這台電腦尚未連線到雲端。請輸入管理員提供的 CYEnvelope 雲端服務網址。"/>
+          <TextBlock Style="{StaticResource FieldLabel}" Foreground="#667085"><Run Text="雲端服務網址"/><Run Text="＊" Foreground="#B43737"/></TextBlock>
+          <TextBox x:Name="BindUrl" MinHeight="38" AutomationProperties.Name="雲端服務網址" ToolTip="https://…"/>
+          <TextBlock x:Name="BindError" Foreground="#B43737" TextWrapping="Wrap" MinHeight="22" Margin="0,8,0,8"/>
+          <Button x:Name="BindButton" Content="連線" MinHeight="40" Style="{StaticResource PrimaryButton}" Click="BindClick"/>
+          <Button x:Name="BindCancel" Content="取消，使用原本的網址" MinHeight="34" Margin="0,8,0,0" Visibility="Collapsed" Click="BindCancelClick"/>
+        </StackPanel>
+        <StackPanel x:Name="LoginPanel">
+          <TextBlock Style="{StaticResource FieldLabel}" Foreground="#667085"><Run Text="員工編號"/><Run Text="＊" Foreground="#B43737"/></TextBlock>
+          <TextBox x:Name="LoginEmployee" MinHeight="38" MaxLength="4" Margin="0,0,0,14" KeyDown="LoginEmployeeKeyDown"
+                   InputScope="Number" AutomationProperties.Name="員工編號"/>
+          <TextBlock Style="{StaticResource FieldLabel}" Foreground="#667085"><Run Text="密碼"/><Run Text="＊" Foreground="#B43737"/></TextBlock>
+          <PasswordBox x:Name="LoginPassword" MinHeight="38" MaxLength="16" AutomationProperties.Name="密碼"/>
+          <Grid Margin="0,12,0,0">
+            <CheckBox x:Name="RememberEmployee" Content="記住員工編號" Foreground="#667085"/>
+            <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center">
+              <Hyperlink x:Name="ForgotLink" Click="ForgotPasswordClick" Foreground="#2563EB" TextDecorations="{x:Null}">忘記密碼？</Hyperlink>
+            </TextBlock>
+          </Grid>
+          <TextBlock x:Name="LoginError" Foreground="#B43737" TextWrapping="Wrap" MinHeight="22" Margin="0,10,0,8"/>
+          <Button x:Name="LoginButton" Content="登入" MinHeight="40" Style="{StaticResource PrimaryButton}" Click="LoginClick"/>
+          <TextBlock x:Name="LoginEndpoint" Style="{StaticResource SecondaryText}" HorizontalAlignment="Center" Margin="0,14,0,0"/>
+        </StackPanel>
+      </StackPanel>
+    </Border>
+  </Grid>
+  </Grid>
 </Window>

@@ -29,7 +29,44 @@ internal static class Program
             contact.Addresses.Add(new() { Label = "公司", Value = "高雄市新興區範例路一號", PostalCode = "800" });
             contact.Phones.Add(new() { Number = "0912-345-678", Note = "範例資料" });
             contact.LastDeliveryIds.Add("delivery-1"); repository.SaveContact(contact);
+            // CY ID is required: a fake cloud stands in for the Worker, and nothing reaches GitHub.
+            MainWindow.AutoUpdateEnabled = false;
+            var opened = new List<string>();
+            MainWindow.OpenBrowser = url => opened.Add(url);
+            var fake = new FakeCloud();
+            MainWindow.CloudClientFactory = _ => fake;
+            var staff = new CloudPrincipal("0007", "王小明", "USER", false, false);
+            CloudSession SessionFor(CloudPrincipal p, char mark = 'b') => new(p, "token-" + new string(mark, 32), DateTimeOffset.UtcNow.AddHours(8));
+            fake.LoginResult = CloudResult<CloudSession>.Ok(SessionFor(staff));
+            fake.Resolved = CloudResult<CloudPrincipal>.Ok(staff);
             var main = new MainWindow(); main.Show(); Flush();
+            var bindPanel = (FrameworkElement)main.FindName("BindPanel"); var loginPanel = (FrameworkElement)main.FindName("LoginPanel");
+            var bindUrl = (TextBox)main.FindName("BindUrl"); var bindError = (TextBlock)main.FindName("BindError");
+            Assert(main.IsLocked && ((FrameworkElement)main.FindName("SignInPage")).Visibility == Visibility.Visible && bindPanel.Visibility == Visibility.Visible,
+                "First start: the computer must be bound to the cloud before anything is shown (no local mode)");
+            Capture(main, "00-bind");
+            bindUrl.Text = "http://plain.example.com";
+            Assert(!main.BindAsync().GetAwaiter().GetResult() && bindError.Text.Contains("https") && fake.HealthCalls == 0, "Binding refuses a non-https address on the spot");
+            bindUrl.Text = "https://other.example.com"; fake.Health = CloudResult<CloudHealth>.Ok(new(false, false, null));
+            Assert(!main.BindAsync().GetAwaiter().GetResult() && bindError.Text.Contains("不是 CYEnvelope"), "Binding refuses an address that is not a CYEnvelope cloud");
+            fake.Health = CloudResult<CloudHealth>.Ok(new(true, false, null));
+            Assert(!main.BindAsync().GetAwaiter().GetResult() && bindError.Text.Contains("CY ID"), "Binding refuses a cloud without CY ID set up");
+            fake.Health = CloudResult<CloudHealth>.Fail(CloudFailure.Unavailable);
+            Assert(!main.BindAsync().GetAwaiter().GetResult() && bindError.Text.Contains("連不到"), "Binding reports an unreachable address");
+            Capture(main, "00a-bind-error");
+            fake.Health = CloudResult<CloudHealth>.Ok(new(true, true, "https://admin.example.com/"));
+            bindUrl.Text = " https://env.example.com/ ";
+            Assert(main.BindAsync().GetAwaiter().GetResult() && loginPanel.Visibility == Visibility.Visible && repository.Settings().CloudUrl == "https://env.example.com",
+                "A CYEnvelope cloud with CY ID binds the computer and shows the sign-in card");
+            Flush(); Capture(main, "00b-sign-in");
+            void SignIn(MainWindow window, string employeeNo = "0007", string password = "password1")
+            {
+                ((TextBox)window.FindName("LoginEmployee")).Text = employeeNo;
+                ((PasswordBox)window.FindName("LoginPassword")).Password = password;
+                window.SignInAsync().GetAwaiter().GetResult(); Flush();
+            }
+            SignIn(main);
+            Assert(!main.IsLocked && fake.LastPassword == "password1", "Signing in unlocks the main window");
             Capture(main, "01-main-empty");
             var previewLayer = (Canvas)main.FindName("DirectLayer");
             var rows = previewLayer.Children.OfType<Button>().Where(b => b.Tag is string id && id.StartsWith("delivery-")).ToList();
@@ -196,6 +233,99 @@ internal static class Program
             Assert(editor.FontSize * scale >= 13.9 && editor.ActualHeight * scale >= 33.9, "Direct editor remains readable at fitted preview scale");
             Capture(main, "09-direct-edit");
             main.Close();
+            // Sign-in page, offline lock and sign-out on a fresh start of the bound computer.
+            {
+                var cloudMain = new MainWindow(); cloudMain.Show(); Flush();
+                var employee = (TextBox)cloudMain.FindName("LoginEmployee"); var password = (PasswordBox)cloudMain.FindName("LoginPassword");
+                var error = (TextBlock)cloudMain.FindName("LoginError"); var notice = (TextBlock)cloudMain.FindName("SignInNotice");
+                Assert(cloudMain.IsLocked && ((FrameworkElement)cloudMain.FindName("LoginPanel")).Visibility == Visibility.Visible && employee.Text == "0007",
+                    "A bound computer starts at the sign-in page with the remembered employee number");
+                Assert(((TextBlock)cloudMain.FindName("LoginEndpoint")).Text == "雲端：env.example.com", "The sign-in card shows which cloud it uses");
+                var loginCalls = fake.LoginCalls;
+                password.Password = "1234";
+                Assert(!cloudMain.SignInAsync().GetAwaiter().GetResult() && error.Text.Contains("8–16") && fake.LoginCalls == loginCalls,
+                    "A password outside 8-16 characters is refused on the spot");
+                employee.Text = "12"; password.Password = "password1";
+                Assert(!cloudMain.SignInAsync().GetAwaiter().GetResult() && error.Text.Contains("4 碼"), "A malformed employee number is refused on the spot");
+                employee.Text = "0007"; password.Password = "wrongpass1"; fake.LoginResult = CloudResult<CloudSession>.Fail(CloudFailure.LoginFailed);
+                Assert(!cloudMain.SignInAsync().GetAwaiter().GetResult() && error.Text.Contains("不正確") && password.Password.Length == 0,
+                    "A wrong password shows the message and clears the field");
+                Capture(cloudMain, "17a-sign-in-error");
+                fake.LoginResult = CloudResult<CloudSession>.Fail(CloudFailure.RateLimited, 30); password.Password = "wrongpass1";
+                Assert(!cloudMain.SignInAsync().GetAwaiter().GetResult() && error.Text.Contains("30"), "A rate limit says how long to wait");
+                fake.LoginResult = CloudResult<CloudSession>.Fail(CloudFailure.FirstLoginRequired); password.Password = "temporary";
+                Assert(!cloudMain.SignInAsync().GetAwaiter().GetResult() && error.Text.Contains("CY Web") && cloudMain.IsLocked,
+                    "A first-login password never signs in and points to CY Web");
+                Invoke(cloudMain, "ForgotPasswordClick", null!, null!); Flush();
+                Assert(opened.LastOrDefault() == "https://admin.example.com/" && error.Text.Contains("CY Web"), "Forgot password opens CY Web");
+                fake.LoginResult = CloudResult<CloudSession>.Ok(SessionFor(staff));
+                SignIn(cloudMain);
+                var accountText = (TextBlock)cloudMain.FindName("AccountText");
+                Assert(!cloudMain.IsLocked && accountText.Text == "王小明（使用者）" && ((UIElement)cloudMain.FindName("AccountPanel")).Visibility == Visibility.Visible,
+                    "Signing in shows who is signed in");
+                Capture(cloudMain, "17b-signed-in");
+                // Printing asks CY ID again; a role change shows up.
+                var resolveCalls = fake.ResolveCalls;
+                fake.Resolved = CloudResult<CloudPrincipal>.Ok(staff with { WorkspaceRole = "ADMIN", CanAdminister = true });
+                Invoke(cloudMain, "PrintClick", null!, null!); Flush();
+                Assert(fake.ResolveCalls == resolveCalls + 1 && !cloudMain.IsLocked && accountText.Text == "王小明（管理員）", "Printing re-checks the session and picks up a role change");
+                // Offline: locked, printing refused without asking again; the abandoned session is revoked after the next sign-in.
+                var offlineToken = cloudMain.CurrentSession!.Token;
+                fake.Resolved = CloudResult<CloudPrincipal>.Fail(CloudFailure.Unavailable);
+                Invoke(cloudMain, "PrintClick", null!, null!); Flush();
+                Assert(cloudMain.IsLocked && notice.Text.Contains("無法連線") && notice.Visibility == Visibility.Visible, "A lost connection locks the window (offline lock)");
+                Capture(cloudMain, "17c-offline-locked");
+                resolveCalls = fake.ResolveCalls;
+                Invoke(cloudMain, "PrintClick", null!, null!); Flush();
+                Assert(fake.ResolveCalls == resolveCalls, "A locked window does not print or ask CY ID");
+                fake.Resolved = CloudResult<CloudPrincipal>.Ok(staff);
+                fake.LoginResult = CloudResult<CloudSession>.Ok(SessionFor(staff, 'c'));
+                SignIn(cloudMain);
+                Flush(); System.Threading.Thread.Sleep(300);
+                bool revoked; lock (fake.LoggedOut) revoked = fake.LoggedOut.Contains(offlineToken);
+                Assert(revoked, "The session given up while offline is revoked after signing in again");
+                // Revoked session, removed permission, periodic check.
+                fake.Resolved = CloudResult<CloudPrincipal>.Fail(CloudFailure.SessionInvalid);
+                Invoke(cloudMain, "PrintClick", null!, null!); Flush();
+                Assert(cloudMain.IsLocked && notice.Text.Contains("失效"), "A revoked session locks with its own message");
+                fake.LoginResult = CloudResult<CloudSession>.Ok(SessionFor(staff, 'd')); SignIn(cloudMain);
+                fake.Resolved = CloudResult<CloudPrincipal>.Fail(CloudFailure.AccessDenied);
+                Invoke(cloudMain, "RecheckTick", null!, EventArgs.Empty); Flush();
+                Assert(cloudMain.IsLocked && notice.Text.Contains("權限"), "The periodic check locks when the permission is removed");
+                // Sign out tells CY ID and locks; not remembering clears the employee number.
+                fake.Resolved = CloudResult<CloudPrincipal>.Ok(staff);
+                ((CheckBox)cloudMain.FindName("RememberEmployee")).IsChecked = false;
+                fake.LoginResult = CloudResult<CloudSession>.Ok(SessionFor(staff, 'e')); SignIn(cloudMain);
+                Assert(repository.Settings().LastEmployeeNo == "", "Without 記住員工編號 the employee number is not kept");
+                var outCount = fake.LoggedOut.Count;
+                Invoke(cloudMain, "LogoutClick", null!, null!); Flush();
+                Assert(cloudMain.IsLocked && fake.LoggedOut.Count == outCount + 1 && notice.Text.Contains("已登出") && employee.Text.Length == 0,
+                    "Signing out revokes the session and locks");
+                // An administrator may bind the computer to another address (signs out first); cancelling keeps the old one.
+                ((CheckBox)cloudMain.FindName("RememberEmployee")).IsChecked = true;
+                fake.LoginResult = CloudResult<CloudSession>.Ok(SessionFor(staff with { WorkspaceRole = "ADMIN", CanAdminister = true }, 'f')); SignIn(cloudMain);
+                Invoke(cloudMain, "RequestRebind"); Flush();
+                Assert(cloudMain.IsLocked && ((FrameworkElement)cloudMain.FindName("BindPanel")).Visibility == Visibility.Visible &&
+                       ((TextBox)cloudMain.FindName("BindUrl")).Text == "https://env.example.com" && ((UIElement)cloudMain.FindName("BindCancel")).Visibility == Visibility.Visible,
+                    "Changing the cloud address signs out and shows the address page");
+                Invoke(cloudMain, "BindCancelClick", null!, null!); Flush();
+                Assert(((FrameworkElement)cloudMain.FindName("LoginPanel")).Visibility == Visibility.Visible && repository.Settings().CloudUrl == "https://env.example.com",
+                    "Cancelling keeps the bound address");
+                var userSettings = new SettingsWindow(repository.Settings(), canRebind: false) { Owner = cloudMain }; userSettings.Show(); Flush();
+                Capture(userSettings, "07b-settings-user"); userSettings.Close();
+                // Automatic update visuals (no network in CI).
+                SignIn(cloudMain);
+                Assert(!((System.Windows.Documents.Hyperlink)cloudMain.FindName("CheckUpdateLink")).IsEnabled, "Update checks are off in CI");
+                cloudMain.ShowUpdateBanner(MainWindow.BannerKind.Progress, "發現新版 V0.4.0，下載中…"); Flush();
+                Capture(cloudMain, "19-update-banner");
+                cloudMain.ShowUpdateBanner(MainWindow.BannerKind.Failure, "更新到 V0.4.0 失敗，目前仍是 V0.3.1；8 小時後會再試。"); Flush();
+                Capture(cloudMain, "19a-update-failed");
+                var countdown = new UpdateCountdownWindow("0.4.0", 10, () => false) { Owner = cloudMain }; countdown.Show(); Flush();
+                Capture(countdown, "19b-update-countdown"); AssertNoDialogIcon(countdown);
+                Invoke(countdown, "Finish", UpdateAnswer.Later); Flush();
+                Assert(countdown.Answer == UpdateAnswer.Later && !countdown.IsVisible, "「稍後再更新」 closes the countdown");
+                cloudMain.Close();
+            }
             // Actual final published EXEs: validate native RT_GROUP_ICON and payload against canonical ICO.
             if (args.Length > 1)
             {
@@ -206,6 +336,23 @@ internal static class Program
             app.Shutdown(); return Results.Any(r => r.StartsWith("FAIL ", StringComparison.Ordinal)) ? 1 : 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); File.WriteAllText(Path.Combine(Output, "failure.txt"), ex.ToString()); app.Shutdown(); return 1; }
+    }
+    private sealed class FakeCloud : ICloudClient
+    {
+        public CloudResult<CloudPrincipal> Resolved { get; set; } = CloudResult<CloudPrincipal>.Fail(CloudFailure.Unavailable);
+        public CloudResult<CloudSession> LoginResult { get; set; } = CloudResult<CloudSession>.Fail(CloudFailure.LoginFailed);
+        public CloudResult<CloudHealth> Health { get; set; } = CloudResult<CloudHealth>.Fail(CloudFailure.Unavailable);
+        public int ResolveCalls { get; private set; }
+        public int LoginCalls { get; private set; }
+        public int HealthCalls { get; private set; }
+        public string? LastPassword { get; private set; }
+        public List<string> LoggedOut { get; } = [];
+        public Task<CloudResult<CloudSession>> LoginAsync(string employeeNo, string password, CancellationToken cancel = default)
+        { LoginCalls++; LastPassword = password; return Task.FromResult(LoginResult); }
+        public Task<CloudResult<CloudPrincipal>> ResolveAsync(string token, CancellationToken cancel = default)
+        { ResolveCalls++; return Task.FromResult(Resolved); }
+        public Task<bool> LogoutAsync(string token, CancellationToken cancel = default) { lock (LoggedOut) LoggedOut.Add(token); return Task.FromResult(true); }
+        public Task<CloudResult<CloudHealth>> HealthAsync(CancellationToken cancel = default) { HealthCalls++; return Task.FromResult(Health); }
     }
     private static string? FirstText(DependencyObject? root)
     {
