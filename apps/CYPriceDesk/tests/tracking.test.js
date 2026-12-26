@@ -386,6 +386,22 @@ test('排程：只在時間窗內、一次只處理 1 個到期商品、查完 7
   assert.equal(a.sql.prepare('SELECT next_run_at FROM tracked_products WHERE id=?').get(ids[2]).next_run_at, base + 3000 + HOUR);
   const run = a.sql.prepare('SELECT * FROM tracked_runs WHERE product_id=?').get(ids[2]);
   assert.deepEqual([run.momo_status, run.feebee_status], ['rate_limited', 'ok']);
+
+  // 清單的「最近一次查價」從商品欄位讀，不再翻 tracked_runs；momo 這次沒查到可用結果，保留上次可用時間（這件沒有）
+  const fresh = id => list.find(p => p.id === id).freshness;
+  let list = (await (await a.call('GET', '/api/tracked')).json()).products;
+  assert.deepEqual(fresh(ids[2]), {momo_status: 'rate_limited', feebee_status: 'ok', momoAt: null, feebeeAt: run.finished_at});
+  const firstRun = a.sql.prepare('SELECT finished_at FROM tracked_runs WHERE product_id=?').get(ids[0]).finished_at;
+  assert.deepEqual(fresh(ids[0]), {momo_status: 'ok', feebee_status: 'ok', momoAt: firstRun, feebeeAt: firstRun});
+  a.sql.prepare('UPDATE tracked_products SET next_run_at=? WHERE id=?').run(base, ids[0]);
+  a.sql.exec('DELETE FROM search_cache');
+  a.sql.prepare("UPDATE upstream_state SET last_request_at=? WHERE upstream='momo'").run(Date.now());
+  await runScheduled(a.env, {now: base + 4000});
+  list = (await (await a.call('GET', '/api/tracked')).json()).products;
+  assert.deepEqual([fresh(ids[0]).momo_status, fresh(ids[0]).momoAt], ['rate_limited', firstRun]);
+  a.sql.prepare('DELETE FROM tracked_runs').run();      // 證明清單不依賴查價紀錄
+  list = (await (await a.call('GET', '/api/tracked')).json()).products;
+  assert.equal(fresh(ids[0]).momo_status, 'rate_limited');
 });
 
 test('百件清單：重送新增、待確認摘要、舊輪次人工判斷',async t=>{

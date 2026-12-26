@@ -103,9 +103,14 @@ async function getProduct(DB, id) {
   return row;
 }
 
+// 最近一次查價的結果，查價時記在商品上（migrations/0011）；清單不必再把全部查價紀錄排序一遍。
+const freshnessOf = row => row.last_momo_status == null && row.last_feebee_status == null ? null
+  : {momo_status: row.last_momo_status, feebee_status: row.last_feebee_status, momoAt: row.last_momo_ok_at, feebeeAt: row.last_feebee_ok_at};
+
 export async function list(env) {
   const {DB} = env;
-  const products = (await syncRows(env, (await DB.prepare('SELECT * FROM tracked_products WHERE deleted_at IS NULL ORDER BY name, id').all()).results)).map(toTracked);
+  const rows = await syncRows(env, (await DB.prepare('SELECT * FROM tracked_products WHERE deleted_at IS NULL ORDER BY name, id').all()).results);
+  const products = rows.map(toTracked), freshnessById = new Map(rows.map(r => [r.id, freshnessOf(r)]));
   const same = new Map(), other = new Map();
   for (const r of (await DB.prepare("SELECT product_id, source, listing_key, price, grp, parsed_json FROM latest_candidates WHERE grp IN ('same','other') AND price IS NOT NULL").all()).results) {
     if (r.grp === 'same') same.set(r.product_id, [...(same.get(r.product_id) || []), {source: r.source, key: r.listing_key, price: r.price}]);
@@ -115,19 +120,13 @@ export async function list(env) {
   const manual = new Map();
   for (const r of (await DB.prepare('SELECT * FROM manual_comparisons').all()).results) manual.set(r.product_id, [...(manual.get(r.product_id) || []), toManual(r)]);
   const pending = new Map((await DB.prepare("SELECT product_id, COUNT(*) n FROM latest_candidates WHERE grp='pending' GROUP BY product_id").all()).results.map(r => [r.product_id, r.n]));
-  const latest = new Map((await DB.prepare(`WITH history AS (
-    SELECT product_id,momo_status,feebee_status,
-      max(CASE WHEN momo_status IN ('ok','no_match','no_price') THEN finished_at END) OVER (PARTITION BY product_id) AS momoAt,
-      max(CASE WHEN feebee_status IN ('ok','no_match','no_price') THEN finished_at END) OVER (PARTITION BY product_id) AS feebeeAt,
-      row_number() OVER (PARTITION BY product_id ORDER BY started_at DESC,rowid DESC) AS n FROM tracked_runs)
-    SELECT * FROM history WHERE n=1`).all()).results.map(row=>[row.product_id,row]));
   const today = dayOf(new Date().toISOString());
   return products.map(p => {
     const checks = checked.get(p.id);
     const {pricesBy} = countedPrices(withPageChecks(same.get(p.id) || [], checks, today), confirmed.get(p.id));
     const converted = convertedPrices(p, withPageChecks(other.get(p.id) || [], checks, today).map(convertible));
     const platforms = compareAll({myPrices: p.myPrices, pricesBy, convertedBy: converted, manual: manual.get(p.id) || [], today});
-    return {...p, freshness:latest.get(p.id) ?? null, platforms, attention: attentionOf(platforms), pendingCount: pending.get(p.id) || 0};
+    return {...p, freshness: freshnessById.get(p.id), platforms, attention: attentionOf(platforms), pendingCount: pending.get(p.id) || 0};
   });
 }
 

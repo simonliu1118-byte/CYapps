@@ -47,14 +47,16 @@ test('要看的商品：連動、不是測試、CY Web 讀得到、有平台差 
   assert.notEqual(moved.signature, one.signature);
 });
 
-test('排程把整份清單送給 CY Web；CY Web 讀不到或通知失敗時不送、不出錯', async t => {
+test('排程每小時整點把整份清單送給 CY Web；CY Web 讀不到或通知失敗時不送、不出錯', async t => {
   const a = await setup(t);
   a.cyweb.set('A-100', {prices: {1: 320, 2: 300}});   // momo 售價 300
   const id = (await (await a.call('POST', '/api/tracked', product)).json()).product.id;
   await a.run(id, 259);                                // momo 中位數 259：高 15.8%，要看
   let pending;
-  worker.scheduled({}, a.env, {waitUntil: promise => { pending = promise; }});
-  await pending;
+  const tick = async at => { worker.scheduled({scheduledTime: Date.parse(at)}, a.env, {waitUntil: promise => { pending = promise; }}); await pending; };
+  await tick('2026-12-26T09:20:00Z');                 // 不是整點那一輪：不讀清單、不送
+  assert.equal(a.notifier.sent.length, 0);
+  await tick('2026-12-26T10:00:00Z');                 // 整點那一輪才同步鈴鐺
   assert.equal(a.notifier.sent.length, 1);
   assert.deepEqual(a.notifier.sent[0].map(x => x.itemNo), ['A-100']);
   await a.run(id, 295);                                // 差 1.7%：不用看，下一次送空清單

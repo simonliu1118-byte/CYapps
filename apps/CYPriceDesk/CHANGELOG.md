@@ -2,6 +2,17 @@
 
 > 本文件只記錄歷史，不是規則來源。版本來源為 `VERSION` 與 `BUILD`。
 
+## V1.13.2（Build 0）— 2026-12-26
+
+降低 D1 讀取量（使用者 2026-12-26 看到單日讀取暴增，查出原因後說「你直接在這邊改」）。需 migration `0011`（部署時自動套用）；建在 V1.13.1 之上。
+
+- 原因：V1.11.0 起每 10 分鐘排程都把整份追蹤清單讀一遍送給 CY Web 鈴鐺，一次約 2.2 萬列（正式資料 2026-12-26 實測），一天約 320 萬列，而且查價紀錄每天多 84 筆，讀取量會一直長，約一個月就會超過免費額度每天 500 萬列。
+- **最近一次查價記在商品上**：`tracked_products` 新增 `last_momo_status`、`last_feebee_status`、`last_momo_ok_at`、`last_feebee_ok_at`，`runTracked` 寫查價結果時一起更新（沒查到可用結果的平台保留上次可用時間）；清單的 `freshness` 直接讀這四欄，不再用視窗函數把 `tracked_runs` 全表排序（原本 1,103 筆讀 8,498 列）。migration 依現有查價紀錄回填。`freshness` 的欄位名稱照舊，前端不用改。
+- **候選依分組加索引** `idx_latest_candidates_grp (grp, product_id)`：清單只讀同規格／其他包裝那幾十列（原本掃全部 5,839 列），待確認筆數走索引。
+- **鈴鐺同步改成每小時整點那一輪做一次**（依 `event.scheduledTime`，分鐘 < 10），查價本身仍每 10 分鐘。CY Web 鈴鐺最慢晚一小時反映。
+- 估算：清單一次約 7.8 千列，一天 24 次約 19 萬列（原本約 320 萬列），也不再隨查價紀錄變多而增加；有人開追蹤商品頁時也一樣變便宜。
+- 測試：新增 `tests/read-reduction.test.js`（回填、索引查詢計畫）；`tests/tracking.test.js` 驗證清單的最近查價從商品欄位讀；`tests/cyweb-alerts.test.js` 驗證非整點那一輪不送。
+
 ## V1.13.1（Build 0）— 2026-12-21
 
 右上角帳號選單改用 CYID 共用元件 `<cy-account-menu>`（使用者 2026-12-21：所有網站的帳號選單一律相同，不得變更顏色；CYID consumer standard §22，consumer 版本 1.5.0，BACKWARD_COMPATIBLE）。不需 migration。
