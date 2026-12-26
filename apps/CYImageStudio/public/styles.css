@@ -21,10 +21,14 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .app{display:grid;grid-template-columns:var(--sidebar-w) minmax(0,1fr);height:100%}
 .nav{display:flex;flex-direction:column;gap:12px;padding:12px 10px;border-right:1px solid var(--border);background:var(--surface)}
 .brand{display:flex;align-items:center;gap:10px;padding:6px 8px 12px;border-bottom:1px solid var(--border)}
-.brand img{width:34px;height:34px}
-.brand-name{display:block;font-size:var(--fs-lg);font-weight:700;line-height:1.25}
-.brand-sub{display:block;font-size:var(--fs-xs);color:var(--text-muted)}
-.nav-group{display:grid;gap:2px}
+/* 圖示檔四邊留白 7%，放大後外框才與 CY Web 的 34px 圖示一樣大 */
+.brand img{width:40px;height:40px;margin:-3px}
+.brand-name{display:block;font-size:var(--fs-lg);font-weight:700;line-height:1.42}
+.brand-sub{display:block;margin-top:1px;font-size:var(--fs-xs);color:var(--text-muted);line-height:1.35}
+.nav-group{display:grid;gap:2px}.nav-group+.nav-group{margin-top:2px}
+.nav-item svg{stroke-width:1.7}
+.nav .nav-item:hover:not(:disabled):not(.active){background:var(--surface-muted);color:var(--text)}
+.nav .nav-item.active:hover:not(:disabled){background:var(--accent-soft)}
 .nav-label{padding:4px 10px 2px;font-size:var(--fs-xs);font-weight:600;color:var(--text-subtle)}
 .nav-item{display:flex;align-items:center;gap:10px;min-height:34px;padding:6px 10px;border-radius:var(--radius-md);color:var(--text-muted);font-weight:500}
 .nav-item.active{background:var(--accent-soft);color:var(--accent);font-weight:600}
