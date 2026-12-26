@@ -1,8 +1,10 @@
-// Same-origin forward of CYID's shared account menu module (CONSUMER_INTEGRATION_STANDARD section 22).
+// Same-origin forward of CYID's shared account menu and left navigation (CONSUMER_INTEGRATION_STANDARD sections 22, 23).
 // Public route (no login). The browser never talks to CYID; the program text exists only in CYID.
 // A brand-new Request goes to the IDENTITY binding carrying only If-None-Match: never cookies, Authorization or session headers.
-export const ACCOUNT_MENU_PUBLIC_PATH = '/_cyid/ui/account-menu/v1.js';
-const PROVIDER_PATH = '/ui/account-menu/v1.js';
+const PUBLIC_PREFIX = '/_cyid';
+/** Shared CYID components this site uses: account menu (section 22) and left navigation (section 23). Nothing else is forwarded. */
+const SHARED_UI_PATHS = new Set(['/_cyid/ui/account-menu/v1.js', '/_cyid/ui/side-nav/v1.js']);
+export const isSharedUiPath = pathname => SHARED_UI_PATHS.has(pathname);
 const TIMEOUT_MS = 3000;
 
 const plain = (status, extra = {}) => new Response(status === 502 ? 'Bad Gateway' : 'Method Not Allowed', {
@@ -10,7 +12,7 @@ const plain = (status, extra = {}) => new Response(status === 502 ? 'Bad Gateway
   headers: {'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...extra}
 });
 
-export async function handleAccountMenuModule(request, env) {
+export async function handleSharedUiRoute(request, env, pathname) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return plain(405, {allow: 'GET, HEAD'});
   if (!env.IDENTITY || typeof env.IDENTITY.fetch !== 'function') return plain(502);
 
@@ -22,7 +24,7 @@ export async function handleAccountMenuModule(request, env) {
   let timer;
   let response;
   try {
-    const providerRequest = new Request(`https://cyid.internal${PROVIDER_PATH}`, {method: 'GET', headers, signal: controller.signal});
+    const providerRequest = new Request(`https://cyid.internal${pathname.slice(PUBLIC_PREFIX.length)}`, {method: 'GET', headers, signal: controller.signal});
     const timeout = new Promise((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new Error('timeout')); }, TIMEOUT_MS); });
     response = await Promise.race([Promise.resolve().then(() => env.IDENTITY.fetch(providerRequest)), timeout]);
   } catch {

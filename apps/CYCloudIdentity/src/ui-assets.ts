@@ -6,6 +6,7 @@ import { UI_ASSETS } from "./ui-assets.generated";
  */
 const ROUTES: Record<string, { body: string; etag: string }> = {
   "/ui/account-menu/v1.js": UI_ASSETS.accountMenuV1,
+  "/ui/side-nav/v1.js": UI_ASSETS.sideNavV1,
 };
 
 const ASSET_HEADERS = {

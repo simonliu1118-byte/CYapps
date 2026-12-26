@@ -40,10 +40,14 @@ test('中位數線打開過再重畫，不會被關掉', () => {
 test('選單：操作紀錄和資料庫合併成「系統」，資料庫頁籤只給管理員', async () => {
   const {readFile} = await import('node:fs/promises');
   const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
-  const nav = html.slice(html.indexOf('class="nav-groups"'), html.indexOf('</aside>'));
-  assert.match(nav, /href="#audit" data-title="系統" data-pages="audit database"/);
-  assert.doesNotMatch(nav, /href="#database"/);
-  assert.doesNotMatch(nav, />操作紀錄</);
+  const nav = await readFile(new URL('../public/nav.js', import.meta.url), 'utf8');
+  assert.match(nav, /key: 'audit', label: '系統', pages: \['audit', 'database'\]/);
+  assert.match(nav, /key: 'trash', label: '垃圾桶', pages: \['trash'\], adminOnly: true/);
+  assert.doesNotMatch(nav, /key: 'database'|label: '操作紀錄'/);
+  // 左邊目錄用 CYID 共用元件，網頁不留自己的一份。
+  assert.match(html, /<script type="module" src="\/_cyid\/ui\/side-nav\/v1\.js"><\/script>/);
+  assert.match(html, /<cy-side-nav id="nav" app-name="價格觀測室" home-href="#search" accent="petrol" theme="light">/);
+  assert.doesNotMatch(html, /nav-item|class="brand|menu-toggle/);
   // 頁籤照 CY Web：role=tab 的按鈕，選到的有 active。
   const tabs = html.match(/<div class="op-tabs page-tabs" role="tablist"[^]*?<\/div>/g);
   assert.equal(tabs.length, 2);

@@ -259,3 +259,15 @@ test('帳號選單模組：CYID 失敗或逾時回 502，且不外露任何位�
   finally { globalThis.setTimeout = realSetTimeout; }
   assert.equal((await call(env, 'POST', '/_cyid/ui/account-menu/v1.js')).status, 405);
 });
+
+test('左邊目錄模組：和帳號選單同一條轉送規則，不帶憑證；其他路徑不轉送', async () => {
+  const {env, identity} = createTestEnv();
+  const response = await call(env, 'GET', '/_cyid/ui/side-nav/v1.js', {headers: {authorization: 'Bearer secret'}});
+  assert.equal(response.status, 200);
+  const sent = identity.uiRequests.at(-1);
+  assert.equal(new URL(sent.url).pathname, '/ui/side-nav/v1.js');
+  assert.equal(sent.headers.get('authorization'), null);
+  const before = identity.uiRequests.length;
+  await call(env, 'GET', '/_cyid/ui/side-nav/v2.js');
+  assert.equal(identity.uiRequests.length, before);
+});

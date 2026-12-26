@@ -189,3 +189,17 @@ test('首頁以共用元件 <cy-account-menu> 取代自製帳號選單', async (
   assert.match(js, /setAttribute\('role',me\.workspaceRole\|\|'USER'\)/);
   assert.doesNotMatch(js, /\$\('avatar'\)|\$\('account'\)/);
 });
+
+test('共用左邊目錄：同源轉送 CYID 元件，不帶 cookie；網頁不留自己的一份', async () => {
+  const t = createTestEnv();
+  const response = await t.call('GET', '/_cyid/ui/side-nav/v1.js', {cookie: t.identity.cookieFor('0001')});
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('etag'), '"menu-v1"');
+  assert.deepEqual(t.identity.uiRequests.at(-1), []);
+  assert.equal(t.identity.calls.at(-1), '/ui/side-nav/v1.js');
+  assert.equal(t.identity.calls.includes('/v1/identity/session/resolve'), false);
+  const {readFileSync} = await import('node:fs');
+  const read = f => readFileSync(new URL('../public/' + f, import.meta.url), 'utf8');
+  assert.match(read('index.html'), /<cy-side-nav id="nav" app-name="商品圖套版工具" accent="rose" theme="light">/);
+  assert.doesNotMatch(read('index.html') + read('styles.css'), /nav-item|志遠企業管理系統|brand-(name|mark|org)/);
+});

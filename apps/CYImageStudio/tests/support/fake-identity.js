@@ -38,7 +38,7 @@ export function createFakeIdentity() {
     async fetch(request) {
       const path = new URL(request.url).pathname;
       calls.push(path);
-      if (path === '/ui/account-menu/v1.js') {
+      if (path === '/ui/account-menu/v1.js' || path === '/ui/side-nav/v1.js') {
         uiRequests.push([...request.headers.keys()]);
         if (state.ui === 'down') throw new Error('provider down');
         if (state.ui === 'hang') return new Promise(() => {});

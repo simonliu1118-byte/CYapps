@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { worker } from "./authority-fixture.mjs";
 
 const URL_V1 = "https://identity.example.test/ui/account-menu/v1.js";
+const sideNav = readFileSync(new URL("../ui/side-nav/v1.js", import.meta.url), "utf8");
 const source = readFileSync(new URL("../ui/account-menu/v1.js", import.meta.url), "utf8");
 // No DB / env bindings on purpose: the route must work without any authority or credential.
 const get = (path = URL_V1, init) => worker.fetch(new Request(path, init), {});
@@ -44,15 +45,35 @@ test("account menu route needs no auth, honours conditional GET, HEAD and CORS p
 });
 
 test("unknown UI paths and unversioned paths are not served", async () => {
-  for (const path of ["/ui/account-menu/v2.js", "/ui/account-menu/", "/ui/account-menu/demo.html", "/ui/"]) {
+  for (const path of ["/ui/account-menu/v2.js", "/ui/account-menu/", "/ui/account-menu/demo.html", "/ui/side-nav/v2.js", "/ui/side-nav/", "/ui/"]) {
     const response = await get(`https://identity.example.test${path}`);
     assert.equal(response.status, 404, path);
   }
 });
 
+test("side nav v1 is served like the account menu: public, conditional, exact source", async () => {
+  const url = "https://identity.example.test/ui/side-nav/v1.js";
+  const response = await get(url);
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), sideNav);
+  assert.equal(response.headers.get("content-type"), "text/javascript; charset=utf-8");
+  assert.equal(response.headers.get("cache-control"), "public, max-age=300");
+  assert.equal(response.headers.get("set-cookie"), null);
+  assert.equal((await get(url, { headers: { "if-none-match": response.headers.get("etag") } })).status, 304);
+  assert.equal((await get(url, { method: "POST" })).status, 405);
+});
+
+test("side nav keeps the brand rule, the event names and the locked accents", () => {
+  assert.match(sideNav, /ORG_NAME = "志遠 ChihYuan"/);
+  for (const name of ["cy-nav-select", "cy-nav-home", "cy-nav-toggle"]) assert.match(sideNav, new RegExp(`"${name}"`));
+  for (const accent of ["rose", "petrol"]) assert.match(sideNav, new RegExp(`accent="${accent}"`));
+  assert.doesNotMatch(sideNav, /var\(--cy-/);   // host tokens never reach the component
+});
+
 test("component source never touches cookies, storage, network or dynamic code", () => {
   for (const forbidden of [/document\.cookie/, /localStorage/, /sessionStorage/, /\bfetch\s*\(/, /XMLHttpRequest/, /\bWebSocket\b/, /sendBeacon/, /\beval\s*\(/, /new Function/, /innerHTML/, /import\s*\(/]) {
     assert.doesNotMatch(source, forbidden, String(forbidden));
+    assert.doesNotMatch(sideNav, forbidden, String(forbidden));
   }
   assert.match(source, /customElements\.define\(TAG/);
   assert.match(source, /"cy-account-select"/);
