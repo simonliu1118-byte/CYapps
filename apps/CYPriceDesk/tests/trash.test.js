@@ -132,7 +132,7 @@ test('到期清除：超過 30 天的才刪，以系統身分記錄；還沒到�
   assert.deepEqual([purge.actor_employee_id, purge.actor_name, JSON.parse(purge.after_json).reason], ['system', '系統（到期清除）', 'expired']);
   assert.deepEqual(await purgeExpired(a.env), []);
   // 排程同時跑查價和到期清除
-  await worker.scheduled({}, a.env, {waitUntil: promise => promise});
+  await worker.scheduled({scheduledTime: Date.parse('2026-12-26T10:00:00Z')}, a.env, {waitUntil: promise => promise});
 });
 
 test('永久刪除時剛好在查價：查價結果不會寫回已刪除的商品', async t => {

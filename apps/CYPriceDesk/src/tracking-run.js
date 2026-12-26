@@ -128,7 +128,10 @@ export async function runTracked(env, productRow, trigger, {actor = null, now = 
       .bind(runId, product.id, c.source, c.key, c.seller, c.title, c.price, c.url, observedAt)),
     ...summaries.map(s => DB.prepare('INSERT INTO group_summaries (run_id,product_id,group_key,label,count,min_price,median_price,max_price) VALUES (?,?,?,?,?,?,?,?)')
       .bind(runId, product.id, s.key, s.label, s.count, s.min, s.median, s.max)),
-    DB.prepare('UPDATE tracked_products SET last_run_at=?, next_run_at=? WHERE id=?').bind(now, nextRunAt, product.id),
+    // 最近一次查價結果記在商品上，清單直接讀（migrations/0011）；沒查到可用結果的平台保留上次可用時間。
+    DB.prepare(`UPDATE tracked_products SET last_run_at=?, next_run_at=?, last_momo_status=?, last_feebee_status=?,
+      last_momo_ok_at=CASE WHEN ? THEN ? ELSE last_momo_ok_at END, last_feebee_ok_at=CASE WHEN ? THEN ? ELSE last_feebee_ok_at END WHERE id=?`)
+      .bind(now, nextRunAt, statuses.momo, statuses.feebee, USABLE.includes(statuses.momo) ? 1 : 0, finished, USABLE.includes(statuses.feebee) ? 1 : 0, finished, product.id),
     ...(linked ? [cacheStatement(DB, product.id, product.cywebItemNo, linked)] : [])
   ];
   if (actor) statements.push(auditStmt(DB, actor, finished, 'tracked.run', product.id, null, {name: product.name, model: product.model, momo: statuses.momo, feebee: statuses.feebee}));

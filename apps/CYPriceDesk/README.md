@@ -16,7 +16,7 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
    ├─ CYWEB（private Service Binding，具名入口 PriceDeskReader）→ CY Web：依 CY Web 品號讀商品、網路售價與調價紀錄（唯讀 RPC）
    ├─ CYWEB_NOTIFY（private Service Binding，具名入口 PriceDeskNotifier）→ CY Web 鈴鐺：送要看的品號（不含價格）
    ├─ DB（D1）：audit_log、manual_comparisons、search_cache、upstream_state、listing_classifications、tracked_*（見「追蹤商品」）
-   ├─ Cron（*/10 * * * *）→ scheduled()：定期查價（之後通知 CY Web 鈴鐺）、清除垃圾桶到期商品、每日整理（保留期限）
+   ├─ Cron（*/10 * * * *）→ scheduled()：定期查價（每小時整點那一輪之後通知 CY Web 鈴鐺）、清除垃圾桶到期商品、每日整理（保留期限）
    └─ CYPD_FETCHER_URL（HTTPS，HMAC 簽章）→ fetcher/（Vercel，Python）→ momo、飛比
 ```
 
@@ -134,7 +134,7 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 - CY Web 只提供固定欄位（品號、品名、規格、單位、是否停用、三平台網路售價、網路價調價紀錄），不提供成本、毛利、批發價等。
 
 **CY Web 通知（V1.11.0，使用者 2026-12-13）**：CY Web 的鈴鐺只提醒「哪個商品要看」，點了開價格觀測室那一件；通知裡沒有價格，比價只留在價格觀測室。
-- 每次排程（每 10 分鐘）查價後，`src/cyweb-alerts.js` 把要看的商品整份送給 `CYWEB_NOTIFY.replaceAlerts([{itemNo, signature}])`。要看＝連動、不是測試商品、CY Web 讀得到，且任一個有比價的平台比中位數高 ≥ 5%（`isWarn`，和列表紅字同一條線）。
+- 每小時整點那一輪排程查價後（V1.13.2 起；之前每 10 分鐘，整份清單每次讀約 2 萬列），`src/cyweb-alerts.js` 把要看的商品整份送給 `CYWEB_NOTIFY.replaceAlerts([{itemNo, signature}])`。要看＝連動、不是測試商品、CY Web 讀得到，且任一個有比價的平台比中位數高 ≥ 5%（`isWarn`，和列表紅字同一條線）。
 - `signature` 是紅色平台與其市場中位數的 SHA-256 前 12 bytes，CY Web 只拿來判斷「變了沒」；變了，看過的人會再收到。
 - CY Web 讀不到（任一連動商品 `cyweb.live === false`）時這一輪不送；送失敗不影響查價。CY Web 那邊誰收得到、怎麼顯示見 chihyuan-web `docs/architecture/HOME_HUB.md`。
 

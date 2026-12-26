@@ -72,7 +72,9 @@ export default {
   // 03:00-05:00 Taipei, removes expired audit rows and folds old price history into daily summaries (see retention.js).
   // After that check, the list of items to look at goes to CY Web's bell (see cyweb-alerts.js).
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(Promise.all([runScheduled(env).then(() => syncCywebAlerts(env)), purgeExpired(env), runRetention(env)]));
+    // 鈴鐺同步要讀整份清單，每小時整點那一輪做一次就好（原本每 10 分鐘一次，一天讀三百多萬列）。
+    const hourly = new Date(event?.scheduledTime ?? Date.now()).getUTCMinutes() < 10;
+    ctx.waitUntil(Promise.all([runScheduled(env).then(() => hourly ? syncCywebAlerts(env) : undefined), purgeExpired(env), runRetention(env)]));
   }
 };
 
