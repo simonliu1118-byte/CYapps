@@ -1,5 +1,9 @@
 # CYApps Governance Changelog
 
+## 2.3.80 — 2026/12/27
+
+- CYERPAutoQuery `PROJECT_RULES.md` §2：新增客戶主檔同步 `CUSTOMER_SYNC`。使用者 2026-12-27 指示修改查詢程式，讓當晚的同步取得 COPI01 全部客戶，因此 COPI01 進階設定除原本的名稱條件外，另允許程式固定產生、只讀的客戶代號條件（`COPMA.MA001` 範圍 >=／<=，或最多 100 個代號以 OR 連接的 =），從資料瀏覽「轉出全部」，比照 INVI02 商品主檔同步（ITEM_SYNC）。不增加任何 ERP 寫入。程式為 V1.4.8。CYID Consumer Impact: NONE。
+
 ## 2.3.78 — 2026/12/18
 
 - CYImageStudio §5 依使用者指示比照 CYPriceDesk，授權後可手動發布 main 或快轉專用發布分支。保留遠端 main 完整 SHA 核對，取消 main 更新部署檔即發布的例外。
