@@ -1,9 +1,9 @@
 const center={originX:'center',originY:'center'};
-const fontFamily='Noto Sans TC';
+const fontFamily='CYStudioArt';
 const measure=document.createElement('canvas').getContext('2d');
-export const ready=()=>Promise.all([500,700,900].map(w=>document.fonts.load(w+' 40px "Noto Sans TC"','商品圖')));
+export const ready=()=>Promise.all([500,700,900].map(w=>document.fonts.load(w+' 40px "CYStudioArt"','商品圖')));
 function width(value,size){
-  measure.font='700 '+size+'px "Noto Sans TC"';
+  measure.font='700 '+size+'px "CYStudioArt"';
   return measure.measureText(value).width;
 }
 function text(value,fontSize,fill,props={}){

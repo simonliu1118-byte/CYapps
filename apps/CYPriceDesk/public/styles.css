@@ -39,7 +39,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 /* 圖示檔四邊留白 7%，放大後外框才與 CY Web 的 34px 圖示一樣大 */
 .brand-mark { width: 40px; height: 40px; margin: -3px; flex: 0 0 auto; display: block; }
 .brand-name { display: block; font-size: var(--fs-lg); font-weight: 700; line-height: 1.42; }
-.brand-sub { display: block; margin-top: 1px; font-size: var(--fs-xs); color: var(--text-muted); line-height: 1.35; }
+.brand-org { display: block; margin-bottom: 1px; font-size: 11px; color: var(--text-muted); line-height: 16.2px; }
 .nav-groups { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
 .nav-group { display: grid; gap: 2px; }
 .nav-label { padding: 4px 10px 2px; font-size: var(--fs-xs); font-weight: 600; color: var(--text-subtle); }
