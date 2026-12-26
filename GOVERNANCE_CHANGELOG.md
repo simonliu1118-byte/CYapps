@@ -1,5 +1,9 @@
 # CYApps Governance Changelog
 
+## 2.3.81 — 2026/12/27
+
+- CYERPAutoQuery `PROJECT_RULES.md` §2：新增供應廠商主檔同步 `SUPPLIER_SYNC`。使用者 2026-12-27 同意 CY Web 叫貨模組新增「供應商」頁，資料由 ERP 同步，因此 PURI01 進階設定除原本的名稱條件外，另允許程式固定產生、只讀的廠商代號條件（`PURMA.MA001` 範圍 >=／<=，或最多 100 個代號以 OR 連接的 =），從資料瀏覽「轉出全部」，比照客戶主檔同步（CUSTOMER_SYNC）。匯款帳號依使用者指示同步。不增加任何 ERP 寫入。程式為 V1.4.9。CYID Consumer Impact: NONE。
+
 ## 2.3.80 — 2026/12/27
 
 - CYERPAutoQuery `PROJECT_RULES.md` §2：新增客戶主檔同步 `CUSTOMER_SYNC`。使用者 2026-12-27 指示修改查詢程式，讓當晚的同步取得 COPI01 全部客戶，因此 COPI01 進階設定除原本的名稱條件外，另允許程式固定產生、只讀的客戶代號條件（`COPMA.MA001` 範圍 >=／<=，或最多 100 個代號以 OR 連接的 =），從資料瀏覽「轉出全部」，比照 INVI02 商品主檔同步（ITEM_SYNC）。不增加任何 ERP 寫入。程式為 V1.4.8。CYID Consumer Impact: NONE。
