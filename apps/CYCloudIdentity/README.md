@@ -44,6 +44,10 @@ Implementation review evidence: `docs/COMPATIBILITY_REVIEW.md` records obsolete 
 
 架構以可用免費額度為預設，不自動啟用付費方案。實際 quota、deployment state 與 rollout gate 只記錄在 `TODO.md`／deployment docs。
 
+### 0.5.2 帳號選單：外觀列在最上面時不再多一條分隔線
+
+App 沒有自己的選單項目時，「外觀」是第一列，上方的分隔線沒有作用，改為不顯示。無 API、contract 或 migration 變更。
+
 ### 0.5.1 帳號選單：提早設定的選單項目不再遺失、下拉選單改窄
 
 App 在元件載入前就設定 `items` 時，該值會變成元素上的一般屬性而蓋過元件設定（CY Web 正式站只剩「登出」）；元件連線時改為接收提早設定的值。桌機下拉選單寬度改為與帳號按鈕同寬（最寬 260px）。無 API、contract 或 migration 變更。
