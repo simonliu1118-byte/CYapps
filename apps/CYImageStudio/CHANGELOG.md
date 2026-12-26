@@ -1,5 +1,9 @@
 # CYImageStudio 版本紀錄
 
+## V1.0.4
+
+- 修正右上角帳號選單在電腦設為深色時變成深色：本網站只有淺色版面，選單固定使用淺色（`theme="light"`），與 CY Web 一致。
+
 ## V1.0.3
 
 - 右上角帳號選單改用 CYID 共用元件 `<cy-account-menu>`（CYID consumer 1.5.0，標準 §22）：Worker 新增公開的同源轉送 `/_cyid/ui/account-menu/v1.js`，不存副本、不帶 cookie；移除本 App 自製的帳號選單程式與樣式，顏色與外觀由元件統一（超級管理員金、管理員銅、一般使用者灰）。登出流程維持原本的 POST `/api/auth/logout`；元件載入失敗時退回「姓名＋登出」。

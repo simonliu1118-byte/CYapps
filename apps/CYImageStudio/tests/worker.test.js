@@ -177,7 +177,7 @@ test('首頁以共用元件 <cy-account-menu> 取代自製帳號選單', async (
   const read = f => readFileSync(new URL('../public/' + f, import.meta.url), 'utf8');
   const html = read('index.html');
   assert.match(html, /<script type="module" src="\/_cyid\/ui\/account-menu\/v1\.js">/);
-  assert.match(html, /<cy-account-menu id="account-menu" compact="auto">/);
+  assert.match(html, /<cy-account-menu id="account-menu" compact="auto" theme="light">/);
   assert.match(html, /<form method="post" action="\/api\/auth\/logout"[^>]*id="logout-form"/);
   assert.doesNotMatch(html, /account-trigger|account-popover|id="avatar"|popovertarget="user"/);
   assert.doesNotMatch(html, /https?:\/\/[^"']*workers\.dev/);
