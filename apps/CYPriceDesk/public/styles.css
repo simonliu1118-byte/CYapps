@@ -81,6 +81,7 @@ cy-side-nav:not(:defined) > * { display: block; margin: 0 0 10px; animation: cy-
 .data-table th, .data-table td { padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; text-align: left; overflow-wrap: anywhere; }
 .data-table th { background: var(--surface-muted); color: var(--text-muted); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
 .data-table tr:last-child td { border-bottom: 0; }
+.data-table :is(th, td) + :is(th, td) { border-left: 1px solid var(--border); }
 .data-table .num { text-align: right; white-space: nowrap; }
 .data-table tr.clickable { cursor: pointer; }
 .data-table tr.clickable:hover td { background: var(--surface-muted); }
@@ -119,7 +120,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 input[type="checkbox"] { width: 16px; height: 16px; min-height: 0; accent-color: var(--accent); }
 select { padding-right: 28px; width: auto; }
 textarea { resize: none; min-height: 64px; padding-block: 6px; }
-.toolbar select, .toolbar-group select { max-width: 200px; }
+.toolbar select, .toolbar-group select { flex: 0 0 auto; max-width: 200px; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
 .form-grid label, .field { display: grid; gap: 4px; align-content: start; color: var(--text-muted); font-size: var(--fs-sm); font-weight: 500; min-width: 0; }
 .form-grid label > :is(input, select, textarea) { color: var(--text); font-weight: 400; }
@@ -146,8 +147,6 @@ textarea { resize: none; min-height: 64px; padding-block: 6px; }
 #toast.visible { opacity: 1; transform: translate(-50%, 0); }
 #toast.visible.has-link { pointer-events: auto; }
 #toast a { color: inherit; font-weight: 600; text-decoration: underline; margin-left: 4px; }
-/* 停用的上一頁、下一頁改成淡色（清單第 9 項） */
-.pager button:disabled { opacity: .4; cursor: default; }
 
 /* ---------- Dialogs ---------- */
 dialog { width: 100%; max-width: none; max-height: none; margin: auto; padding: 0; border: 0; outline: none; background: transparent; color: var(--text); }
@@ -189,9 +188,11 @@ dialog::backdrop { background: var(--backdrop); }
 .data-table td a { overflow-wrap: anywhere; }
 
 /* ---------- 追蹤商品 ---------- */
-.pcell { display: grid; gap: 1px; font-size: var(--fs-sm); line-height: 1.4; }
+.pcell { display: grid; font-size: var(--fs-xs); line-height: 1.45; }
 .pcell b { font-size: var(--fs-md); }
-.gap { font-weight: 600; }
+.gap { font-weight: 600; white-space: nowrap; }
+.gap-note { color: var(--text-muted); font-size: var(--fs-xs); font-weight: 400; white-space: nowrap; }
+.pcard-stats dd small { display: block; color: var(--text-muted); font-size: var(--fs-xs); font-weight: 400; }
 .gap.warn { color: var(--danger); }
 .gap.ok { color: var(--success); }
 .pcards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
@@ -284,6 +285,7 @@ dialog::backdrop { background: var(--backdrop); }
 .candidate-menu summary::-webkit-details-marker { display: none; }
 .candidate-menu-items { display: grid; gap: 4px; margin-top: 6px; }
 .candidate-menu-items .btn { justify-content: flex-start; text-align: left; }
+:is(#review-pane, .candidate-table tr:has(.candidate-menu[open])) .candidate-menu-items { display: flex; flex-wrap: wrap; }
 .grok-batch-list { list-style: none; padding: 0; margin: 0; }
 .grok-batch-list li { display: flex; gap: 8px; align-items: flex-start; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .grok-batch-list small { display: block; margin-top: 2px; color: var(--text-muted); }
@@ -304,12 +306,6 @@ dialog::backdrop { background: var(--backdrop); }
 .data-table .grok-pick { width: 4rem; text-align: center; }
 .grok-selection { display: inline-flex; flex-direction: row; gap: 6px; align-items: center; justify-content: center; }
 .grok-selection span { display: none; }
-.data-table.wide.tracked-table { min-width: 990px; }
-.data-table .tracked-number, .data-table .tracked-delete { width: 4rem; white-space: nowrap; text-align: center; }
-.tracked-name { width: 16%; min-width: 150px; overflow-wrap: anywhere; }
-.tracked-spec { width: 26%; min-width: 230px; color: var(--text-muted); overflow-wrap: anywhere; }
-.tracked-trash { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 32px; padding: 0 8px; }
-.tracked-trash:hover { color: var(--danger); }
 
 .grok-origin { color: var(--text-muted); overflow-wrap: anywhere; }
 @media (max-width: 680px) {
@@ -319,90 +315,65 @@ dialog::backdrop { background: var(--backdrop); }
   .candidate-table tbody tr { display: grid; grid-template-columns: minmax(0,1fr) auto; padding: 8px; border-bottom: 1px solid var(--border); }
   .candidate-table tbody td { min-width: 0; border: 0; padding: 4px; overflow-wrap: anywhere; }
   .candidate-table tbody td { grid-column: 1 / -1; }
-  .candidate-table tbody .candidate-title { grid-area: 1 / 1; }
+  .candidate-table tbody .candidate-title { grid-area: 1 / 1 / 3 / 2; }
+  .candidate-table tbody .candidate-operation { grid-area: 2 / 2; }
+  .candidate-table tbody tr:has(.candidate-menu[open]) .candidate-operation { grid-area: auto / 1 / auto / -1; }
   .candidate-table tbody .candidate-price { grid-area: 1 / 2; }
   .candidate-table tbody .candidate-price::before { content: "搜尋價"; display: block; color: var(--text-muted); font-size: var(--fs-xs); }
-  .candidate-table tbody .grok-pick { grid-row: 2; width: auto; text-align: left; }
+  .candidate-table tbody .grok-pick { grid-row: 3; width: auto; text-align: left; }
   .candidate-table tbody .candidate-result:not(:has(.grok-result)) { display: none; }
   .candidate-table tbody td { width: auto; }
   .grok-selection span { display: inline; }
-  .data-table.wide.tracked-table { min-width: 0; }
-  .tracked-table, .tracked-table tbody { display: block; }
-  .tracked-table thead { display: none; }
-  .tracked-table tbody tr { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 2px 6px; padding: 8px; border-bottom: 1px solid var(--border); }
-  .tracked-table tbody td { width: auto; min-width: 0; border: 0; padding: 4px; }
-  .tracked-table tbody .tracked-name { grid-area: 1 / 2; align-self: center; }
-  .tracked-table tbody .tracked-number { grid-area: 1 / 1; align-self: center; }
-  .tracked-table tbody .tracked-delete { grid-area: 1 / 3; }
-  .tracked-table tbody .tracked-spec { grid-column: 2 / -1; }
-  .tracked-table tbody td:nth-child(n+4):not(.tracked-delete) { grid-column: 2 / -1; }
-  .tracked-table tbody td[data-mobile-label]::before { content: attr(data-mobile-label) " "; color: var(--text-muted); }
-  .tracked-table tbody td.num { text-align: left; }
 }
 
-.pager {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.pager {margin:12px 0}
-.pager button {padding:8px 12px}
-.mobile-detail {display:none}
 #review-pane .candidate-table {min-width:0}
 #review-pane .candidate-table thead {display:none}
-#review-pane .candidate-table tr,#review-pane .candidate-table td:not([hidden]) {display:block;width:auto}
+/* 複審窗格：品名與價格一行，原因與操作一行；打開操作選單時才整列展開 */
+#review-pane .candidate-table,#review-pane .candidate-table tbody,#review-pane .candidate-table td:not([hidden]) {display:block;width:auto}
+#review-pane .candidate-table tr {display:grid;grid-template-columns:minmax(0,1fr) auto;padding:8px}
+#review-pane .candidate-table td {border:0;padding:4px}
+#review-pane .candidate-table .candidate-title {grid-area:1 / 1 / 3 / 2}
+#review-pane .candidate-table .candidate-price {grid-area:1 / 2}
+#review-pane .candidate-table .candidate-operation {grid-area:2 / 2}
+#review-pane .candidate-table .candidate-result {grid-column:1 / -1}
+#review-pane .candidate-table td.candidate-result:not(:has(.grok-result)):not([hidden]) {display:none}
+#review-pane .candidate-table tr:has(.candidate-menu[open]) .candidate-operation {grid-area:auto / 1 / auto / -1}
 #review-pane .candidate-actions {justify-content:flex-end}
-@media(min-width:1000px){
+@media(min-width:1240px){
  #tracked.reviewing {grid-template-columns:minmax(0, 2fr) minmax(315px,1fr);align-items:start}
  #review-pane {position:sticky;top:62px;max-height:calc(100dvh - 70px);overflow:auto}
- .reviewing .tracked-table {min-width:0!important}
- .reviewing .tracked-table :is(th,td):nth-child(n+8),.reviewing .tracked-spec {display:none}
- .tracked-table :is(td,th){padding:6px 8px}
+ .reviewing :is(.tracked-time,.tracked-delete,.pcell-market,.gap-note) {display:none!important}
+ .reviewing .tracked-table .platform-cell {width:132px!important}
 }
-@media(max-width:999px){.reviewing #tracked-list-view {display:none}}
-@media(max-width:680px){
- #s-table,#s-table tbody,#s-table tr {display:block;min-width:0}
- #s-table thead {display:flex;flex-wrap:wrap}
- #s-table thead tr {display:flex}
- #s-table th:not(:has(button)){display:none}
- #s-table tbody tr {display:grid;grid-template-columns:minmax(0,1fr) auto;padding:9px;border-bottom:1px solid var(--border)}
- #s-table td {border:0;padding:4px;width:auto;min-width:0}
- #s-table td:nth-child(2),#s-table td:last-child {grid-column:1/-1}
- #s-table td:nth-child(3){grid-row:1;grid-column:2}
- #s-table .row-actions {flex-wrap:wrap}
- /* 手機卡片三個平台各一行（清單第 22 項）；只收起上次、下次查價 */
- .tracked-table tbody td:nth-child(8),.tracked-table tbody td:nth-child(9){display:none}
- .tracked-table .pcell {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
- .mobile-detail {display:block;font-size:13px;margin-top:8px}
- .tracked-table .tracked-delete {text-align:right}
- .tracked-table .tracked-delete summary {cursor:pointer}
-}
+@media(max-width:1239px){.reviewing #tracked-list-view {display:none}}
 .detail-jumps {display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-.detail-jumps button,.pager button,.batch-tools summary {cursor:pointer;background:var(--surface);color:var(--accent);border:1px solid var(--border);border-radius:6px;padding:6px 10px}
+.batch-tools summary {cursor:pointer;background:var(--surface);color:var(--accent);border:1px solid var(--border);border-radius:6px;padding:6px 10px}
 #pcards,#chart-box,#history-panel {scroll-margin-top:70px}
 .trash-table td small { display: block; }
 .trash-table .row-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
 
-/* 手機走查修正（V1.10.1）：「更多」選單打開時浮在卡片上，不把卡片撐寬；垃圾桶改成一筆一張卡片，不左右捲動 */
+/* 垃圾桶手機版：一件兩行，操作在右邊 */
 @media (max-width: 680px) {
-  .tracked-table .tracked-delete details { position: relative; }
-  .tracked-table .tracked-delete details[open] > .tracked-trash { position: absolute; top: calc(100% + 4px); right: 0; z-index: 5; background: var(--surface); box-shadow: 0 4px 12px rgb(0 0 0 / 0.15); }
   .data-table.wide.trash-table { min-width: 0; }
   .trash-table, .trash-table tbody { display: block; }
   .trash-table thead { display: none; }
-  .trash-table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2px 8px; padding: 8px; border-bottom: 1px solid var(--border); }
-  .trash-table tbody td { width: auto; min-width: 0; border: 0; padding: 4px; overflow-wrap: anywhere; }
-  .trash-table tbody td:first-child, .trash-table tbody .row-actions { grid-column: 1 / -1; }
-  .trash-table tbody td[data-mobile-label]:not(:first-child)::before { content: attr(data-mobile-label) " "; color: var(--text-muted); }
-  .trash-table .row-actions { justify-content: flex-start; }
+  .trash-table tbody tr { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 0 10px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+  .trash-table tbody td { width: auto; min-width: 0; border: 0; padding: 0; font-size: var(--fs-xs); color: var(--text-muted); }
+  .trash-table tbody td:first-child { grid-column: 1 / 4; color: var(--text); font-size: var(--fs-sm); }
+  .trash-table tbody .trash-left::before { content: "剩 "; }
+  .trash-table tbody .row-actions { grid-area: 1 / 4 / span 2; flex-wrap: nowrap; }
 }
 
-/* 手機操作紀錄（V1.10.4，使用者 2026-12-13）：和垃圾桶一樣改成一筆一張卡片，不左右捲動。
-   第一行時間與操作者，第二行動作，第三行內容（長內容自動換行） */
+/* 手機操作紀錄（V1.10.4，使用者 2026-12-13）：一筆兩行，不左右捲動。
+   第一行時間、操作者、動作，第二行內容（長內容自動換行） */
 @media (max-width: 680px) {
   .data-table.wide.audit-table { min-width: 0; }
   .audit-table, .audit-table tbody { display: block; }
   .audit-table thead { display: none; }
-  .audit-table tbody tr { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; padding: 8px; border-bottom: 1px solid var(--border); }
-  .audit-table tbody td { width: auto; min-width: 0; border: 0; padding: 2px 4px; overflow-wrap: anywhere; }
-  .audit-table tbody .audit-time, .audit-table tbody .audit-actor { color: var(--text-muted); font-size: 13px; }
-  .audit-table tbody .audit-action, .audit-table tbody .audit-detail { grid-column: 1 / -1; }
+  .audit-table tbody tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 1px 10px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+  .audit-table tbody td { width: auto; min-width: 0; border: 0; padding: 0; overflow-wrap: anywhere; }
+  .audit-table tbody .audit-time, .audit-table tbody .audit-actor { color: var(--text-muted); font-size: var(--fs-xs); }
+  .audit-table tbody .audit-detail { grid-column: 1 / -1; font-size: var(--fs-sm); }
 }
 
 /* 系統頁籤（V1.10.1，使用者 2026-12-13）：照 CY Web 的 .cy-op-tabs（一種頁籤樣式給所有模組）；資料庫頁籤只給管理員 */
@@ -440,24 +411,15 @@ cy-account-menu:not(:defined) button { min-height: 32px; padding: 0 10px; border
   .db-table .chip { white-space: normal; height: auto; }
 }
 
-/* 待確認頁（V1.10.5，使用者 2026-12-13 核准的設計稿）：一張表，分蝦皮／momo／酷澎筆數，整列可點；手機一件一張卡片 */
+/* 待確認頁（V1.10.5，使用者 2026-12-13 核准的設計稿）：一張表，分蝦皮／momo／酷澎筆數，整列可點；手機是同一張表（收起合計與時間） */
 .pending-name small { margin-top: 2px; }
-.pending-src-label { display: none; }
 .pending-table .pending-go { width: 1%; text-align: right; }
 .pending-table .pending-time { white-space: nowrap; color: var(--text-muted); font-size: var(--fs-sm); }
 @media (max-width: 680px) {
-  .pending-table, .pending-table tbody { display: block; }
-  .pending-table thead { display: none; }
-  .pending-table tbody tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 8px; padding: 12px; border-bottom: 1px solid var(--border); }
-  .pending-table tbody td { width: auto; min-width: 0; border: 0; padding: 0; text-align: left; }
-  .pending-table .pending-name { grid-column: 1 / 3; }
-  .pending-table .pending-total { grid-area: 1 / 3; text-align: right; }
-  .pending-table .pending-src { display: flex; align-items: center; gap: 6px; }
-  .pending-src-label { display: inline-flex; }
-  .pending-table .pending-time { grid-column: 1 / -1; }
-  .pending-table .pending-time::before { content: attr(data-mobile-label) " "; }
-  .pending-table .pending-go { grid-column: 1 / -1; width: auto; }
-  .pending-table .pending-go .btn { width: 100%; }
+  .pending-table :is(.pending-total, .pending-time) { display: none; }
+  .pending-table :is(th, td) { padding: 6px; }
+  .pending-table :is(th, td).num { width: 54px; text-align: center; }
+  .pending-table .pending-go { width: 58px; }
 }
 
 /* V1.12.0 換算與自家賣場（使用者 2026-12-13） */
@@ -467,3 +429,94 @@ cy-account-menu:not(:defined) button { min-height: 32px; padding: 0 10px; border
 .own-listings ul,.own-store-list{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}
 .own-listings li,.own-store-list li{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 #own-stores-list{margin-bottom:12px}
+
+/* ---------- 緊密表格（V1.13.5，使用者 2026-12-27）：照 CY Web，格線完整、一件兩行，電腦和手機同一張表，不用大卡片 ---------- */
+.tracked-table { table-layout: fixed; }
+.tracked-table :is(th, td) { padding: 6px 10px; }
+.tracked-table .tracked-number { width: 46px; padding-inline: 4px; text-align: center; }
+.tracked-table .platform-cell { width: 178px; }
+.tracked-table .tracked-pending { width: 72px; text-align: center; padding-inline: 4px; }
+.tracked-table .tracked-time { width: 112px; font-size: var(--fs-sm); }
+.tracked-table .tracked-time span { display: block; white-space: nowrap; }
+.tracked-table .tracked-delete { width: 44px; padding-inline: 4px; text-align: center; }
+.tracked-name strong, .tracked-name small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tracked-name strong { font-weight: 600; }
+.tracked-pending-phone { display: none; }
+.pcell-mine { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.pcell-mine b { font-weight: 600; }
+.pcell .gap { font-size: var(--fs-sm); }
+.pcell-market { color: var(--text-muted); white-space: nowrap; }
+.pcell-min::before { content: "· "; }
+.pcell-warn { color: var(--warning); white-space: nowrap; }
+.icon-btn { width: 32px; height: 32px; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--text-muted); }
+.icon-btn:hover { background: var(--surface-muted); color: var(--text); }
+.icon-btn.danger { color: var(--danger); }
+.icon-btn.danger:hover { background: var(--danger-soft); color: var(--danger); }
+.btn.act svg { width: 15px; height: 15px; }
+.s-sub, .narrow-only { display: none; }
+.detail-table :is(th, td) { padding: 6px 10px; }
+.detail-act { width: 84px; white-space: nowrap; text-align: center !important; }
+#s-table :is(th, td) { padding: 6px 10px; }
+#s-table td:nth-child(2) small { display: inline; margin-left: 8px; }
+.pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 12px 0; }
+.stepper { display: inline-flex; align-items: center; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); overflow: hidden; font-variant-numeric: tabular-nums; }
+.stepper button { min-width: 36px; min-height: var(--control-h); padding: 0; border: 0; background: transparent; color: var(--text); font-size: var(--fs-xl); line-height: 1; }
+.stepper button:hover:not(:disabled) { background: var(--surface-muted); }
+.stepper button:disabled { color: var(--text-subtle); opacity: .5; }
+.stepper span { min-width: 56px; padding: 0 6px; text-align: center; }
+@media (max-width: 1180px) and (min-width: 681px) {
+  .tracked-table .platform-cell { width: 128px; }
+  .tracked-table :is(.pcell-min, .gap-note, .tracked-time) { display: none; }
+}
+@media (max-width: 680px) {
+  .tracked-table :is(th, td) { padding: 5px 6px; font-size: var(--fs-xs); }
+  .tracked-table .tracked-number { width: 26px; padding-inline: 0; font-size: 0; }
+  .tracked-table td.tracked-number { font-size: var(--fs-xs); }
+  .tracked-table .platform-cell { width: 66px; }
+  .tracked-table th .src-tag { gap: 3px; }
+  .tracked-table :is(.tracked-pending, .tracked-time) { display: none; }
+  .tracked-table .tracked-delete { width: 36px; padding: 0; }
+  .tracked-name strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: var(--fs-sm); line-height: 1.35; white-space: normal; }
+  .tracked-pending-phone { display: block; margin-top: 2px; color: var(--text-muted); }
+  .tracked-pending-phone .chip { min-height: 20px; padding: 0 7px; }
+  .pcell-mine { flex-direction: column; gap: 0; }
+  .pcell .gap { font-size: var(--fs-xs); }
+  .pcell :is(.pcell-market, .pcell-last, .gap-note) { display: none; }
+  /* 查價結果：商品（平台、規格在品名下）、價格、操作三欄，同一張有格線的表 */
+  .data-table.wide#s-table { min-width: 0; }
+  #s-table :is(th, td) { padding: 6px; }
+  #s-table :is(th, td):is(:nth-child(1), :nth-child(4)) { display: none; }
+  #s-table .others-row td { display: table-cell; }
+  #s-table th:nth-child(3) { width: 66px; }
+  #s-table th:nth-child(5) { width: 104px; text-align: center; }
+  #s-table :is(th, td):nth-child(2) { border-left: 0; }
+  #s-table td:nth-child(2) { width: 100%; font-size: var(--fs-sm); line-height: 1.4; }
+  #s-table .s-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin-top: 2px; color: var(--text-muted); font-size: var(--fs-xs); }
+  #s-table td.num { font-size: var(--fs-sm); font-weight: 600; }
+  #s-table .row-actions { gap: 2px; justify-content: center; }
+  #s-table .btn.act { width: 30px; min-height: 34px; padding: 0; }
+  #s-table .btn.act span { display: none; }
+  /* 追蹤商品的工具列：搜尋一列、排序與按鈕一列、篩選一列（放不下就左右滑） */
+  #tracked-list-view > .toolbar { flex-flow: row wrap; gap: 8px; }
+  #tracked-list-view > .toolbar .toolbar-group { display: contents; }
+  #tracked-list-view > .toolbar .search { flex: 1 0 100%; }
+  #tracked-list-view > .toolbar select { flex: 1 1 0; padding-inline: 8px 22px; }
+  #tracked-list-view > .toolbar .btn { padding-inline: 10px; }
+  #tracked-list-view > .toolbar .segmented { order: 1; flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  #tracked-list-view > .toolbar .segmented button { flex: 1 0 auto; padding-inline: 8px; }
+  .wide-only { display: none; }
+  .narrow-only { display: block; margin-top: 2px; color: var(--text-muted); font-size: var(--fs-xs); }
+  .detail-table :is(th, td) { padding: 6px; font-size: var(--fs-sm); }
+  .detail-act { width: 72px; }
+  .detail-jumps { gap: 6px; }
+  /* 商品詳情三個平台：名稱、我的售價、連結同一行，數字第二行 */
+  .pcards { gap: 8px; }
+  .pcard { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 10px; align-items: baseline; padding: 8px 12px; }
+  .pcard-head { display: contents; }
+  .pcard-head strong { font-size: var(--fs-md); }
+  .pcard-head a { grid-area: 1 / 3; }
+  .pcard-mine { grid-area: 1 / 2; margin: 0; gap: 6px; flex-wrap: nowrap; white-space: nowrap; }
+  .pcard-mine b { font-size: var(--fs-lg); }
+  .pcard-mine small { display: none; }
+  .pcard-stats, .pcard .hint { grid-column: 1 / -1; }
+}

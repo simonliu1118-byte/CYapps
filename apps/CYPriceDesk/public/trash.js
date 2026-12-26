@@ -23,7 +23,7 @@ function render() {
     <td data-mobile-label="商品"><strong>${esc(p.name)}</strong>${p.isTest ? ' <span class="chip">測試</span>' : ''}<small class="muted">型號 ${esc(p.model) || '未設定'} · ${p.packageQuantity} ${esc(p.packageUnit)}</small></td>
     <td data-mobile-label="刪除者">${esc(p.deletedBy) || '—'}</td>
     <td data-mobile-label="刪除時間">${esc(displayTime(p.deletedAt))}</td>
-    <td data-mobile-label="剩下">${p.daysLeft} 天</td>
+    <td class="trash-left" data-mobile-label="剩下">${p.daysLeft} 天</td>
     <td class="row-actions"><button type="button" class="btn small" data-trash-act="restore">救回</button><button type="button" class="btn small danger" data-trash-act="purge">立即永久刪除</button></td></tr>`).join('')}</tbody></table></div>`;
 }
 
