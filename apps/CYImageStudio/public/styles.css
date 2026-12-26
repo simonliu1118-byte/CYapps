@@ -1,4 +1,5 @@
-@font-face{font-family:"Noto Sans TC";src:url("/vendor/tc.ttf") format("truetype");font-weight:100 900}
+/* 只供出圖：檔案是 Noto Sans TC，另取名稱，介面文字才會和其他網站用同一套系統字型。 */
+@font-face{font-family:"CYStudioArt";src:url("/vendor/tc.ttf") format("truetype");font-weight:100 900}
 :root{
   --bg:#f6f6f9;--surface:#fff;--surface-muted:#f8f8fb;--surface-sunken:#f1f1f6;
   --border:#e3e3ec;--border-strong:#c9cad8;--border-input:#8e91a6;
@@ -9,7 +10,7 @@
   --fs-xs:12px;--fs-sm:13px;--fs-md:14px;--fs-lg:16px;--fs-xl:18px;--fs-2xl:20px;
   --control-h:32px;--control-h-sm:28px;--radius-sm:6px;--radius-md:8px;--radius-lg:10px;
   --sidebar-w:216px;--topbar-h:56px;--gutter:20px;
-  font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;
+  font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;font-synthesis:none;
 }
 *{box-sizing:border-box}
 body{margin:0;background:#dcdce4;color:var(--text);font-size:var(--fs-md);line-height:1.55}
@@ -21,10 +22,14 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .app{display:grid;grid-template-columns:var(--sidebar-w) minmax(0,1fr);height:100%}
 .nav{display:flex;flex-direction:column;gap:12px;padding:12px 10px;border-right:1px solid var(--border);background:var(--surface)}
 .brand{display:flex;align-items:center;gap:10px;padding:6px 8px 12px;border-bottom:1px solid var(--border)}
-.brand img{width:34px;height:34px}
-.brand-name{display:block;font-size:var(--fs-lg);font-weight:700;line-height:1.25}
-.brand-sub{display:block;font-size:var(--fs-xs);color:var(--text-muted)}
-.nav-group{display:grid;gap:2px}
+/* 圖示檔四邊留白 7%，放大後外框才與 CY Web 的 34px 圖示一樣大 */
+.brand img{width:40px;height:40px;margin:-3px}
+.brand-name{display:block;font-size:var(--fs-lg);font-weight:700;line-height:1.42}
+.brand-org{display:block;margin-bottom:1px;font-size:11px;color:var(--text-muted);line-height:16.2px}
+.nav-group{display:grid;gap:2px}.nav-group+.nav-group{margin-top:2px}
+.nav-item svg{stroke-width:1.7}
+.nav .nav-item:hover:not(:disabled):not(.active){background:var(--surface-muted);color:var(--text)}
+.nav .nav-item.active:hover:not(:disabled){background:var(--accent-soft)}
 .nav-label{padding:4px 10px 2px;font-size:var(--fs-xs);font-weight:600;color:var(--text-subtle)}
 .nav-item{display:flex;align-items:center;gap:10px;min-height:34px;padding:6px 10px;border-radius:var(--radius-md);color:var(--text-muted);font-weight:500}
 .nav-item.active{background:var(--accent-soft);color:var(--accent);font-weight:600}
@@ -96,7 +101,7 @@ cy-account-menu:not(:defined){display:inline-flex;align-items:center;gap:8px;min
 .vsep{width:1px;height:20px;background:var(--border);margin:0 4px}
 .spacer{flex:1}
 .stage{flex:1;min-height:0;display:grid;place-items:center;background:var(--surface-sunken);margin:0;padding:18px;position:relative}
-.art{position:relative;width:min(100%,600px);aspect-ratio:1;background:#fff;box-shadow:var(--shadow-sm);font-family:"Noto Sans TC"}
+.art{position:relative;width:min(100%,600px);aspect-ratio:1;background:#fff;box-shadow:var(--shadow-sm);font-family:"CYStudioArt"}
 .canvas-foot{display:flex;align-items:center;gap:10px;min-height:48px;padding:8px 16px;border-top:1px solid var(--border)}
 .select{height:var(--control-h);padding:0 28px 0 10px;border:1px solid var(--border-input);border-radius:var(--radius-md);background:var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='14' height='14' fill='none' stroke='%23676b7e' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 8px center;appearance:none;font-size:var(--fs-md)}
 /* artwork (mock of the composed image) */

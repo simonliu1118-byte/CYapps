@@ -82,7 +82,7 @@ function htmlPage(status, heading, message, withSignInButton, extraCookies = [])
 <title>${heading} · 商品圖套版工具</title><link rel="icon" type="image/svg+xml" href="/icon.svg">
 <style>
 :root{--bg:#f6f6f9;--surface:#fff;--border:#e3e3ec;--text:#282a3a;--muted:#676b7e;--accent:#0f5e73;--accent-hover:#0b4b5c;
-font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;color:var(--text)}
+font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;font-synthesis:none;color:var(--text)}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);font-size:14px;line-height:1.5}
 .screen{min-height:100dvh;display:grid;place-items:center;padding:24px 16px}
 .card{width:min(400px,100%);padding:32px;border:1px solid var(--border);border-radius:14px;background:var(--surface)}
