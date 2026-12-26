@@ -16,6 +16,7 @@
     <Compile Include="..\..\ItemQueryModels.cs" Link="Linked\ItemQueryModels.cs" />
     <Compile Include="..\..\Invq01Layout.cs" Link="Linked\Invq01Layout.cs" />
     <Compile Include="..\..\ItemNameSearch.cs" Link="Linked\ItemNameSearch.cs" />
+    <Compile Include="..\..\CustomerSync.cs" Link="Linked\CustomerSync.cs" />
     <Compile Include="..\..\PartyQuery.cs" Link="Linked\PartyQuery.cs" />
     <Compile Include="..\..\SalesOrderQuery.cs" Link="Linked\SalesOrderQuery.cs" />
     <Compile Include="..\..\RestockQuery.cs" Link="Linked\RestockQuery.cs" />

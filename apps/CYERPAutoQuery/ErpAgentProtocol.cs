@@ -59,20 +59,22 @@ internal sealed record ErpAgentJob(string Id, string ItemNo, bool IncludeHistory
     public const string RestockQueryType = "RESTOCK";
     /// <summary>商品主檔同步 (CY Web, user 2026-12-09): many 品號's 單頭 from INVI02 資料瀏覽 轉出全部.</summary>
     public const string ItemSyncType = "ITEM_SYNC";
+    /// <summary>客戶主檔同步 (CY Web, user 2026-12-27): many customers from COPI01 資料瀏覽 轉出全部, every column.</summary>
+    public const string CustomerSyncType = "CUSTOMER_SYNC";
     /// <summary>官方檔案代下載 (user 2026-12-12): 健保署 answers Taiwan IP addresses only; no ERP involved.</summary>
     public const string OfficialDownloadType = "OFFICIAL_DOWNLOAD";
     public const string StocktakeSyncType = "STOCKTAKE_SYNC";
     public const string StocktakeWriteType = "STOCKTAKE_WRITE";
     /// <summary>Every query type this Agent runs; sent with each claim so CY Web only hands those out.</summary>
     public static readonly IReadOnlyList<string> SupportedTypes =
-        [ItemQuery, NameSearch, CustomerQuery, CustomerSearch, SupplierQuery, SupplierSearch, PurchaseQueryType, SalesQueryType, ReceivableQueryType, OrderQueryType, RestockQueryType, StocktakeSyncType, StocktakeWriteType, ItemSyncType, OfficialDownloadType];
+        [ItemQuery, NameSearch, CustomerQuery, CustomerSearch, SupplierQuery, SupplierSearch, PurchaseQueryType, SalesQueryType, ReceivableQueryType, OrderQueryType, RestockQueryType, StocktakeSyncType, StocktakeWriteType, ItemSyncType, OfficialDownloadType, CustomerSyncType];
 
     public string QueryType { get; init; } = ItemQuery;
     public string? Keyword { get; init; }
     public bool IsNameSearch => QueryType == NameSearch;
     /// <summary>A customer, supplier, 銷貨銷退 or 未收款 job (not the item queries).</summary>
     public bool IsBusiness => QueryType is CustomerQuery or CustomerSearch or SupplierQuery or SupplierSearch
-        or PurchaseQueryType or SalesQueryType or ReceivableQueryType or OrderQueryType or RestockQueryType or ItemSyncType;
+        or PurchaseQueryType or SalesQueryType or ReceivableQueryType or OrderQueryType or RestockQueryType or ItemSyncType or CustomerSyncType;
 
     /// <summary>CUSTOMER_*／SUPPLIER_*: whose form is queried.</summary>
     public ErpParty Party => QueryType is SupplierQuery or SupplierSearch ? ErpParty.Supplier : ErpParty.Customer;
@@ -122,6 +124,7 @@ internal sealed record ErpAgentJob(string Id, string ItemNo, bool IncludeHistory
         RestockQueryType => $"進貨輔助（{DateFrom}～{DateTo}）",
         OfficialDownloadType => $"官方檔案下載（{Purpose}）",
         ItemSyncType => Codes.Count > 0 ? $"商品同步 {Codes.Count} 個品號" : $"商品同步 {CodeFrom}～{CodeTo}",
+        CustomerSyncType => Codes.Count > 0 ? $"客戶同步 {Codes.Count} 個客戶代號" : $"客戶同步 {CodeFrom}～{CodeTo}",
         StocktakeSyncType => OnlySheet is null ? "盤點更新" : $"盤點更新 {OnlySheet}",
         StocktakeWriteType => $"盤點寫回 {SheetNo}",
         _ => ItemNo
@@ -273,6 +276,8 @@ internal static partial class ErpAgentProtocol
                 };
             case ErpAgentJob.ItemSyncType:
                 return ParseItemSyncClaim(job, id!);
+            case ErpAgentJob.CustomerSyncType:
+                return ParseCustomerSyncClaim(job, id!);
             case ErpAgentJob.OfficialDownloadType:
                 // The url is checked when the job runs, so a bad one is reported as DOWNLOAD_REJECTED, not lost.
                 return new ErpAgentJob(id!, string.Empty)
@@ -317,6 +322,26 @@ internal static partial class ErpAgentProtocol
         return new ErpAgentJob(id, string.Empty) { QueryType = ErpAgentJob.ItemSyncType, CodeFrom = from, CodeTo = to, IncludeCost = includeCost };
     }
 
+    /// <summary>
+    /// CUSTOMER_SYNC claim, shaped like ITEM_SYNC: <c>codes</c> (1..100 客戶代號) or <c>codeFrom</c>＋<c>codeTo</c>
+    /// (CY Web's parseCustomerSyncTarget: printable ASCII, no quote, codeFrom ≦ codeTo). No includeCost.
+    /// </summary>
+    private static ErpAgentJob ParseCustomerSyncClaim(JsonObject job, string id)
+    {
+        if (job["codes"] is JsonArray list)
+        {
+            var codes = list.Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s.Trim() : "").ToList();
+            if (codes.Count is 0 or > CustomerSync.MaxBatch || !codes.All(CustomerSync.IsUsable))
+                throw new InvalidDataException($"客戶同步的 codes 須為 1～{CustomerSync.MaxBatch} 個客戶代號。");
+            return new ErpAgentJob(id, string.Empty) { QueryType = ErpAgentJob.CustomerSyncType, Codes = codes.Distinct(StringComparer.OrdinalIgnoreCase).ToList() };
+        }
+        var from = OptionalString(job["codeFrom"])?.Trim() ?? "";
+        var to = OptionalString(job["codeTo"])?.Trim() ?? "";
+        if (!CustomerSync.IsUsable(from) || !CustomerSync.IsUsable(to) || ItemCodeConditions.Compare(from, to) > 0)
+            throw new InvalidDataException("客戶同步要有 codes，或 codeFrom≦codeTo 的客戶代號範圍。");
+        return new ErpAgentJob(id, string.Empty) { QueryType = ErpAgentJob.CustomerSyncType, CodeFrom = from, CodeTo = to };
+    }
+
     private static string? OptionalString(JsonNode? node) =>
         node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
@@ -355,6 +380,23 @@ internal static partial class ErpAgentProtocol
         }).ToArray());
         body["total"] = result.Items.Count;
         body["truncated"] = more;
+        return body.ToJsonString(JsonOptions);
+    }
+
+    /// <summary>
+    /// CUSTOMER_SYNC: one entry per customer in 客戶代號 order with every <see cref="CustomerSyncFieldCatalog.Fields"/>
+    /// field in catalog order; the request echoed. truncated: the range holds more customers after the last one
+    /// sent (a page is at most 500); CY Web asks again from that 客戶代號. A NOT_FOUND page is never truncated.
+    /// </summary>
+    public static string CustomerSyncBody(ErpAgentJob job, ItemSearchResult result, bool more, string agentVersion)
+    {
+        var found = result.Items.Count > 0;
+        var body = CompleteObject(found ? "FOUND" : "NOT_FOUND", [], [], null, (long)result.Elapsed.TotalMilliseconds, agentVersion);
+        if (job.Codes.Count > 0) body["codes"] = new JsonArray(job.Codes.Select(c => (JsonNode)c).ToArray());
+        else { body["codeFrom"] = job.CodeFrom; body["codeTo"] = job.CodeTo; }
+        body["items"] = new JsonArray(result.Items.Select(row => (JsonNode)new JsonObject { ["fields"] = Fields(row) }).ToArray());
+        body["total"] = result.Items.Count;
+        body["truncated"] = found && more;
         return body.ToJsonString(JsonOptions);
     }
 
