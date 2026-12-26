@@ -1,11 +1,15 @@
 # CYImageStudio TODO
 
+## 目前基準
+
+- 正式站：**V1.0.6**，2026-12-27 由 #731 合併並部署。V1.0.3 起右上角帳號選單、V1.0.6 起左邊目錄與深淺色切換改用 CYID 共用元件，並支援深色（畫布與輸出圖片不受影響）。
+- [ ] 使用者在正式站看目錄、手機滑出選單與深色畫面。
+
 ## V0.3.0
 
 [工作單及驗收紀錄](docs/work-orders/WO-0.3.0.md) · [素材轉檔](scripts/MIGRATION.md)
 
-- 等 Claude Code 審查與 Simon 核准。現階段不合併、不部署。
-- 發布前須補上 Environment secret `CF_CYIMAGESTUDIO_CUSTOM_DOMAIN`。不可改用 Variables。
+- 已合併並部署，之後的版本見 `CHANGELOG.md`。
 - 正式驗收須在私有環境以完整素材及舊版成品做像素比對。未設定的四個平台保持停用。
 - 舊版共用背景與個人存檔需要先確認歸屬再匯入，不自動散發。
 - 部署後在正式環境確認 `/_cyid/ui/account-menu/v1.js` 回 200、帳號選單顯示正常且 Chrome console 無 CSP 錯誤。

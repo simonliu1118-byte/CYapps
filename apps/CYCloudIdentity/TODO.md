@@ -5,12 +5,13 @@
 ## 共用左邊目錄元件（CYID 0.6.0）— 2026-12-27
 
 - Source **0.6.0 Build 0／consumer contract 1.6.0**（minimum 1.0.0，**BACKWARD_COMPATIBLE**）：`/ui/side-nav/v1.js`（`<cy-side-nav>`、`<cy-nav-toggle>`）、`/ui/theme-switch/v1.js`（`<cy-theme-switch>`），無 migration。
-- [ ] 部署順序：**CYID 0.6.0 先上線**，再部署 CY Web、CYImageStudio、CYPriceDesk、CYWatermark web。
+- [x] CYID 0.6.0 已部署（2026-12-27，#731）；之後 CY Web V0.34.27、CYImageStudio V1.0.6、CYPriceDesk V1.13.4、CYWatermark web 0.1.5 均已部署改用。
+- [ ] CYACCweb 尚未改用左邊目錄與深淺色切換共用元件；下次調整其介面時再評估。
 
 ## 共用帳號選單元件（CYID 0.5.0）— 2026-12-21
 
 - Source **0.5.0 Build 0／consumer contract 1.5.0**（minimum 1.0.0，**BACKWARD_COMPATIBLE**）：`/ui/account-menu/v1.js`（`<cy-account-menu>`）。
-- [ ] PR exact-head CI、合併、部署 CYID 0.5.0；CY Web 同步 canonical 鏡像並改用元件；CYACCweb／CYPriceDesk／CYImageStudio 逐一改用（CSP 加 CYID origin）。
+- [x] CYID 0.5.0／0.5.1 已部署（2026-12-21），0.5.2（外觀列上方多餘分隔線）已部署（2026-12-27）；CY Web、CYACCweb、CYPriceDesk、CYImageStudio 與 CYWatermark web 均已改用，由各站同源轉送元件。
 
 ## 入口顯示登入 Email（CYID 0.4.3）— 2026-11-25
 
