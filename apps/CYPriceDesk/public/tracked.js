@@ -1,10 +1,10 @@
 // 追蹤商品: list (per-platform comparison, 最需要注意 ordering), detail (three platform cards, trend chart, candidates,
 // manual comparisons, price history), add / edit (從 CY Web 帶入) and "check now". 我的售價 and its history are read from CY Web by
 // CY Web 品號 and are edited only there. All data comes from /api/tracked (audited on the server).
-import {displayTime, money} from './core.js';
+import {displayTime, money, moneyShort, shortTime} from './core.js';
 import {sanitizeAttributes} from './catalog-core.js';
 import {PLATFORMS, PLATFORM_COLOR, PLATFORM_LABEL, byAttention, needsAttention} from './compare.js';
-import {$, api, esc, showError, tag, toast} from './ui.js';
+import {$, api, esc, pager, showError, tag, toast} from './ui.js';
 import {createChart} from './chart.js';
 import {candidateTable, bindJudging, candidateTasks, refreshCandidateTasks, sendable} from './candidates.js';
 import {loadPending} from './pending.js';
@@ -18,13 +18,14 @@ let products = [], filter = 'all', detail = null, candTab = 'pending', chartStat
 
 const attrText = attrs => Object.entries(attrs || {}).map(([k, v]) => `${esc(k)}：${esc(v)}`).join('、') || '—';
 const trashIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5"/></svg>';
+const editIcon = '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg>';
 const attrLines = attrs => Object.entries(attrs || {}).map(([k, v]) => `${k}=${v}`).join('\n');
 const packText = p => `${p.packageQuantity} ${esc(p.packageUnit)}`;
 const when = value => value ? esc(displayTime(value)) : '—';
 const stateChip = p => p.active ? '<span class="chip success">啟用</span>' : '<span class="chip">停用</span>';
 // 用了換算價的（同規格不到 3 筆），差距和中位數旁都標「含換算」（使用者 2026-12-13）。
 const convertedTag = c => c.convertedCount ? ` <span class="chip" title="同規格不到 3 筆，中位數含 ${c.convertedCount} 筆其他包裝的換算價">含換算 ${c.convertedCount} 筆</span>` : '';
-const gapHtml = c => c.gap === null ? '<span class="muted">—</span>' : `<span class="gap ${c.warn ? 'warn' : 'ok'}">${c.gap > 0 ? '+' : ''}${(c.gap * 100).toFixed(1)}%${c.convertedCount ? ' · 含換算' : ''}</span>`;
+const gapHtml = (c, note = true) => c.gap === null ? '<span class="muted">—</span>' : `<span class="gap ${c.warn ? 'warn' : 'ok'}">${c.gap > 0 ? '+' : ''}${(c.gap * 100).toFixed(1)}%</span>${note && c.convertedCount ? '<small class="gap-note">含換算</small>' : ''}`;
 const money0 = value => value === null ? '—' : money(value);
 // 清單第 23 項：最低價來自手動比價時，價格旁標「手動 MM-DD」，最後成功也寫手動比價的日期。
 const manualTag = c => c.manualDay ? ` <span class="chip">手動 ${esc(c.manualDay.slice(5))}</span>` : '';
@@ -38,14 +39,13 @@ function stale(p,platform) {
   const upstream=platform==='momo'?'momo':'feebee';
   return p.freshness && !['ok','no_match','no_price'].includes(p.freshness[upstream+'_status']);
 }
-function worstPlatform(p) {
-  return PLATFORMS.reduce((a,b)=>(p.platforms[b].gap??-Infinity)>(p.platforms[a].gap??-Infinity)?b:a);
-}
 function platformCell(p, platform) {
   const c = p.platforms[platform];
   // Say why a platform has no price instead of a bare dash (清單第 6 項).
   if (!stale(p,platform) && c.min === null && c.mine === null) return `<span class="muted">${p.lastRunAt ? '尚未採用' : '尚未查價'}</span>`;
-  return `<div class="pcell">${c.mine === null ? '' : `<span>我的 <b>${money(c.mine)}</b></span>`}<span class="${c.mine === null ? '' : 'muted'}">${c.min === null ? `市場 ${stale(p,platform) ? '查價失敗' : '尚未採用'}` : `市場中位 ${money(c.median)} · 最低 ${money(c.min)}`}${manualTag(c)}${convertedTag(c)}</span>${c.mine === null ? '' : gapHtml(c)}<small>${stale(p,platform)?'查價異常 · ':''}最後成功 ${c.manualDay ? `手動 ${esc(c.manualDay)}` : when(p.freshness?.[platform==='momo'?'momoAt':'feebeeAt'])}</small></div>`;
+  // Two lines: 我的售價 with the gap, then the market. A third line only when something needs a look (查價失敗、手動比價).
+  const failed = stale(p, platform), last = c.manualDay ? `手動 ${esc(c.manualDay.slice(5))}` : `上次成功 ${esc(shortTime(p.freshness?.[platform === 'momo' ? 'momoAt' : 'feebeeAt']))}`;
+  return `<div class="pcell"><span class="pcell-mine">${c.mine === null ? '<span class="muted">不比價</span>' : `<b>${moneyShort(c.mine)}</b>`} ${c.mine === null || c.gap === null ? '' : gapHtml(c)}</span><span class="pcell-market">${c.min === null ? '市場尚未採用' : `<span>中位 ${moneyShort(c.median)}</span> <span class="pcell-min">最低 ${moneyShort(c.min)}</span>`}</span>${failed ? `<span class="pcell-warn">查價失敗<span class="pcell-last"> · ${last}</span></span>` : c.manualDay ? `<span class="pcell-last muted">${last}</span>` : ''}</div>`;
 }
 function renderList() {
   const q = $('tr-search').value.trim().toLocaleLowerCase(), sort = $('tr-sort').value;
@@ -60,13 +60,16 @@ function renderList() {
   const pages=Math.ceil(rows.length/20);
   page=Math.min(page,pages);
   const start=(page-1)*20;
-  $('tr-list').innerHTML = `<div class="table-wrap"><table class="data-table wide tracked-table"><thead><tr><th class="tracked-number">項次</th><th>商品</th><th class="tracked-spec">規格</th>${PLATFORMS.map(p => `<th>${tag(p)}</th>`).join('')}<th class="num">待確認</th><th>上次查價</th><th>下次查價</th><th class="tracked-delete" aria-label="操作"></th></tr></thead><tbody>${rows.slice(start,start+20).map((p, index) => `<tr class="clickable" data-id="${esc(p.id)}" tabindex="0">
-    <td class="tracked-number">${start + index + 1}</td><td class="tracked-name"><strong>${esc(p.name)}</strong><small>${esc(p.cywebItemNo)}</small> ${p.isTest ? '<span class="chip warning">測試</span>' : ''}${p.active ? '' : '<span class="chip">只手動查價</span>'}</td>
-    <td class="tracked-spec">型號 ${esc(p.model)} · ${packText(p)}${Object.keys(p.attributes).length ? ` · ${attrText(p.attributes)}` : ''}</td>
-    ${PLATFORMS.map(pl => `<td class="platform-cell ${pl===worstPlatform(p)?'worst':''}" data-mobile-label="${esc(PLATFORM_LABEL[pl])}">${platformCell(p, pl)}</td>`).join('')}
-    <td class="num" data-mobile-label="待確認">${p.pendingCount ? `<a class="chip warning" href="#tracked/review/${esc(p.id)}">待確認 ${p.pendingCount} 筆 ›</a>` : '0'}</td>
-    <td data-mobile-label="上次查價">${when(p.lastRunAt)}</td><td data-mobile-label="下次查價">${p.active ? when(p.nextRunAt) : '只手動查價'}</td>
-    <td class="tracked-delete"><details><summary aria-label="更多操作">更多</summary><button type="button" class="btn small tracked-trash" data-delete-tracked aria-label="刪除追蹤商品 ${esc(p.name)}" title="刪除追蹤商品">${trashIcon}<span>刪除</span></button></details><a class="mobile-detail" href="#tracked/${esc(p.id)}">詳情 ›</a></td></tr>`).join('')}</tbody></table></div><div class="pager"><button data-page="-1" ${page===1?'disabled':''}>上一頁</button> ${page}／${pages} 頁 · 共 ${rows.length} 件 <button data-page="1" ${page===pages?'disabled':''}>下一頁</button></div>`;
+  const pendingLink = p => p.pendingCount ? `<a class="chip warning" href="#tracked/review/${esc(p.id)}">${p.pendingCount} 筆</a>` : '';
+  $('tr-list').innerHTML = `<div class="table-wrap"><table class="data-table tracked-table"><thead><tr><th class="tracked-number">項次</th><th>商品</th>${PLATFORMS.map(p => `<th class="platform-cell">${tag(p)}</th>`).join('')}<th class="tracked-pending">待確認</th><th class="tracked-time">上次／下次查價</th><th class="tracked-delete" aria-label="操作"></th></tr></thead><tbody>${rows.slice(start,start+20).map((p, index) => {
+    const spec = [p.cywebItemNo && esc(p.cywebItemNo), p.model && `型號 ${esc(p.model)}`, packText(p), Object.keys(p.attributes).length && attrText(p.attributes)].filter(Boolean).join(' · ');
+    return `<tr class="clickable" data-id="${esc(p.id)}" tabindex="0">
+    <td class="tracked-number">${start + index + 1}</td>
+    <td class="tracked-name" title="${esc(p.name)}"><strong>${esc(p.name)}</strong><small>${spec}</small>${p.isTest ? '<span class="chip warning">測試</span>' : ''}${p.pendingCount ? `<span class="tracked-pending-phone">待確認 ${pendingLink(p)}</span>` : ''}</td>
+    ${PLATFORMS.map(pl => `<td class="platform-cell">${platformCell(p, pl)}</td>`).join('')}
+    <td class="tracked-pending">${pendingLink(p)}</td>
+    <td class="tracked-time" title="上次 ${when(p.lastRunAt)}　下次 ${p.active ? when(p.nextRunAt) : '只手動查價'}"><span>${esc(shortTime(p.lastRunAt))}</span><span class="muted">${p.active ? esc(shortTime(p.nextRunAt)) : '只手動查價'}</span></td>
+    <td class="tracked-delete"><button type="button" class="icon-btn danger" data-delete-tracked aria-label="刪除追蹤商品 ${esc(p.name)}" title="刪除">${trashIcon}</button></td></tr>`; }).join('')}</tbody></table></div>${pager(page, pages, `共 ${rows.length} 件`)}`;
 }
 $('tr-search').addEventListener('input', ()=>{page=1;renderList();});
 $('tr-sort').addEventListener('change', renderList);
@@ -79,7 +82,7 @@ let deletingProduct;
 const openFromRow = e => {
   const pager=e.target.closest('[data-page]');
   if(pager && e.type==='click'){page+=Number(pager.dataset.page);renderList();return;}
-  if(e.target.closest('a,summary')) { listScroll=scrollY; return; }
+  if(e.target.closest('a')) { listScroll=scrollY; return; }
   const row = e.target.closest('tr[data-id]');
   if (!row) return;
   if (e.target.closest('[data-delete-tracked]')) {
@@ -145,7 +148,7 @@ async function refreshDetail() { detail = await api('GET', `/api/tracked/${detai
 // Where 我的售價 came from (使用者 2026-12-13: 售價只在 CY Web 修改).
 export function cywebState(p) {
   if (!p.cywebItemNo) return '';
-  const read = p.cyweb.syncedAt ? `（${esc(displayTime(p.cyweb.syncedAt))} 讀取）` : '';
+  const read = p.cyweb.syncedAt ? `（${esc(shortTime(p.cyweb.syncedAt))} 讀取）` : '';
   if (p.cyweb.live === false) return `<small class="cyweb-state warn">暫時讀不到 CY Web，售價為上次讀到的${read}</small>`;
   if (p.cyweb.status === 'not_found') return '<small class="cyweb-state warn">CY Web 找不到這個品號</small>';
   if (p.cyweb.status === 'inactive') return `<small class="cyweb-state warn">CY Web 已停用這個品號${read}</small>`;
@@ -157,7 +160,7 @@ function platformCard(platform) {
   return `<div class="pcard" style="--c:${PLATFORM_COLOR[platform]}">
     <div class="pcard-head"><strong>${PLATFORM_LABEL[platform]}${platform === 'momo' ? '（MO店+）' : ''}</strong>${p.myUrls[platform] ? `<a href="${esc(p.myUrls[platform])}" target="_blank" rel="noopener noreferrer">我的商品頁</a>` : ''}</div>
     <div class="pcard-mine"><span>我的售價</span><b>${c.mine === null ? '不比價' : money(c.mine)}</b>${p.cywebItemNo ? '<small class="muted">來自 CY Web</small>' : ''}</div>
-    <dl class="pcard-stats"><div><dt>同規格最低</dt><dd>${money0(c.min)}${manualTag(c)}</dd></div><div><dt>中位數</dt><dd>${money0(c.median)}${convertedTag(c)}</dd></div><div><dt>比中位數</dt><dd>${gapHtml(c)}</dd></div><div><dt>計入筆數</dt><dd>${c.count}${c.convertedCount ? `<small class="muted">（同規格 ${c.count - c.convertedCount}、換算 ${c.convertedCount}）</small>` : ''}</dd></div></dl>
+    <dl class="pcard-stats"><div><dt>同規格最低</dt><dd>${money0(c.min)}${manualTag(c)}</dd></div><div><dt>中位數</dt><dd>${money0(c.median)}${convertedTag(c)}</dd></div><div><dt>比中位數</dt><dd>${gapHtml(c, false)}</dd></div><div><dt>計入筆數</dt><dd>${c.count}</dd></div></dl>
     ${c.mine === null ? `<p class="hint">${p.cywebItemNo ? 'CY Web 網路價留空或填 0，不與此平台比價。' : '沒有 CY Web 品號，不比價。'}</p>` : ''}</div>`;
 }
 
@@ -176,21 +179,21 @@ function renderDetail() {
     <div class="wide2"><span>查詢關鍵字</span>${keywords}</div>
     <div><span>上次查價</span>${when(p.lastRunAt)}${lastRun ? `<small class="muted run-status">momo：${esc(STATUS[lastRun.momoStatus] || lastRun.momoStatus)}；飛比：${esc(STATUS[lastRun.feebeeStatus] || lastRun.feebeeStatus)}</small>` : ''}</div>
     <div><span>下次查價</span>${p.active ? when(p.nextRunAt) : '只手動查價'}</div></div></section>
-  <nav class="detail-jumps" aria-label="商品明細區段"><button data-jump="pcards">比價</button><a href="#tracked/review/${esc(p.id)}">待確認 ${groupOf('pending').length} 筆 ›</a><button data-jump="chart-box">走勢</button><button data-jump="history-panel">紀錄</button></nav>
+  <nav class="detail-jumps" aria-label="商品明細區段"><button class="btn small" type="button" data-jump="pcards">比價</button><a class="btn small" href="#tracked/review/${esc(p.id)}">待確認 ${groupOf('pending').length} 筆</a><button class="btn small" type="button" data-jump="chart-box">走勢</button><button class="btn small" type="button" data-jump="history-panel">紀錄</button></nav>
   <section class="pcards" id="pcards">${PLATFORMS.map(platformCard).join('')}</section>
-  <section class="panel"><div class="panel-head"><h2>價格走勢 <small>市場為同規格商品；虛線為中位數，粗線為我的售價</small></h2></div><div id="chart-box"></div></section>
+  <section class="panel"><div class="panel-head"><h2>價格走勢</h2></div><div id="chart-box"></div></section>
   <section class="panel"><div class="panel-head"><h2>候選商品</h2><div class="segmented" role="group" aria-label="候選分類">${TABS.map(([k, label]) => `<button type="button" data-tab="${k}" class="${candTab === k ? 'selected' : ''}">${label} ${groupOf(k).length}</button>`).join('')}</div></div>
     ${candidateTasks(p.id,p.name,candidates.filter(sendable).length,candTab==='pending' && shown.length>0)}
     ${shown.length ? candidateTable(shown, p.id) : '<p class="muted">這個分類目前沒有商品。</p>'}
     ${detail.ownListings?.length ? `<details class="own-listings"><summary>自家賣場 ${detail.ownListings.length} 筆不列入</summary><ul>${detail.ownListings.map(o => `<li>${tag(o.source)} ${esc(o.title)} <button class="btn small" type="button" data-own-restore="${esc(JSON.stringify({source:o.source, listingKey:o.listingKey}))}">不是自家賣場</button></li>`).join('')}</ul></details>` : ''}</section>
-  <section class="panel"><div class="panel-head"><h2>手動比價 <small>平台為蝦皮、momo、酷澎者，30 天內計入該平台比較</small></h2><button class="btn" id="manual-add" type="button">新增手動比價</button></div>
-    ${manual.length ? `<div class="table-wrap"><table class="data-table wide"><thead><tr><th>平台</th><th>賣家</th><th class="num">價格</th><th>查價日期</th><th>狀態</th><th>備註</th><th>操作</th></tr></thead><tbody>${manual.map(m => `<tr class="${m.counted || !['shopee', 'momo', 'coupang'].includes(m.platform) ? '' : 'muted-row'}">
-      <td>${m.platform === 'other' ? '<span class="chip">其他</span>' : tag(m.platform)}</td><td>${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">${esc(m.seller) || '連結'}</a>` : esc(m.seller) || '—'}</td>
-      <td class="num">${money(m.price)}</td><td>${esc(m.checkedAt)}</td><td>${manualStatus(m)}</td><td>${esc(m.note) || '—'}</td>
-      <td><div class="row-actions"><button class="btn small" type="button" data-manual-edit="${esc(m.id)}">修改</button><button class="btn small" type="button" data-manual-del="${esc(m.id)}">刪除</button></div></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">尚無手動比價。看到其他賣場的價格，可以手動記一筆。</p>'}</section>
-  <section class="panel" id="history-panel"><div class="panel-head"><h2>售價調整紀錄 <small>來自 CY Web，售價請在 CY Web 商品頁修改</small></h2></div>
+  <section class="panel"><div class="panel-head"><h2 title="蝦皮、momo、酷澎的手動比價，30 天內計入該平台比較">手動比價</h2><button class="btn" id="manual-add" type="button">新增手動比價</button></div>
+    ${manual.length ? `<div class="table-wrap"><table class="data-table detail-table"><thead><tr><th>平台</th><th>賣家</th><th class="num">價格</th><th class="wide-only">查價日期</th><th class="wide-only">狀態</th><th class="wide-only">備註</th><th class="detail-act" aria-label="操作"></th></tr></thead><tbody>${manual.map(m => `<tr class="${m.counted || !['shopee', 'momo', 'coupang'].includes(m.platform) ? '' : 'muted-row'}">
+      <td>${m.platform === 'other' ? '<span class="chip">其他</span>' : tag(m.platform)}</td><td>${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">${esc(m.seller) || '連結'}</a>` : esc(m.seller) || '—'}<div class="narrow-only">${esc(m.checkedAt)} ${manualStatus(m)}${m.note ? ` ${esc(m.note)}` : ''}</div></td>
+      <td class="num">${moneyShort(m.price)}</td><td class="wide-only">${esc(m.checkedAt)}</td><td class="wide-only">${manualStatus(m)}</td><td class="wide-only">${esc(m.note) || '—'}</td>
+      <td class="detail-act"><button class="icon-btn" type="button" data-manual-edit="${esc(m.id)}" aria-label="修改" title="修改">${editIcon}</button><button class="icon-btn danger" type="button" data-manual-del="${esc(m.id)}" aria-label="刪除" title="刪除">${trashIcon}</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">尚無手動比價。看到其他賣場的價格，可以手動記一筆。</p>'}</section>
+  <section class="panel" id="history-panel"><div class="panel-head"><h2 title="來自 CY Web，售價請在 CY Web 商品頁修改">售價調整紀錄</h2></div>
     ${!p.cywebItemNo ? '<p class="muted">沒有 CY Web 品號，沒有售價紀錄。</p>' : priceChanges === null ? '<p class="muted">暫時讀不到 CY Web 的調價紀錄，請稍後再看。</p>'
-      : priceChanges.length ? `<div class="table-wrap"><table class="data-table wide"><thead><tr><th>時間</th><th>平台</th><th>操作者</th><th class="num">改前</th><th class="num">改後</th></tr></thead><tbody>${priceChanges.map(c => `<tr><td>${when(c.at)}</td><td>${tag(c.platform)}</td><td>${esc(c.actorName) || '—'}</td><td class="num">${c.oldPrice === null ? '不比價' : money(c.oldPrice)}</td><td class="num">${c.newPrice === null ? '不比價' : money(c.newPrice)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">CY Web 尚無這個品號的網路價調整紀錄。</p>'}</section>`;
+      : priceChanges.length ? `<div class="table-wrap"><table class="data-table detail-table"><thead><tr><th>時間</th><th>平台</th><th class="wide-only">操作者</th><th class="num">改前</th><th class="num">改後</th></tr></thead><tbody>${priceChanges.map(c => `<tr><td>${when(c.at)}<div class="narrow-only">${esc(c.actorName) || '—'}</div></td><td>${tag(c.platform)}</td><td class="wide-only">${esc(c.actorName) || '—'}</td><td class="num">${c.oldPrice === null ? '不比價' : moneyShort(c.oldPrice)}</td><td class="num">${c.newPrice === null ? '不比價' : moneyShort(c.newPrice)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">CY Web 尚無這個品號的網路價調整紀錄。</p>'}</section>`;
   createChart($('chart-box'), detail.chart, detail.today, chartState);
   refreshCandidateTasks($('tracked-detail-view'));
 }

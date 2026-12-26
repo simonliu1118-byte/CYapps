@@ -34,13 +34,16 @@ export const tag = platform => `<span class="src-tag" style="--c:${PLATFORM_COLO
 
 export const setBadge = count => updateNav({pending: count});
 
+/** 上一頁／下一頁膠囊（與 CY Web 的 Stepper 相同樣式）；只有一頁時只顯示筆數。attr is the data attribute carrying -1 / 1. */
+export const pager = (page, pages, count = '', attr = 'data-page') => `<div class="pager">${pages > 1 ? `<div class="stepper"><button type="button" ${attr}="-1" aria-label="上一頁" ${page === 1 ? 'disabled' : ''}>‹</button><span>${page}／${pages}</span><button type="button" ${attr}="1" aria-label="下一頁" ${page === pages ? 'disabled' : ''}>›</button></div>` : ''}<span class="muted">${count}</span></div>`;
+
 export function showError(id, error) { $(id).hidden = false; $(id).textContent = error.message; }
 
 // Dialog chrome shared by every dialog: × / cancel buttons (data-close).
 for (const button of document.querySelectorAll('[data-close]')) button.addEventListener('click', () => $(button.dataset.close).close());
 
-// Pop-up menus (更多、其他操作、更多操作) close with Esc or a click outside them (清單第 25 項).
-const MENUS = 'details.candidate-menu[open], details.batch-tools[open], .tracked-delete details[open]';
+// Pop-up menus (其他操作、更多操作) close with Esc or a click outside them (清單第 25 項).
+const MENUS = 'details.candidate-menu[open], details.batch-tools[open]';
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
   const open = [...document.querySelectorAll(MENUS)];

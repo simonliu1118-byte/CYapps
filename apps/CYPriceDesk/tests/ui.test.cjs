@@ -102,7 +102,7 @@ const DESKTOP = {width: 1440, height: 1000}, MOBILE = {width: 390, height: 844};
   assert((await rowOf('#tr-list tr', '3M 紙膠帶').innerText()).includes('+25.5%'));
   assert((await page.locator('#tr-list tbody tr').nth(1).innerText()).includes('羅技'));            // pending count breaks the 0-gap tie
   const newRow = await rowOf('#tr-list tr', '通氣膠帶 半吋 12入').innerText();
-  assert(newRow.includes('我的 $330.00') && newRow.includes('我的 $310.00'));
+  assert(newRow.includes('$330') && newRow.includes('$310'));
   await page.locator('[data-tr-filter="attention"]').click();
   assert.equal(await page.locator('#tr-list tr[data-id]').count(), 1);
   await page.locator('[data-tr-filter="pending"]').click();
@@ -111,7 +111,7 @@ const DESKTOP = {width: 1440, height: 1000}, MOBILE = {width: 390, height: 844};
   assert.equal(await page.locator('#tr-list tr[data-id]').count(), 1);
   await page.locator('[data-tr-filter="all"]').click();
   assert.deepEqual(await page.locator('.tracked-table .tracked-number').allInnerTexts(),['項次','1','2','3','4']);
-  assert((await page.locator('.tracked-table .tracked-spec').nth(1).innerText()).includes('型號 1530-0'));
+  assert((await page.locator('.tracked-table td.tracked-name').first().innerText()).includes('型號 1530-0'));
   await snap('tracked-list');
 
   // ---- detail: platform cards, chart toggles, tooltip ----
@@ -324,7 +324,6 @@ const DESKTOP = {width: 1440, height: 1000}, MOBILE = {width: 390, height: 844};
 
   await nav('#tracked');
   const inactive = rowOf('#tr-list tr','舊款膠台');
-  await inactive.locator('.tracked-delete summary').click();
   await inactive.getByRole('button',{name:/刪除追蹤商品/}).click();
   assert.equal(new URL(page.url()).hash,'#tracked');
   assert((await text('#tracked-delete-name')).includes('舊款膠台'));

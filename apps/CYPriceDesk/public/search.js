@@ -1,6 +1,6 @@
 // 查價 page: one keyword, one source selector (all / momo / shopee / coupang), one merged result table.
 // Spec parsing and manual 設定規格 (/api/classifications, shared and audited), exclusion, and 加入追蹤.
-import {displayTime, money} from './core.js';
+import {displayTime, money, moneyShort} from './core.js';
 import {classification, groups, listingKeyOf, matchesSearched, sanitizeAttributes, searchedModels, trackKeyword, uniqueListings} from './catalog-core.js';
 import {PLATFORM_LABEL} from './compare.js';
 import {$, api, esc, showError, tag, toast} from './ui.js';
@@ -105,7 +105,7 @@ function renderStatus() {
   const items = SOURCES.filter(s => statuses[s]).map(s => `<span class="${statuses[s].status === 'ok' ? '' : 'bad'}">${tag(s)} ${esc(statusText(s, statuses[s]))}</span>`);
   const checked = Object.values(statuses).map(r => r.checkedAt).filter(Boolean).sort().at(-1);
   $('s-status').innerHTML = items.join('') + (checked ? `<span class="muted">查價時間 ${esc(displayTime(checked))}</span>` : '')
-    + (sourceUrl ? `<a href="${esc(sourceUrl)}" target="_blank" rel="noopener noreferrer">飛比原始搜尋結果</a>` : '');
+    + (sourceUrl ? `<a href="${esc(sourceUrl)}" target="_blank" rel="noopener noreferrer" title="蝦皮、酷澎來自飛比的商品級第三方參考價，非即時或逐規格價格">飛比原始搜尋結果</a>` : '');
 }
 const sorters = {
   source: (a, b) => SOURCES.indexOf(a.source) - SOURCES.indexOf(b.source),
@@ -123,6 +123,13 @@ function specCell(p) {
   const parts = [p.model ? `<strong>${esc(p.model)}</strong>` : '', p.quantity ? `${p.quantity} ${esc(p.unit)}` : '', attrText(p.attributes)].filter(Boolean);
   return `${parts.join(' · ') || '<span class="muted">未辨識</span>'} ${chip}`;
 }
+// Icon and label on desktop, icon only on phones (same icons).
+const ACT_ICONS = {
+  spec: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0M6 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
+  exclude: 'M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M5.7 5.7l12.6 12.6',
+  track: 'M4 21h16M7 17V9m5 8V3m5 14v-5',
+};
+const actButton = (act, label) => `<button type="button" class="btn small act" data-act="${act}" aria-label="${label}" title="${label}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ACT_ICONS[act]}"/></svg><span>${label}</span></button>`;
 function render() {
   renderStatus();
   $('s-filter').innerHTML = [['all', '全部'], ...SOURCES.map(s => [s, PLATFORM_LABEL[s]])]
@@ -132,19 +139,18 @@ function render() {
   const matched = rows.filter(p => p.matched), others = rows.filter(p => !p.matched);
   const shown = matched.length && !showOthers ? matched : [...matched, ...others];
   const fold = matched.length && others.length
-    ? `<tr class="others-row"><td colspan="5"><button type="button" class="btn small" id="s-others" aria-expanded="${showOthers}">${showOthers ? '收起' : '展開'}其他結果 ${others.length} 筆</button> <span class="muted">標題裡沒有搜尋的型號</span></td></tr>` : '';
+    ? `<tr class="others-row"><td colspan="5"><button type="button" class="btn small" id="s-others" title="標題裡沒有搜尋的型號" aria-expanded="${showOthers}">${showOthers ? '收起' : '展開'}其他結果 ${others.length} 筆</button></td></tr>` : '';
   const rowHtml = p => `<tr class="${p.excluded ? 'is-excluded' : ''}${p.matched ? '' : ' is-other'}" data-i="${p.i}">
     <td>${tag(p.source)}</td>
-    <td><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.title)}</a>${p.seller ? `<small>${esc(p.seller)}</small>` : ''}</td>
-    <td class="num">${p.price === null ? '<span class="muted">未取得</span>' : money(p.price)}</td>
+    <td><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.title)}</a>${p.seller ? `<small>${esc(p.seller)}</small>` : ''}<div class="s-sub">${tag(p.source)} ${specCell(p)}</div></td>
+    <td class="num">${p.price === null ? '<span class="muted">未取得</span>' : moneyShort(p.price)}</td>
     <td>${specCell(p)}</td>
-    <td><div class="row-actions"><button type="button" class="btn small" data-act="spec">設定規格</button><button type="button" class="btn small" data-act="exclude">${p.excluded ? '取消排除' : '不使用'}</button><button type="button" class="btn small" data-act="track">加入追蹤</button></div></td></tr>`;
+    <td><div class="row-actions">${actButton('spec', '設定規格')}${actButton('exclude', p.excluded ? '取消排除' : '不使用')}${actButton('track', '加入追蹤')}</div></td></tr>`;
   $('s-body').innerHTML = rows.length ? shown.filter(p => p.matched).map(rowHtml).join('') + fold + shown.filter(p => !p.matched).map(rowHtml).join('')
     : `<tr><td colspan="5" class="muted">${effective.length ? '沒有符合篩選的商品。' : '沒有查到商品。'}</td></tr>`;
   for (const b of document.querySelectorAll('#s-table .sort')) b.parentElement.setAttribute('aria-sort', b.dataset.sort === sortKey ? (sortDir > 0 ? 'ascending' : 'descending') : 'none');
   renderSummary(rows);
   $('s-more').hidden = !momoNext;
-  $('s-disclaimer').hidden = !effective.some(p => p.source !== 'momo');
 }
 // One line: per-unit price summary of the largest spec groups among the rows shown.
 function renderSummary(rows) {

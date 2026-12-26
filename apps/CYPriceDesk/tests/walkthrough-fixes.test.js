@@ -93,3 +93,20 @@ test('手機操作紀錄：和垃圾桶一樣改成卡片，不左右捲動（V1
   assert.match(block, /\.audit-table tbody tr \{ display: grid;/);
   assert.match(block, /overflow-wrap: anywhere/);
 });
+
+test('緊密表格：操作直接在列上、手機同一張表不用大卡片、沒有英文代碼與多餘說明', async () => {
+  const {readFile} = await import('node:fs/promises');
+  const read = f => readFile(new URL('../public/' + f, import.meta.url), 'utf8');
+  const [html, tracked, pending, app, css] = await Promise.all(['index.html', 'tracked.js', 'pending.js', 'app.js', 'styles.css'].map(read));
+  assert.match(tracked, /<button type="button" class="icon-btn danger" data-delete-tracked/);
+  assert.doesNotMatch(tracked, /<summary aria-label="更多操作"|mobile-detail/);
+  assert.match(css, /\.data-table :is\(th, td\) \+ :is\(th, td\) \{ border-left/);
+  assert.doesNotMatch(css, /\.(tracked|pending)-table thead \{ display: none/);
+  assert.doesNotMatch(html + pending, /程式判斷不出|class="footnote"/);
+  // 每一種寫進操作紀錄的動作都有中文名稱。
+  const {readdir} = await import('node:fs/promises');
+  const src = new URL('../src/', import.meta.url), used = new Set();
+  for (const name of await readdir(src)) if (name.endsWith('.js')) for (const [, a] of (await readFile(new URL(name, src), 'utf8')).matchAll(/'((?:own_store|tracked|manual|judgment|classification|candidate|price|page_check|settings|retention|listing)\.[a-z_]+)'/g)) used.add(a);
+  assert(used.size > 10);
+  for (const action of used) assert(app.includes(`'${action}'`), `no label for ${action}`);
+});
