@@ -61,20 +61,22 @@ internal sealed record ErpAgentJob(string Id, string ItemNo, bool IncludeHistory
     public const string ItemSyncType = "ITEM_SYNC";
     /// <summary>客戶主檔同步 (CY Web, user 2026-12-27): many customers from COPI01 資料瀏覽 轉出全部, every column.</summary>
     public const string CustomerSyncType = "CUSTOMER_SYNC";
+    /// <summary>供應廠商主檔同步 (CY Web, user 2026-12-27): many suppliers from PURI01 資料瀏覽 轉出全部, every column.</summary>
+    public const string SupplierSyncType = "SUPPLIER_SYNC";
     /// <summary>官方檔案代下載 (user 2026-12-12): 健保署 answers Taiwan IP addresses only; no ERP involved.</summary>
     public const string OfficialDownloadType = "OFFICIAL_DOWNLOAD";
     public const string StocktakeSyncType = "STOCKTAKE_SYNC";
     public const string StocktakeWriteType = "STOCKTAKE_WRITE";
     /// <summary>Every query type this Agent runs; sent with each claim so CY Web only hands those out.</summary>
     public static readonly IReadOnlyList<string> SupportedTypes =
-        [ItemQuery, NameSearch, CustomerQuery, CustomerSearch, SupplierQuery, SupplierSearch, PurchaseQueryType, SalesQueryType, ReceivableQueryType, OrderQueryType, RestockQueryType, StocktakeSyncType, StocktakeWriteType, ItemSyncType, OfficialDownloadType, CustomerSyncType];
+        [ItemQuery, NameSearch, CustomerQuery, CustomerSearch, SupplierQuery, SupplierSearch, PurchaseQueryType, SalesQueryType, ReceivableQueryType, OrderQueryType, RestockQueryType, StocktakeSyncType, StocktakeWriteType, ItemSyncType, OfficialDownloadType, CustomerSyncType, SupplierSyncType];
 
     public string QueryType { get; init; } = ItemQuery;
     public string? Keyword { get; init; }
     public bool IsNameSearch => QueryType == NameSearch;
     /// <summary>A customer, supplier, 銷貨銷退 or 未收款 job (not the item queries).</summary>
     public bool IsBusiness => QueryType is CustomerQuery or CustomerSearch or SupplierQuery or SupplierSearch
-        or PurchaseQueryType or SalesQueryType or ReceivableQueryType or OrderQueryType or RestockQueryType or ItemSyncType or CustomerSyncType;
+        or PurchaseQueryType or SalesQueryType or ReceivableQueryType or OrderQueryType or RestockQueryType or ItemSyncType or CustomerSyncType or SupplierSyncType;
 
     /// <summary>CUSTOMER_*／SUPPLIER_*: whose form is queried.</summary>
     public ErpParty Party => QueryType is SupplierQuery or SupplierSearch ? ErpParty.Supplier : ErpParty.Customer;
@@ -125,6 +127,7 @@ internal sealed record ErpAgentJob(string Id, string ItemNo, bool IncludeHistory
         OfficialDownloadType => $"官方檔案下載（{Purpose}）",
         ItemSyncType => Codes.Count > 0 ? $"商品同步 {Codes.Count} 個品號" : $"商品同步 {CodeFrom}～{CodeTo}",
         CustomerSyncType => Codes.Count > 0 ? $"客戶同步 {Codes.Count} 個客戶代號" : $"客戶同步 {CodeFrom}～{CodeTo}",
+        SupplierSyncType => Codes.Count > 0 ? $"廠商同步 {Codes.Count} 個廠商代號" : $"廠商同步 {CodeFrom}～{CodeTo}",
         StocktakeSyncType => OnlySheet is null ? "盤點更新" : $"盤點更新 {OnlySheet}",
         StocktakeWriteType => $"盤點寫回 {SheetNo}",
         _ => ItemNo
@@ -278,6 +281,8 @@ internal static partial class ErpAgentProtocol
                 return ParseItemSyncClaim(job, id!);
             case ErpAgentJob.CustomerSyncType:
                 return ParseCustomerSyncClaim(job, id!);
+            case ErpAgentJob.SupplierSyncType:
+                return ParseSupplierSyncClaim(job, id!);
             case ErpAgentJob.OfficialDownloadType:
                 // The url is checked when the job runs, so a bad one is reported as DOWNLOAD_REJECTED, not lost.
                 return new ErpAgentJob(id!, string.Empty)
@@ -342,6 +347,26 @@ internal static partial class ErpAgentProtocol
         return new ErpAgentJob(id, string.Empty) { QueryType = ErpAgentJob.CustomerSyncType, CodeFrom = from, CodeTo = to };
     }
 
+    /// <summary>
+    /// SUPPLIER_SYNC claim, the same shape as CUSTOMER_SYNC: <c>codes</c> (1..100 廠商代號) or <c>codeFrom</c>＋<c>codeTo</c>
+    /// (CY Web's parseSupplierSyncTarget).
+    /// </summary>
+    private static ErpAgentJob ParseSupplierSyncClaim(JsonObject job, string id)
+    {
+        if (job["codes"] is JsonArray list)
+        {
+            var codes = list.Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s.Trim() : "").ToList();
+            if (codes.Count is 0 or > SupplierSync.MaxBatch || !codes.All(SupplierSync.IsUsable))
+                throw new InvalidDataException($"廠商同步的 codes 須為 1～{SupplierSync.MaxBatch} 個廠商代號。");
+            return new ErpAgentJob(id, string.Empty) { QueryType = ErpAgentJob.SupplierSyncType, Codes = codes.Distinct(StringComparer.OrdinalIgnoreCase).ToList() };
+        }
+        var from = OptionalString(job["codeFrom"])?.Trim() ?? "";
+        var to = OptionalString(job["codeTo"])?.Trim() ?? "";
+        if (!SupplierSync.IsUsable(from) || !SupplierSync.IsUsable(to) || ItemCodeConditions.Compare(from, to) > 0)
+            throw new InvalidDataException("廠商同步要有 codes，或 codeFrom≦codeTo 的廠商代號範圍。");
+        return new ErpAgentJob(id, string.Empty) { QueryType = ErpAgentJob.SupplierSyncType, CodeFrom = from, CodeTo = to };
+    }
+
     private static string? OptionalString(JsonNode? node) =>
         node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
@@ -399,6 +424,10 @@ internal static partial class ErpAgentProtocol
         body["truncated"] = found && more;
         return body.ToJsonString(JsonOptions);
     }
+
+    /// <summary>SUPPLIER_SYNC: the same body as <see cref="CustomerSyncBody"/>, one entry per supplier in 廠商代號 order.</summary>
+    public static string SupplierSyncBody(ErpAgentJob job, ItemSearchResult result, bool more, string agentVersion) =>
+        CustomerSyncBody(job, result, more, agentVersion);
 
     /// <summary>History rows sent at most (newest kept); the rest is counted in total.</summary>
     public const int MaxHistoryRows = 2000;

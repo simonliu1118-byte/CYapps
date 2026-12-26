@@ -1598,6 +1598,29 @@ internal sealed partial class ItemQueryService
             return (new ItemSearchResult($"{from}~{to}", page, null, elapsed), more);
         });
 
+    /// <summary>
+    /// 供應廠商主檔同步 (SUPPLIER_SYNC, user 2026-12-27): as <see cref="SyncCustomersAsync"/>, from PURI01 with every
+    /// <see cref="SupplierSyncFieldCatalog.Fields"/> column.
+    /// </summary>
+    public Task<(ItemSearchResult Result, bool More)> SyncSuppliersAsync(IReadOnlyList<string> codes, string? from, string? to,
+        IProgress<string> progress, CancellationToken cancellationToken) =>
+        GuardErpMessagesAsync(async () =>
+        {
+            if (codes.Count > 0)
+            {
+                var (listed, _, took) = await ListByConditionAsync(ErpForm.Puri01, SupplierSync.Condition(codes), $"supplier sync codes={codes.Count}",
+                    $"輸入進階設定廠商代號條件（{codes.Count} 個）", SupplierSyncExport.Parse, progress, cancellationToken);
+                return (new ItemSearchResult(string.Join(",", codes), SupplierSync.ForCodes(listed, codes), null, took), false);
+            }
+            var condition = from == FirstSyncCode ? SupplierSync.UpTo(to!) : SupplierSync.Range(from!, to!);
+            var (batch, limit, elapsed) = await ListByConditionAsync(ErpForm.Puri01, condition, $"supplier sync from={_log.Value(from!)}",
+                $"輸入進階設定廠商代號範圍（{from} 起）", SupplierSyncExport.Parse, progress, cancellationToken);
+            var page = SupplierSync.Page(batch, from!, to!);
+            var more = batch.Count >= (limit ?? SupplierSync.SyncPage) && page.Count > 0;
+            _log.Info("search", $"supplier sync page from={_log.Value(from!)} rows={batch.Count} items={page.Count} limit={limit?.ToString() ?? "?"} more={more}");
+            return (new ItemSearchResult($"{from}~{to}", page, null, elapsed), more);
+        });
+
     /// <summary>The 進階設定 condition box's character limit (EM_GETLIMITTEXT) once read, or null when it did not answer.</summary>
     public int? ConditionLimit { get; private set; }
 
