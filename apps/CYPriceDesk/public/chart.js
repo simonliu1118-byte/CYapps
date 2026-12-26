@@ -127,7 +127,7 @@ export function createChart(root, data, today, state) {
     // A diamond, not a dot, so a manual price on the platform's line reads as manual.
     for (const m of dots) {
       const cx = x(m.n), cy = y(m.price), r = 6.5;
-      el('polygon', {points: `${cx},${cy - r} ${cx + r},${cy} ${cx},${cy + r} ${cx - r},${cy}`, fill: '#fff', stroke: PLATFORM_COLOR[m.platform], 'stroke-width': 2.5, class: 'manual-mark'});
+      el('polygon', {points: `${cx},${cy - r} ${cx + r},${cy} ${cx},${cy + r} ${cx - r},${cy}`, fill: 'var(--surface)', stroke: PLATFORM_COLOR[m.platform], 'stroke-width': 2.5, class: 'manual-mark'});
     }
 
     const guide = el('line', {y1: MARGIN.t, y2: height - MARGIN.b, class: 'guide', visibility: 'hidden'});

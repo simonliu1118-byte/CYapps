@@ -1,9 +1,9 @@
-// Same-origin forward of CYID's shared account menu and left navigation (CONSUMER_INTEGRATION_STANDARD sections 22, 23).
+// Same-origin forward of CYID's shared account menu, left navigation and appearance switch (CONSUMER_INTEGRATION_STANDARD sections 22-24).
 // Public route (no login). The browser never talks to CYID; the program text exists only in CYID.
 // A brand-new Request goes to the IDENTITY binding carrying only If-None-Match: never cookies, Authorization or session headers.
 const PUBLIC_PREFIX = '/_cyid';
-/** Shared CYID components this site uses: account menu (section 22) and left navigation (section 23). Nothing else is forwarded. */
-const SHARED_UI_PATHS = new Set(['/_cyid/ui/account-menu/v1.js', '/_cyid/ui/side-nav/v1.js']);
+/** Shared CYID components this site uses: account menu (section 22), left navigation (section 23), appearance switch (section 24). Nothing else is forwarded. */
+const SHARED_UI_PATHS = new Set(['/_cyid/ui/account-menu/v1.js', '/_cyid/ui/side-nav/v1.js', '/_cyid/ui/theme-switch/v1.js']);
 export const isSharedUiPath = pathname => SHARED_UI_PATHS.has(pathname);
 const TIMEOUT_MS = 3000;
 

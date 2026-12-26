@@ -17,7 +17,7 @@
 <header><cy-nav-toggle for="nav"></cy-nav-toggle> …</header>
 ```
 
-轉送、快取、CSP 與版本規則和 `<cy-account-menu>` 相同（`SHARED_ACCOUNT_MENU.md`「載入」）：consumer Worker 以 `IDENTITY` service binding 同源轉送 `GET /_cyid/ui/side-nav/v1.js`。
+有 `<cy-theme-switch>` 的頁面由它同步 `theme`，App 不必自己設。轉送、快取、CSP 與版本規則和 `<cy-account-menu>` 相同（`SHARED_ACCOUNT_MENU.md`「載入」）：consumer Worker 以 `IDENTITY` service binding 同源轉送 `GET /_cyid/ui/side-nav/v1.js`。
 
 子元素是載入失敗時的 fallback，放一組可用的純連結；元件註冊後不再顯示。頁面需為元件保留寬度，並避免載入瞬間閃出 fallback：
 

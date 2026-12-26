@@ -177,7 +177,7 @@ test('首頁以共用元件 <cy-account-menu> 取代自製帳號選單', async (
   const read = f => readFileSync(new URL('../public/' + f, import.meta.url), 'utf8');
   const html = read('index.html');
   assert.match(html, /<script type="module" src="\/_cyid\/ui\/account-menu\/v1\.js">/);
-  assert.match(html, /<cy-account-menu id="account-menu" compact="auto" theme="light">/);
+  assert.match(html, /<cy-account-menu id="account-menu" compact="auto">/);
   assert.match(html, /<form method="post" action="\/api\/auth\/logout"[^>]*id="logout-form"/);
   assert.doesNotMatch(html, /account-trigger|account-popover|id="avatar"|popovertarget="user"/);
   assert.doesNotMatch(html, /https?:\/\/[^"']*workers\.dev/);
@@ -200,6 +200,18 @@ test('共用左邊目錄：同源轉送 CYID 元件，不帶 cookie；網頁不�
   assert.equal(t.identity.calls.includes('/v1/identity/session/resolve'), false);
   const {readFileSync} = await import('node:fs');
   const read = f => readFileSync(new URL('../public/' + f, import.meta.url), 'utf8');
-  assert.match(read('index.html'), /<cy-side-nav id="nav" app-name="商品圖套版工具" accent="rose" theme="light">/);
+  assert.match(read('index.html'), /<cy-side-nav id="nav" app-name="商品圖套版工具" accent="rose">/);
   assert.doesNotMatch(read('index.html') + read('styles.css'), /nav-item|志遠企業管理系統|brand-(name|mark|org)/);
+});
+
+test('深淺色切換：同源轉送共用元件；第一次繪製前先套用上次的選擇', async () => {
+  const t = createTestEnv();
+  assert.equal((await t.call('GET', '/_cyid/ui/theme-switch/v1.js')).status, 200);
+  assert.equal(new URL(t.identity.calls.at(-1), 'https://cyid.internal').pathname, '/ui/theme-switch/v1.js');
+  const {readFileSync} = await import('node:fs');
+  const read = f => readFileSync(new URL('../public/' + f, import.meta.url), 'utf8'), html = read('index.html');
+  assert.match(html, /<cy-theme-switch slot="appearance" cookie="cyimg-ui-theme"><\/cy-theme-switch>/);
+  assert(html.indexOf('src="/theme.js"') < html.indexOf('href="/styles.css"'));
+  assert.match(read('theme.js'), /cyimg-ui-theme=\(light\|dark\)/);
+  assert.match(read('styles.css'), /:root\[data-cy-theme="dark"\]/);
 });

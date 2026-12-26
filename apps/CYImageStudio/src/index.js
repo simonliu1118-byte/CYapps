@@ -4,7 +4,7 @@
 // What the Worker gates (wrangler.template.jsonc lists the same paths in assets.run_worker_first):
 // - `/` and `/index.html`: signed out → redirect to CY Web;
 // - `/api/*`: signed out → 401 JSON;
-// - `/_cyid/ui/{account-menu,side-nav}/v1.js`: public same-origin forward of the shared components from CYID (src/identity-ui.js);
+// - `/_cyid/ui/{account-menu,side-nav,theme-switch}/v1.js`: public same-origin forward of the shared components from CYID (src/identity-ui.js);
 // - `/templates/*`: shared base images, badges and default layouts, served only after the session resolves.
 //   CYapps is a public repository, so real company artwork is not in Git: it lives in a private R2 bucket (binding
 //   `TEMPLATE_BUCKET`, read only) under the same key as the path after `/templates/`, e.g. `manifest.json`. A key that

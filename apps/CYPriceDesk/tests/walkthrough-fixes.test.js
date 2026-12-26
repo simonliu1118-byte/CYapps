@@ -46,7 +46,7 @@ test('選單：操作紀錄和資料庫合併成「系統」，資料庫頁籤�
   assert.doesNotMatch(nav, /key: 'database'|label: '操作紀錄'/);
   // 左邊目錄用 CYID 共用元件，網頁不留自己的一份。
   assert.match(html, /<script type="module" src="\/_cyid\/ui\/side-nav\/v1\.js"><\/script>/);
-  assert.match(html, /<cy-side-nav id="nav" app-name="價格觀測室" home-href="#search" accent="petrol" theme="light">/);
+  assert.match(html, /<cy-side-nav id="nav" app-name="價格觀測室" home-href="#search" accent="petrol">/);
   assert.doesNotMatch(html, /nav-item|class="brand|menu-toggle/);
   // 頁籤照 CY Web：role=tab 的按鈕，選到的有 active。
   const tabs = html.match(/<div class="op-tabs page-tabs" role="tablist"[^]*?<\/div>/g);
@@ -60,7 +60,7 @@ test('右上角帳號選單：改用 CYID 共用元件，沒有自己的一份',
   const {readFile} = await import('node:fs/promises');
   const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
   assert.match(html, /<script type="module" src="\/_cyid\/ui\/account-menu\/v1\.js"><\/script>/);
-  assert.match(html, /<cy-account-menu class="topbar-end" id="account" compact="auto" theme="light">/);
+  assert.match(html, /<cy-account-menu class="topbar-end" id="account" compact="auto">/);
   assert.match(html, /<button type="button" id="account-fallback-logout">登出<\/button>/);
   assert.match(html, /<form id="logout-form" action="\/api\/auth\/logout" method="post" hidden><\/form>/);
   assert.doesNotMatch(html, /account-trigger|account-popover|data-user-avatar|data-user-role/);

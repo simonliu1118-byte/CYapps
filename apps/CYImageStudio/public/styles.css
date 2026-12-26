@@ -1,6 +1,7 @@
 /* 只供出圖：檔案是 Noto Sans TC，另取名稱，介面文字才會和其他網站用同一套系統字型。 */
 @font-face{font-family:"CYStudioArt";src:url("/vendor/tc.ttf") format("truetype");font-weight:100 900}
 :root{
+  color-scheme:light;--canvas-bg:#dcdce4;--on-danger:#fff;
   --bg:#f6f6f9;--surface:#fff;--surface-muted:#f8f8fb;--surface-sunken:#f1f1f6;
   --border:#e3e3ec;--border-strong:#c9cad8;--border-input:#8e91a6;
   --text:#282a3a;--text-muted:#676b7e;--text-subtle:#8a8ea2;
@@ -12,8 +13,31 @@
   --topbar-h:56px;--gutter:20px;
   font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;font-synthesis:none;
 }
+/* 深色：數值同 CY Web，只有主色不同。兩段內容相同：一段給「系統」、一段給手動選深色。 */
+@media (prefers-color-scheme: dark) { :root:not([data-cy-theme="light"]) {
+  color-scheme: dark;
+  --bg: #17171f; --surface: #23232f; --surface-muted: #2a2a37; --surface-sunken: #1d1d27;
+  --border: #383848; --border-strong: #4a4a5e; --border-input: #75738c;
+  --text: #efedf8; --text-muted: #b6b4cb; --text-subtle: #8f8da6;
+  --accent: #ff9fcb; --accent-hover: #ffb8d9; --accent-soft: #48263a; --on-accent: #4a0f2c; --focus: rgba(255, 159, 203, .4);
+  --success: #6fd3a0; --success-soft: #1e3a2e; --warning: #f2b866; --warning-soft: #3d2f17;
+  --danger: #ff8a80; --danger-soft: #44211f; --on-danger: #3a0f0c; --info: #7cc4f0; --info-soft: #1b3245;
+  --backdrop: rgba(4, 4, 10, .66); --shadow-sm: 0 1px 2px rgba(0, 0, 0, .3); --shadow-lg: 0 16px 40px rgba(0, 0, 0, .45);
+  --canvas-bg: #101017;
+} }
+:root[data-cy-theme="dark"] {
+  color-scheme: dark;
+  --bg: #17171f; --surface: #23232f; --surface-muted: #2a2a37; --surface-sunken: #1d1d27;
+  --border: #383848; --border-strong: #4a4a5e; --border-input: #75738c;
+  --text: #efedf8; --text-muted: #b6b4cb; --text-subtle: #8f8da6;
+  --accent: #ff9fcb; --accent-hover: #ffb8d9; --accent-soft: #48263a; --on-accent: #4a0f2c; --focus: rgba(255, 159, 203, .4);
+  --success: #6fd3a0; --success-soft: #1e3a2e; --warning: #f2b866; --warning-soft: #3d2f17;
+  --danger: #ff8a80; --danger-soft: #44211f; --on-danger: #3a0f0c; --info: #7cc4f0; --info-soft: #1b3245;
+  --backdrop: rgba(4, 4, 10, .66); --shadow-sm: 0 1px 2px rgba(0, 0, 0, .3); --shadow-lg: 0 16px 40px rgba(0, 0, 0, .45);
+  --canvas-bg: #101017;
+}
 *{box-sizing:border-box}
-body{margin:0;background:#dcdce4;color:var(--text);font-size:var(--fs-md);line-height:1.55}
+body{margin:0;background:var(--canvas-bg);color:var(--text);font-size:var(--fs-md);line-height:1.55}
 button,input,select{font:inherit;color:inherit}
 h1,h2,h3{margin:0;line-height:1.35}
 svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto}
@@ -45,7 +69,7 @@ cy-account-menu:not(:defined){display:inline-flex;align-items:center;gap:8px;min
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:var(--control-h);padding:0 12px;border:1px solid var(--border-strong);border-radius:var(--radius-md);background:var(--surface);font-weight:500;white-space:nowrap}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
 .btn.quiet{border-color:transparent;background:transparent;color:var(--text-muted)}
-.btn.danger{background:var(--danger);border-color:var(--danger);color:#fff}
+.btn.danger{background:var(--danger);border-color:var(--danger);color:var(--on-danger)}
 .btn.icon{width:var(--control-h);padding:0}
 .btn.small{height:var(--control-h-sm);padding:0 10px;font-size:var(--fs-sm)}
 .btn[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
@@ -172,7 +196,7 @@ button:hover:not(:disabled):not(.primary):not(.selected){background:var(--surfac
 #art{height:auto;max-height:none;max-width:none;flex:none}
 .canvas-container,.canvas-container canvas{width:100%!important;height:100%!important}
 .canvas-container{position:absolute!important;inset:0}
-#drop{pointer-events:none;position:absolute;inset:47% 27% 14%;border:2px dashed var(--border-strong);color:var(--text-muted);display:grid;place-items:center;border-radius:10px}
+#drop{pointer-events:none;position:absolute;inset:47% 27% 14%;border:2px dashed #c9cad8;color:#676b7e;display:grid;place-items:center;border-radius:10px}
 #ad{left:0;width:92.59259%;bottom:0;height:12.96296%}#discount{right:0;top:0;width:20.37037%;height:9.25926%}
 .zone span{font-size:clamp(9px,1vw,12px)}
 #photos,.row{display:flex;align-items:center;gap:6px}.row{flex-wrap:wrap}#photos{overflow:auto;min-width:0}
@@ -181,7 +205,7 @@ button:hover:not(:disabled):not(.primary):not(.selected){background:var(--surfac
 .canvas-foot{white-space:nowrap;flex-wrap:wrap}.canvas-foot label{margin-left:auto}
 #bar{flex-wrap:wrap}.canvas-panel .panel-head .btn{height:32px}
 dialog{padding:0;border:none;background:none;color:inherit;max-width:96vw}
-dialog::backdrop{background:rgba(21,22,36,.45)}
+dialog::backdrop{background:var(--backdrop)}
 .dialog-surface{width:min(760px,94vw);max-height:90dvh;overflow:hidden}
 .dialog-surface.small{width:min(430px,94vw)}.dialog-body{overflow:auto}.dialog-head h2{margin-right:auto}
 .dialog-head,.dialog-foot{flex:none}.dialog-body>.stack{gap:12px}

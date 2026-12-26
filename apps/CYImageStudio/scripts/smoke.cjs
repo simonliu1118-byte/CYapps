@@ -16,7 +16,7 @@ const path=new URL(r.request().url()).pathname;
 if(path==='/templates/studio/manifest.json')return r.fulfill({json:{version:1,assets:[{id:'logo',path:'placeholder.png'}],layouts:[]}});
 if(path==='/templates/studio/placeholder.png')return r.fulfill({path:'public/icon-256.png'});
 if(path==='/_cyid/ui/account-menu/v1.js')return r.fulfill({path:'../CYCloudIdentity/ui/account-menu/v1.js',contentType:'text/javascript; charset=utf-8'});
-if(path==='/_cyid/ui/side-nav/v1.js')return r.fulfill({path:'../CYCloudIdentity/ui/side-nav/v1.js',contentType:'text/javascript; charset=utf-8'});
+if(/^\/_cyid\/ui\/(side-nav|theme-switch)\/v1\.js$/.test(path))return r.fulfill({path:'../CYCloudIdentity'+path.slice(6),contentType:'text/javascript; charset=utf-8'});
 if(path==='/api/me')return r.fulfill({json:{employeeNo:'TEST',displayName:'測試帳號'}});
 return r.fulfill({path:'public'+(path==='/'?'/index.html':path),headers:{'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"}});
 });

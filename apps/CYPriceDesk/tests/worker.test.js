@@ -271,3 +271,15 @@ test('左邊目錄模組：和帳號選單同一條轉送規則，不帶憑證�
   await call(env, 'GET', '/_cyid/ui/side-nav/v2.js');
   assert.equal(identity.uiRequests.length, before);
 });
+
+test('深淺色切換：同源轉送共用元件；第一次繪製前先套用上次的選擇', async () => {
+  const t = createTestEnv();
+  assert.equal((await call(t.env, 'GET', '/_cyid/ui/theme-switch/v1.js')).status, 200);
+  assert.equal(new URL(t.identity.uiRequests.at(-1).url, 'https://cyid.internal').pathname, '/ui/theme-switch/v1.js');
+  const {readFileSync} = await import('node:fs');
+  const read = f => readFileSync(new URL('../public/' + f, import.meta.url), 'utf8'), html = read('index.html');
+  assert.match(html, /<cy-theme-switch slot="appearance" cookie="cyprice-ui-theme"><\/cy-theme-switch>/);
+  assert(html.indexOf('src="/theme.js"') < html.indexOf('href="/styles.css"'));
+  assert.match(read('theme.js'), /cyprice-ui-theme=\(light\|dark\)/);
+  assert.match(read('styles.css'), /:root\[data-cy-theme="dark"\]/);
+});

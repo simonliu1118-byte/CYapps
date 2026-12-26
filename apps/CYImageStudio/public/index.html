@@ -7,6 +7,8 @@
 <title>商品圖套版工具</title>
 <link rel="icon" href="/icon.svg">
 <link rel="apple-touch-icon" href="/icon-256.png">
+<script src="/theme.js">
+</script>
 <link rel="stylesheet" href="/styles.css">
 <script src="/vendor/fabric.min.js" defer>
 </script>
@@ -16,6 +18,8 @@
 </script>
 <script type="module" src="/_cyid/ui/side-nav/v1.js">
 </script>
+<script type="module" src="/_cyid/ui/theme-switch/v1.js">
+</script>
 <script type="module" src="/app.js">
 </script>
 </head>
@@ -23,7 +27,7 @@
 <div id="loading" role="status">載入中…</div>
 <div class="app" id="app" hidden>
 <!-- 共用左邊目錄（CYID <cy-side-nav>），項目在 app.js；子元素只在元件載入失敗時顯示 -->
-<cy-side-nav id="nav" app-name="商品圖套版工具" accent="rose" theme="light">
+<cy-side-nav id="nav" app-name="商品圖套版工具" accent="rose">
 <button type="button" class="btn" data-nav="tab0">首圖</button>
 <button type="button" class="btn" data-nav="tab1">規格圖</button>
 <button type="button" class="btn" data-nav="tab2">商品藝廊圖</button>
@@ -36,7 +40,8 @@
 <cy-nav-toggle for="nav"></cy-nav-toggle>
 <h1 id="page"></h1>
 <span class="desc" id="desc">主圖：主標題、最大賣點與四大賣點</span>
-<cy-account-menu id="account-menu" compact="auto" theme="light">
+<cy-account-menu id="account-menu" compact="auto">
+<cy-theme-switch slot="appearance" cookie="cyimg-ui-theme"></cy-theme-switch>
 <span id="account-fallback-name"></span>
 <form method="post" action="/api/auth/logout" class="account-fallback-logout" id="logout-form"><button type="submit" class="btn">登出</button></form>
 </cy-account-menu>

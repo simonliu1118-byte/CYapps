@@ -4,7 +4,7 @@
 
 ## 共用左邊目錄元件（CYID 0.6.0）— 2026-12-27
 
-- Source **0.6.0 Build 0／consumer contract 1.6.0**（minimum 1.0.0，**BACKWARD_COMPATIBLE**）：`/ui/side-nav/v1.js`（`<cy-side-nav>`、`<cy-nav-toggle>`），無 migration。
+- Source **0.6.0 Build 0／consumer contract 1.6.0**（minimum 1.0.0，**BACKWARD_COMPATIBLE**）：`/ui/side-nav/v1.js`（`<cy-side-nav>`、`<cy-nav-toggle>`）、`/ui/theme-switch/v1.js`（`<cy-theme-switch>`），無 migration。
 - [ ] 部署順序：**CYID 0.6.0 先上線**，再部署 CY Web、CYImageStudio、CYPriceDesk、CYWatermark web。
 
 ## 共用帳號選單元件（CYID 0.5.0）— 2026-12-21

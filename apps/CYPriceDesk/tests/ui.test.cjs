@@ -17,8 +17,8 @@ const DESKTOP = {width: 1440, height: 1000}, MOBILE = {width: 390, height: 844};
     const url = new URL(route.request().url());
     return ['127.0.0.1','localhost'].includes(url.hostname) ? route.continue() : route.abort();
   });
-  // The shared left navigation comes from CYID; serve its real source here.
-  await page.route('**/_cyid/ui/side-nav/v1.js', route => route.fulfill({path: `${__dirname}/../../CYCloudIdentity/ui/side-nav/v1.js`, contentType: 'text/javascript; charset=utf-8'}));
+  // The shared components come from CYID; serve their real source here.
+  await page.route('**/_cyid/ui/*/v1.js', route => route.fulfill({path: `${__dirname}/../../CYCloudIdentity${new URL(route.request().url()).pathname.slice(6)}`, contentType: 'text/javascript; charset=utf-8'}));
   const navBadge = () => page.locator('cy-side-nav .badge').innerText();
   const failures = [];
   page.on('pageerror', e => failures.push(e.message));

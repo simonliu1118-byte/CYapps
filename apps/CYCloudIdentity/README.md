@@ -47,7 +47,7 @@ Implementation review evidence: `docs/COMPATIBILITY_REVIEW.md` records obsolete 
 
 ### 0.6.0 共用左邊目錄元件
 
-新增公開、免登入的 `GET /ui/side-nav/v1.js`：Web Component `<cy-side-nav>`（左邊目錄，手機為滑出選單）與 `<cy-nav-toggle>`（手機上方列的 ≡ 按鈕），所有網站共用，以 CY Web 為標準。目錄項目、路由與權限屬各 App；API 見 `docs/SHARED_SIDE_NAV.md`；consumer contract 1.6.0（向下相容，最低 1.0.0）。無 migration。
+新增公開、免登入的 `GET /ui/side-nav/v1.js`：Web Component `<cy-side-nav>`（左邊目錄，手機為滑出選單）與 `<cy-nav-toggle>`（手機上方列的 ≡ 按鈕），以及 `GET /ui/theme-switch/v1.js`：`<cy-theme-switch>`（系統／淺色／深色切換，預設放在帳號選單旁，見 `docs/SHARED_THEME_SWITCH.md`）。所有網站共用，以 CY Web 為標準。目錄項目、路由與權限屬各 App；API 見 `docs/SHARED_SIDE_NAV.md`；consumer contract 1.6.0（向下相容，最低 1.0.0）。無 migration。
 
 ### 0.5.2 帳號選單：外觀列在最上面時不再多一條分隔線
 

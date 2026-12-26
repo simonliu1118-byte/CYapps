@@ -45,7 +45,7 @@ test("account menu route needs no auth, honours conditional GET, HEAD and CORS p
 });
 
 test("unknown UI paths and unversioned paths are not served", async () => {
-  for (const path of ["/ui/account-menu/v2.js", "/ui/account-menu/", "/ui/account-menu/demo.html", "/ui/side-nav/v2.js", "/ui/side-nav/", "/ui/"]) {
+  for (const path of ["/ui/account-menu/v2.js", "/ui/account-menu/", "/ui/account-menu/demo.html", "/ui/side-nav/v2.js", "/ui/side-nav/", "/ui/theme-switch/v2.js", "/ui/"]) {
     const response = await get(`https://identity.example.test${path}`);
     assert.equal(response.status, 404, path);
   }
@@ -78,4 +78,16 @@ test("component source never touches cookies, storage, network or dynamic code",
   assert.match(source, /customElements\.define\(TAG/);
   assert.match(source, /"cy-account-select"/);
   assert.match(source, /"cy-account-logout"/);
+});
+
+test("theme switch v1 is served the same way and touches only its own preference cookie", async () => {
+  const themeSwitch = readFileSync(new URL("../ui/theme-switch/v1.js", import.meta.url), "utf8");
+  const response = await get("https://identity.example.test/ui/theme-switch/v1.js");
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), themeSwitch);
+  assert.equal(response.headers.get("cache-control"), "public, max-age=300");
+  assert.equal(response.headers.get("set-cookie"), null);
+  assert.match(themeSwitch, /COOKIE_NAME = \/\^\[a-z0-9-\]\+-ui-theme\$\//);
+  for (const forbidden of [/localStorage/, /sessionStorage/, /\bfetch\s*\(/, /XMLHttpRequest/, /sendBeacon/, /\beval\s*\(/, /innerHTML/, /import\s*\(/, /var\(--cy-/]) assert.doesNotMatch(themeSwitch, forbidden, String(forbidden));
+  assert.match(source, /cy-theme-switch\[slot="appearance"\]/);   // the account menu places it beside the button on desktop
 });

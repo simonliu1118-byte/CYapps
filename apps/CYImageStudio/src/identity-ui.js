@@ -1,10 +1,10 @@
-// Shared components `<cy-account-menu>` and `<cy-side-nav>` (CYID CONSUMER_INTEGRATION_STANDARD sections 22, 23). The code lives only in CYID; this
+// Shared components `<cy-account-menu>`, `<cy-side-nav>`, `<cy-theme-switch>` (CYID CONSUMER_INTEGRATION_STANDARD sections 22-24). The code lives only in CYID; this
 // Worker forwards it same-origin so the page keeps `script-src 'self'` and never learns the CYID address. Public route
 // (no sign-in needed). A fresh Request goes to the provider with at most If-None-Match: never cookies, Authorization or
 // any session/identity header. Provider failure or timeout is 502 (the page keeps a plain name + logout fallback).
 const PUBLIC_PREFIX = '/_cyid';
-/** Shared CYID components this site uses: account menu (section 22) and left navigation (section 23). Nothing else is forwarded. */
-const SHARED_UI_PATHS = new Set(['/_cyid/ui/account-menu/v1.js', '/_cyid/ui/side-nav/v1.js']);
+/** Shared CYID components this site uses: account menu (section 22), left navigation (section 23), appearance switch (section 24). Nothing else is forwarded. */
+const SHARED_UI_PATHS = new Set(['/_cyid/ui/account-menu/v1.js', '/_cyid/ui/side-nav/v1.js', '/_cyid/ui/theme-switch/v1.js']);
 export const isSharedUiPath = pathname => SHARED_UI_PATHS.has(pathname);
 const TIMEOUT_MS = 3000;
 

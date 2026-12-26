@@ -4,14 +4,14 @@
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0f5e73"><meta name="robots" content="noindex,nofollow">
   <meta name="description" content="私有的競品價格觀測工具：查價、追蹤商品、三平台比價與價格走勢。">
-  <title>價格觀測室 · Price Desk</title>
+  <title>價格觀測室</title>
   <link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="apple-touch-icon" href="/icon-256.png">
-  <link rel="stylesheet" href="/styles.css"><script type="module" src="/_cyid/ui/account-menu/v1.js"></script><script type="module" src="/_cyid/ui/side-nav/v1.js"></script><script type="module" src="/shell.js"></script><script type="module" src="/app.js"></script><script type="module" src="/search.js"></script><script type="module" src="/tracked.js"></script><script type="module" src="/pending.js"></script><script type="module" src="/trash.js"></script><script type="module" src="/database.js"></script>
+  <script src="/theme.js"></script><link rel="stylesheet" href="/styles.css"><script type="module" src="/_cyid/ui/account-menu/v1.js"></script><script type="module" src="/_cyid/ui/side-nav/v1.js"></script><script type="module" src="/_cyid/ui/theme-switch/v1.js"></script><script type="module" src="/shell.js"></script><script type="module" src="/app.js"></script><script type="module" src="/search.js"></script><script type="module" src="/tracked.js"></script><script type="module" src="/pending.js"></script><script type="module" src="/trash.js"></script><script type="module" src="/database.js"></script>
 </head>
 <body>
 <div class="app-shell">
   <!-- 共用左邊目錄（CYID <cy-side-nav>），項目在 nav.js；子元素只在元件載入失敗時顯示 -->
-  <cy-side-nav id="nav" app-name="價格觀測室" home-href="#search" accent="petrol" theme="light">
+  <cy-side-nav id="nav" app-name="價格觀測室" home-href="#search" accent="petrol">
     <a href="#search">查價</a> <a href="#tracked">追蹤商品</a> <a href="#pending">待確認</a> <a href="#audit">系統</a>
   </cy-side-nav>
   <div class="workspace">
@@ -19,7 +19,8 @@
       <cy-nav-toggle for="nav"></cy-nav-toggle>
       <h1 id="page-title">查價</h1>
       <!-- 共用帳號選單（CYID <cy-account-menu>）；子元素只在元件載入前或載入失敗時顯示 -->
-      <cy-account-menu class="topbar-end" id="account" compact="auto" theme="light">
+      <cy-account-menu class="topbar-end" id="account" compact="auto">
+        <cy-theme-switch slot="appearance" cookie="cyprice-ui-theme"></cy-theme-switch>
         <span data-user-name></span> <button type="button" id="account-fallback-logout">登出</button>
       </cy-account-menu>
       <form id="logout-form" action="/api/auth/logout" method="post" hidden></form>

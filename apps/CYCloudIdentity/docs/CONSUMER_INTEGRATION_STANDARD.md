@@ -586,3 +586,14 @@ Contract 1.1.0 新增選用的單一登入：只有 CY Web（core account portal
 - 目錄項目（`groups`）、路由與誰看得到哪一項屬於各 App；元件顯示不是授權來源。
 - 尺寸、間距、字級、顏色鎖定在元件內；App 只能選主色（`accent`：`blue`／`rose`／`petrol`）與 `theme`。
 - 元件子元素必須放一組可用的純連結，元件載入失敗時仍能換頁。
+
+## 24. 共用深淺色切換（1.6.0）
+
+「系統／淺色／深色」切換是所有 CYID consumer 共用的單一元件 `<cy-theme-switch>`（`/ui/theme-switch/v1.js`）。完整 API 見 CYID 的 `docs/SHARED_THEME_SWITCH.md`。
+
+**相容性：BACKWARD_COMPATIBLE。** 選用接口；最低相容版本維持 1.0.0。
+
+- 提供深淺色切換的網頁 App **必須使用此元件**，不得另做一份。同源轉送為 `/_cyid/ui/theme-switch/v1.js`，規則同 §22。
+- **預設位置**是帳號選單的 `appearance` slot（電腦版在帳號按鈕左邊、手機版在選單內）；App 有需要可放別處，外觀不變。
+- 選擇記在各 App 自己的偏好 cookie（名稱以 `-ui-theme` 結尾），不含身分資料；元件不讀其他 cookie。
+- 深色的頁面顏色與首次繪製前套用屬各 App。

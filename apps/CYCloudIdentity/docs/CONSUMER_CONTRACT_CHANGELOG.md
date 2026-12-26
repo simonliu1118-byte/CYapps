@@ -4,7 +4,7 @@ This changelog tracks consumer-visible CYCloud Identity contract revisions. It i
 
 ## 1.6.0 — 2026-12-27
 
-CYID Consumer Impact: **BACKWARD_COMPATIBLE**. 新增共用左邊目錄 Web Component `<cy-side-nav>` 與手機 ≡ 按鈕 `<cy-nav-toggle>`，由 CYID 以公開、免登入的 `GET /ui/side-nav/v1.js` 提供（標頭、版本與同源轉送規則同 §22）。有左邊目錄的網頁 App 應改用此元件（consumer standard §23；API 見 CYID `docs/SHARED_SIDE_NAV.md`）。目錄項目、路由與權限屬各 App。Provider 0.6.0，無 migration。既有欄位與接口不變；未採用的 consumer 不需變更；最低相容版本維持 1.0.0。CY Web 須同步 canonical 鏡像。
+CYID Consumer Impact: **BACKWARD_COMPATIBLE**. 新增共用左邊目錄 Web Component `<cy-side-nav>` 與手機 ≡ 按鈕 `<cy-nav-toggle>`，由 CYID 以公開、免登入的 `GET /ui/side-nav/v1.js` 提供（標頭、版本與同源轉送規則同 §22）。有左邊目錄的網頁 App 應改用此元件（consumer standard §23；API 見 CYID `docs/SHARED_SIDE_NAV.md`）。目錄項目、路由與權限屬各 App。新增共用深淺色切換 `<cy-theme-switch>`（`GET /ui/theme-switch/v1.js`，standard §24），預設放在 `<cy-account-menu>` 的 `appearance` slot；帳號選單因此在電腦版把它顯示在按鈕左邊，原本放其他元素的 consumer 行為不變。Provider 0.6.0，無 migration。既有欄位與接口不變；未採用的 consumer 不需變更；最低相容版本維持 1.0.0。CY Web 須同步 canonical 鏡像。
 
 ## 1.5.0 — 2026-12-21
 
