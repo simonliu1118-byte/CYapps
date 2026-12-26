@@ -42,7 +42,7 @@ function seedTracked() {
   cyweb.changes.set('A-1530', [['1', 60, null, 300], ['1', 31, 300, 310], ['1', 3, 310, 320], ['2', 60, null, 290], ['2', 20, 290, 300], ['3', 60, null, 280], ['3', 10, 280, 270]]
     .map(([platformId, ago, before, after]) => ({platformId, at: iso(now - ago * day), before, after, actorName: '測試員工'})));
 
-  const run = db.prepare("INSERT INTO tracked_runs (id,product_id,started_at,finished_at,momo_status,feebee_status,trigger,my_prices_json) VALUES (?,'t-1',?,?,'ok','ok','schedule','{"shopee":320,"momo":300,"coupang":270}')"), obs = db.prepare("INSERT INTO price_observations (run_id,product_id,source,listing_key,seller,title,price,url,observed_at) VALUES (?,'t-1',?,?,'',?,?,'',?)");
+  const run = db.prepare(`INSERT INTO tracked_runs (id,product_id,started_at,finished_at,momo_status,feebee_status,trigger,my_prices_json) VALUES (?,'t-1',?,?,'ok','ok','schedule','{"shopee":320,"momo":300,"coupang":270}')`), obs = db.prepare("INSERT INTO price_observations (run_id,product_id,source,listing_key,seller,title,price,url,observed_at) VALUES (?,'t-1',?,?,'',?,?,'',?)");
   [[48, [269, 280, 299], [275, 290], [300]], [41, [262, 275, 299], [280], [295, 310]], [34, [255, 270, 295], [270, 285], [290]], [27, [259, 272, 285], [268], [285, 300]],
     [20, [259, 268, 285], [262, 270], [285]], [13, [259, 265, 285], [262, 264], [285, 290]], [2, [259, 275], [262], [285]]].forEach(([ago, momoPrices, shopeePrices, coupangPrices], i) => {
     run.run('r' + i, iso(now - ago * day), iso(now - ago * day + 20000));
@@ -66,8 +66,8 @@ function seedTracked() {
   const m331 = JSON.stringify({model: 'M331', attributes: {}, quantity: 1, unit: '個', issues: [], reason: ''});
   cand.run('t-2', 'momo', 'L1', '羅技 M331 靜音滑鼠 黑色', 429, '', 'https://www.momoshop.com.tw/product/L1', 'same', m331, 'r-l2');
   cand.run('t-2', 'momo', 'L2', '羅技 M331 靜音滑鼠 黑色／藍色 任選', 399, '', 'https://www.momoshop.com.tw/product/L2', 'pending', JSON.stringify({model: 'M331', attributes: {}, quantity: 1, unit: '個', issues: [], reason: '可能有多規格或多種商品選項'}), 'r-l2');
-  db.prepare("INSERT INTO listing_judgments VALUES ('t-1','momo','M6','not_same',NULL,'',?,?,'seed')").run(momo[5][0], iso(now - 2 * day));
-  db.prepare("INSERT INTO listing_judgments VALUES ('t-1','momo','M2','same',NULL,'',?,?,'seed')").run(momo[1][0], iso(now - 20 * day));
+  db.prepare("INSERT INTO listing_judgments VALUES ('t-1','momo','M6','not_same',NULL,'',?,?,'seed',NULL,NULL)").run(momo[5][0], iso(now - 2 * day));
+  db.prepare("INSERT INTO listing_judgments VALUES ('t-1','momo','M2','same',NULL,'',?,?,'seed',NULL,NULL)").run(momo[1][0], iso(now - 20 * day));
 
   // Recent searches (older than the 10 minute cache, so choosing one queries the fake fetcher again).
   const cache = db.prepare("INSERT INTO search_cache VALUES ('momo',?,1,'{}',?)");

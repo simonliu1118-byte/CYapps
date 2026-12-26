@@ -9,12 +9,13 @@
  * Attributes: display-name, role (SUPER_ADMIN|ADMIN|USER), role-label, compact
  *   (boolean | "auto" = max-width 820px), signing-out, no-logout, theme (light|dark|system).
  * Property:   items = [{ id, label, danger?, disabled? }]
- * Slot:       appearance (optional row 「外觀」 inside the dropdown, e.g. a phone theme toggle)
+ * Slot:       appearance (optional row 「外觀」 inside the dropdown). A <cy-theme-switch> placed here is shown left of the
+ *             account button on desktop and in that row when compact (phones).
  * Events (bubbles, composed): cy-account-select {detail:{id}}, cy-account-logout
  * Theming:    colours, font sizes and radii are locked to CY Web's values (no host overrides, same on
  *             every site); only theme="light|dark" (or the system scheme) switches. Docs: docs/SHARED_ACCOUNT_MENU.md
  */
-export const CY_ACCOUNT_MENU_VERSION = "1.0.0";
+export const CY_ACCOUNT_MENU_VERSION = "1.1.0";
 const TAG = "cy-account-menu";
 const COMPACT_QUERY = "(max-width: 820px)";
 const ROLE_LABELS = { SUPER_ADMIN: "超級管理員", ADMIN: "管理員", USER: "一般使用者" };
@@ -53,6 +54,7 @@ const STYLE = `
 :host([theme="dark"]) { ${DARK} }
 @media (prefers-color-scheme: dark) { :host(:not([theme="light"]):not([theme="dark"])) { ${DARK} } }
 :host([hidden]) { display: none; }
+.host { display: flex; align-items: center; gap: 12px; }
 *, *::before, *::after { box-sizing: border-box; }
 button { font: inherit; color: inherit; cursor: pointer; margin: 0; }
 button:disabled { cursor: not-allowed; }
@@ -223,7 +225,8 @@ export class CyAccountMenu extends HTMLElement {
     });
     this._root = el("div", { class: "menu" }, [this._trigger]);
     if (style) this.shadowRoot.append(style);
-    this.shadowRoot.append(this._root);
+    this._host = el("div", { class: "host" }, [this._root]);
+    this.shadowRoot.append(this._host);
     this.shadowRoot.addEventListener("keydown", (event) => this._onMenuKey(event));
   }
 
@@ -245,8 +248,13 @@ export class CyAccountMenu extends HTMLElement {
     if (compact) this._trigger.setAttribute("aria-label", `個人選單：${name}`);
     else this._trigger.removeAttribute("aria-label");
     this._trigger.setAttribute("aria-expanded", String(this._open));
+    // Shared appearance switch: beside the button on desktop, inside the dropdown on phones. One slot, so one element.
+    this._host.querySelector(":scope > slot")?.remove();
+    if (this._switchBeside) this._host.prepend(el("slot", { name: "appearance" }));
     this._renderPopover();
   }
+
+  get _switchBeside() { return !this._isCompact && !!this.querySelector(':scope > cy-theme-switch[slot="appearance"]'); }
 
   _renderPopover() {
     this._root.querySelector(".popover")?.remove();
@@ -258,7 +266,7 @@ export class CyAccountMenu extends HTMLElement {
       button.addEventListener("click", () => this._pick(() => this._emit("cy-account-select", { id: item.id })));
       pop.append(button);
     }
-    if (this.querySelector(':scope > [slot="appearance"]')) {
+    if (!this._switchBeside && this.querySelector(':scope > [slot="appearance"]')) {
       pop.append(el("div", { class: "appearance" }, [el("span", { text: "外觀" }), el("slot", { name: "appearance" })]));
     }
     if (!this.hasAttribute("no-logout")) {

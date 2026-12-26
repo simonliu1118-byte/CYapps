@@ -1,4 +1,5 @@
 import {$,el,box,row,button,input,label,picker,dialog,ask,notify,download,img,segments,json} from './ui.js';
+import {navGroups} from './nav.js';
 import {scene,layout,applyPreset,groupOf,modes,tabs,backgroundIds,free,arrange,copy,toggleZone,history,shadow} from './model.js';
 import {renderCanvas,output,capture,image,ready,trim,photoShadow} from './compose.js';
 import {fields} from './fields.js';
@@ -61,7 +62,7 @@ function render(select){
   $('finish').hidden=editing==null;
   $('state').textContent=doc().locked?'排版已鎖定':'未鎖定';
   $('lock').setAttribute('aria-pressed',doc().locked);
-  tabs.forEach((_,i)=>$('tab'+i).classList.toggle('active',tab()===i));
+  $('nav').setAttribute('active','tab'+tab());
   fields(doc(),{change,switchMode,paint,checkpoint,add,remove});
   $('dot').replaceChildren();
   if(images.has(doc().bg))$('dot').append(img(images.get(doc().bg).src));
@@ -487,7 +488,6 @@ function batchDialog() {
     zone,grid);
   table();
 }
-$('batch').onclick=batchDialog;
 
 
 // 右上角帳號選單是 CYID 共用元件 <cy-account-menu>（外觀與顏色鎖在元件內）；本 App 只給姓名、角色，並處理登出。
@@ -512,10 +512,13 @@ async function start(){
     pop.style.left=Math.max(4,Math.min(innerWidth-pop.offsetWidth-6,r.left))+'px';
     pop.style.top=Math.max(4,Math.min(innerHeight-pop.offsetHeight-6,r.bottom+4))+'px';
   };
-  const nav=document.querySelector('.nav');
-  $('page').onclick=()=>nav.classList.toggle('open');
-  document.addEventListener('click',e=>{if(!e.target.closest('#page'))nav.classList.remove('open')});
-  tabs.forEach((s,i)=>$('tab'+i).onclick=()=>switchMode(modes[i][0]));
+  const nav=$('nav'),actions={batch:batchDialog,backup:backupDialog};
+  tabs.forEach((s,i)=>actions['tab'+i]=()=>switchMode(modes[i][0]));
+  nav.groups=navGroups(tabs);
+  nav.addEventListener('cy-nav-select',e=>actions[e.detail.key]());
+  nav.addEventListener('cy-nav-home',e=>{e.preventDefault();actions.tab0()});
+  // Plain buttons shown only when the component cannot load.
+  nav.addEventListener('click',e=>{const key=e.target.closest('[data-nav]')?.dataset.nav;if(key)actions[key]()});
   for(const p of platforms)if(p.width&&p.height)$('size').add(new Option(p.name+' '+p.width+'×'+p.height,p.id));
   $('reset').onclick=()=>{
     $('menu').hidePopover();
@@ -525,7 +528,7 @@ async function start(){
   };
   $('save').onclick=$('apply').onclick=slots;
   $('download').onclick=()=>exportPanel([{doc:doc()}]);$('bg').onclick=backgrounds;
-  $('backup').onclick=backupDialog;$('finish').onclick=finishEdit;
+  $('finish').onclick=finishEdit;
   session=history(scene('layout_1',presets()));controls();
   $('loading').hidden=true;$('app').hidden=false;render();fit();
 }

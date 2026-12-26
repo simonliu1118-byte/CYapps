@@ -16,6 +16,7 @@ const path=new URL(r.request().url()).pathname;
 if(path==='/templates/studio/manifest.json')return r.fulfill({json:{version:1,assets:[{id:'logo',path:'placeholder.png'}],layouts:[]}});
 if(path==='/templates/studio/placeholder.png')return r.fulfill({path:'public/icon-256.png'});
 if(path==='/_cyid/ui/account-menu/v1.js')return r.fulfill({path:'../CYCloudIdentity/ui/account-menu/v1.js',contentType:'text/javascript; charset=utf-8'});
+if(/^\/_cyid\/ui\/(side-nav|theme-switch)\/v1\.js$/.test(path))return r.fulfill({path:'../CYCloudIdentity'+path.slice(6),contentType:'text/javascript; charset=utf-8'});
 if(path==='/api/me')return r.fulfill({json:{employeeNo:'TEST',displayName:'測試帳號'}});
 return r.fulfill({path:'public'+(path==='/'?'/index.html':path),headers:{'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"}});
 });
@@ -68,7 +69,7 @@ await p.evaluate(async()=>{
     throw Error('舊版備份還原');
 });
 for(let i=0;i<4;i++){
-  await p.click('#tab'+i);
+  await p.click('cy-side-nav [data-key=tab'+i+']');
   await shot(['hero','spec','gallery','free'][i]);
   const overflow=await p.locator('#fields').evaluate(e=>e.scrollHeight-e.clientHeight);
   assert.ok(overflow<=1,'tab '+i+' overflow '+overflow);
@@ -95,7 +96,7 @@ for(let i=0;i<4;i++){
     await p.locator('#fields h3 button').last().click();
   }
 }
-await p.click('#tab0');
+await p.click('cy-side-nav [data-key=tab0]');
 assert.ok(await p.locator('#fields input[type=text]').nth(1).isDisabled());
 assert.ok(await p.getByRole('button',{name:'志遠嚴選'}).isDisabled());
 await click('一行＋標章');await click('志遠嚴選');
@@ -110,7 +111,7 @@ await ime.send('Input.insertText',{text:'商品'});
 const committed=await pixels();
 assert.ok(committed!==before,'IME commit did not update the preview');
 
-await p.click('#tab1');await p.click('#tab0');
+await p.click('cy-side-nav [data-key=tab1]');await p.click('cy-side-nav [data-key=tab0]');
 assert.equal(await pixels()===committed,true);
 const selling=p.locator('#fields input[type=text]').nth(2);
 const counter=p.locator('#fields .count').first();
@@ -190,7 +191,7 @@ const webp=await p.evaluate(()=>{
   return c.toDataURL('image/webp').split(',')[1];
 });
 fs.writeFileSync(out+'sample.webp',Buffer.from(webp,'base64'));
-await p.click('#tab1');
+await p.click('cy-side-nav [data-key=tab1]');
 for(const [i,t] of ['霧藍保溫瓶','直徑 7 cm × 高 22 cm','容量 500 ml'].entries())
   await p.locator('#fields input[type=text]').nth(i).fill(t);
 await choose(()=>p.click('#photo'),out+'sample.webp');
@@ -238,7 +239,7 @@ assert.equal(await p.evaluate(()=>window.preview.getActiveObject().shadow.blur),
 await p.click('#redo');await p.locator('.pthumb').first().click();
 assert.equal(await p.evaluate(()=>window.preview.getActiveObject().shadow.blur),35);
 await click('陰影設定');await click('關閉陰影設定');await panel.waitFor({state:'hidden'});
-await p.click('#tab0');
+await p.click('cy-side-nav [data-key=tab0]');
 await choose(()=>p.click('#photo'),['public/icon-256.png','public/icon-256.png']);
 await p.locator('.pthumb').nth(1).click();
 await click('上移一層');await click('下移一層');await click('水平置中');await click('垂直置中');
@@ -256,13 +257,13 @@ await p.evaluate(async()=>{
 await p.locator('.pthumb').nth(2).waitFor();
 await p.click('#download');await shot('download');
 assert.match(await save('下載 1 張','single.jpg'),/^首圖-.*商品.*\.jpg$/);
-await p.click('#backup');await save('匯出備份','backup.zip');
+await p.click('cy-side-nav [data-key=backup]');await save('匯出備份','backup.zip');
 await choose(()=>click('匯入備份'),out+'backup.zip');
 await Promise.all([p.waitForEvent('load'),click('匯入並重新載入')]);
 await p.waitForSelector('#app');
 await p.click('#layouts');await p.click('#save');await click('刪除');await click('刪除排版');
 await p.getByRole('button',{name:'存到這格'}).nth(3).waitFor();await close();
-await p.click('#batch');
+await p.click('cy-side-nav [data-key=batch]');
 const files=p.locator('dialog input[type=file]');
 await files.first().setInputFiles(out+'products.xlsx');
 await p.getByText('Excel商品',{exact:true}).first().waitFor();
@@ -277,7 +278,7 @@ assert.equal(await menu.getAttribute('display-name'),'測試帳號');
 await menu.locator('button[aria-haspopup=menu]').click();await p.getByRole('menuitem',{name:'登出'}).waitFor();await close();
 await p.setViewportSize({width:390,height:844});await shot('mobile');
 assert.ok(await p.locator('#bar').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
-await p.click('#page');await p.click('#tab1');await p.click('#bg');await close();
+await p.click('cy-nav-toggle button');await p.click('cy-side-nav [data-key=tab1]');await p.click('#bg');await close();
 assert.deepEqual(errors,[]);
 }finally{await b.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

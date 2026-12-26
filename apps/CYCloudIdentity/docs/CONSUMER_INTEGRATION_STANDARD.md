@@ -1,6 +1,6 @@
 # CYCloud Identity Consumer Integration Standard
 
-> **Contract version:** `1.5.0`
+> **Contract version:** `1.6.0`
 >
 > **Minimum compatible consumer version:** `1.0.0`
 >
@@ -574,3 +574,26 @@ Contract 1.1.0 新增選用的單一登入：只有 CY Web（core account portal
 - 載入方式：consumer Worker 以 `IDENTITY` service binding 把 CYID 的 `/ui/account-menu/v1.js` 同源轉送為 `/_cyid/ui/account-menu/v1.js`（只轉送、不存副本、不附憑證），頁面以 `<script type="module" src="/_cyid/ui/account-menu/v1.js">` 載入；瀏覽器不直接連 CYID、CYID workers.dev 位址不得出現在頁面，CSP 維持 `script-src 'self'`。路徑為大版本，同一路徑只做向下相容的新增。
 - 元件只負責畫面：不讀 cookie／token／storage、不發網路請求。選單項目（`items`）與登出動作屬於各 App；登出仍依 §13，授權仍由各 App server 決定。
 - 事件：`cy-account-select`（`detail.id`）、`cy-account-logout`。顏色、字級、圓角鎖定在元件內，各網站不得變更（超級管理員金、管理員銅、一般使用者灰，所有網站相同）；只有 `theme` 屬性切換淺色／深色。
+
+## 23. 共用左邊目錄（1.6.0）
+
+左邊目錄（品牌區＋分組項目；手機為滑出選單）是所有 CYID consumer 共用的單一元件 `<cy-side-nav>`，手機上方列的 ≡ 按鈕是同一支程式的 `<cy-nav-toggle>`，由 CYID 在 runtime 提供（`/ui/side-nav/v1.js`）。完整 API 見 CYID 的 `docs/SHARED_SIDE_NAV.md`。
+
+**相容性：BACKWARD_COMPATIBLE。** 選用接口，未採用的 consumer 不受影響；最低相容版本維持 1.0.0。
+
+- 有左邊目錄的網頁 App **必須使用此元件**，不得複製程式碼或另做一份。載入方式與 §22 相同：同源轉送為 `/_cyid/ui/side-nav/v1.js`，不存副本、不附憑證，CSP 維持 `script-src 'self'`。
+- **品牌區：** 只有 CY Web 使用 `brand="suite"`（上「志遠企業管理系統」、下「CY Web」）；其他 App 一律上方灰色小字「志遠 ChihYuan」（元件內建）、下方 App 主標題（`app-name`）。
+- 目錄項目（`groups`）、路由與誰看得到哪一項屬於各 App；元件顯示不是授權來源。
+- 尺寸、間距、字級、顏色鎖定在元件內；App 只能選主色（`accent`：`blue`／`rose`／`petrol`）與 `theme`。
+- 元件子元素必須放一組可用的純連結，元件載入失敗時仍能換頁。
+
+## 24. 共用深淺色切換（1.6.0）
+
+「系統／淺色／深色」切換是所有 CYID consumer 共用的單一元件 `<cy-theme-switch>`（`/ui/theme-switch/v1.js`）。完整 API 見 CYID 的 `docs/SHARED_THEME_SWITCH.md`。
+
+**相容性：BACKWARD_COMPATIBLE。** 選用接口；最低相容版本維持 1.0.0。
+
+- 提供深淺色切換的網頁 App **必須使用此元件**，不得另做一份。同源轉送為 `/_cyid/ui/theme-switch/v1.js`，規則同 §22。
+- **預設位置**是帳號選單的 `appearance` slot（電腦版在帳號按鈕左邊、手機版在選單內）；App 有需要可放別處，外觀不變。
+- 選擇記在各 App 自己的偏好 cookie（名稱以 `-ui-theme` 結尾），不含身分資料；元件不讀其他 cookie。
+- 深色的頁面顏色與首次繪製前套用屬各 App。

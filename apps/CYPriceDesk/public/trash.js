@@ -1,5 +1,6 @@
 // 垃圾桶 page (管理員 only): products deleted in the last 30 days, with 救回 and 立即永久刪除;
 // 測試商品 are marked and can all be deleted permanently at once (清單第 26 項).
+import {updateNav} from './nav.js';
 import {displayTime} from './core.js';
 import {$, api, esc, showError, toast} from './ui.js';
 
@@ -90,6 +91,7 @@ const route = () => { if (location.hash === '#trash') loadTrash(); };
 window.addEventListener('hashchange', route);
 (async () => {
   try { admin = Boolean((await api('GET', '/api/me')).isAdmin); } catch { admin = false; }
+  updateNav({admin});
   document.querySelectorAll('[data-admin-only]').forEach(x => { x.hidden = !admin; });
   route();
 })();

@@ -1,4 +1,5 @@
 // Small helpers shared by the page modules: element lookup, escaping, API calls, toast, dialogs, platform tag, nav badge.
+import {updateNav} from './nav.js';
 import {PLATFORM_COLOR, PLATFORM_LABEL} from './compare.js';
 
 export const $ = id => document.getElementById(id);
@@ -31,10 +32,7 @@ export function toast(message, link) {
 
 export const tag = platform => `<span class="src-tag" style="--c:${PLATFORM_COLOR[platform] || '#8a8ea2'}">${esc(PLATFORM_LABEL[platform] || platform)}</span>`;
 
-export function setBadge(count) {
-  $('pending-badge').hidden = !count;
-  $('pending-badge').textContent = count > 99 ? '99+' : String(count);
-}
+export const setBadge = count => updateNav({pending: count});
 
 export function showError(id, error) { $(id).hidden = false; $(id).textContent = error.message; }
 

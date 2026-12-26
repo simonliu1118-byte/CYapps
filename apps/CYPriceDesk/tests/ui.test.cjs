@@ -17,6 +17,9 @@ const DESKTOP = {width: 1440, height: 1000}, MOBILE = {width: 390, height: 844};
     const url = new URL(route.request().url());
     return ['127.0.0.1','localhost'].includes(url.hostname) ? route.continue() : route.abort();
   });
+  // The shared components come from CYID; serve their real source here.
+  await page.route('**/_cyid/ui/*/v1.js', route => route.fulfill({path: `${__dirname}/../../CYCloudIdentity${new URL(route.request().url()).pathname.slice(6)}`, contentType: 'text/javascript; charset=utf-8'}));
+  const navBadge = () => page.locator('cy-side-nav .badge').innerText();
   const failures = [];
   page.on('pageerror', e => failures.push(e.message));
   page.on('response', r => { if (r.status() >= 500) failures.push(`${r.status()} ${r.url()}`); });
@@ -36,16 +39,16 @@ const DESKTOP = {width: 1440, height: 1000}, MOBILE = {width: 390, height: 844};
     }
     await page.setViewportSize(DESKTOP);
   }
-  const nav = href => page.locator(`.nav-page[href="${href}"]`).click();
+  const nav = href => page.locator(`cy-side-nav .item[href="${href}"]`).click();
   const text = selector => page.locator(selector).innerText();
   const rowOf = (selector, hasText) => page.locator(selector, {hasText}).first();
 
   // ---- sign-in through the portal, 查價 is the default page with exactly four nav items ----
   await page.goto(base);   // no Session: the Worker sends the browser through the stand-in CY Web portal and back signed in
   await page.waitForSelector('#s-form');
-  assert.equal(await page.locator('.nav-page').count(), 4);
+  assert.equal(await page.locator('cy-side-nav .item').count(), 4);
   assert.equal(await page.locator('#page-title').innerText(), '查價');
-  await page.waitForFunction(() => document.getElementById('pending-badge').textContent === '3');
+  await page.waitForFunction(() => document.getElementById('nav').shadowRoot?.querySelector('.badge')?.textContent === '3');
   assert.equal(await page.locator('#s-recent [data-keyword]').count(), 3);
   await snap('search-recent');
 
@@ -183,7 +186,7 @@ const DESKTOP = {width: 1440, height: 1000}, MOBILE = {width: 390, height: 844};
   }
 
   // ---- judging in the detail page updates the nav badge ----
-  assert.equal(await page.locator('#pending-badge').innerText(), '3');
+  assert.equal(await navBadge(), '3');
   if (grok) {
     const send = page.locator('#tracked-detail-view [data-grok-judge]');
     await page.locator('#tracked-detail-view [data-grok-select]').click();
@@ -224,7 +227,7 @@ const DESKTOP = {width: 1440, height: 1000}, MOBILE = {width: 390, height: 844};
     await page.locator('#review-pane .grok-result').waitFor();
     await snap('wo160-pending');
     await page.locator('#review-pane [data-candidate-action="approve"]').click();
-    await page.waitForFunction(() => document.getElementById('pending-badge').textContent === '2');
+    await page.waitForFunction(() => document.getElementById('nav').shadowRoot?.querySelector('.badge')?.textContent === '2');
     await page.locator('#review-pane a[href="#tracked/t-1"]').click();
     await page.waitForFunction(() => document.querySelector('#tracked-detail-view [data-tab="pending"]')?.textContent.trim() === '待確認 1');
   } else {
@@ -232,7 +235,7 @@ const DESKTOP = {width: 1440, height: 1000}, MOBILE = {width: 390, height: 844};
     await row.locator('.candidate-menu summary').click();
     await row.locator('[data-candidate-action="same"]').click();
   }
-  await page.waitForFunction(() => document.getElementById('pending-badge').textContent === '2');
+  await page.waitForFunction(() => document.getElementById('nav').shadowRoot?.querySelector('.badge')?.textContent === '2');
   assert((await text('[data-tab="pending"]')).includes('1'));
 
   // ---- 待確認 page: grouped by product, judge in place ----
@@ -244,10 +247,10 @@ const DESKTOP = {width: 1440, height: 1000}, MOBILE = {width: 390, height: 844};
   await logitech.click();
   await page.locator('#review-pane .candidate-menu summary').click();
   await page.locator('#review-pane [data-candidate-action="not_same"]').click();
-  await page.waitForFunction(() => document.getElementById('pending-badge').textContent==='1');
+  await page.waitForFunction(() => document.getElementById('nav').shadowRoot?.querySelector('.badge')?.textContent === '1');
   await nav('#pending');
   await page.waitForFunction(() => document.querySelectorAll('#pending-list tr[data-href]').length === 1);
-  assert.equal(await page.locator('#pending-badge').innerText(), '1');
+  assert.equal(await navBadge(), '1');
 
   if (grok) {
     await page.locator('#pending-list a[href^="#tracked/review/"]').click();
@@ -260,7 +263,7 @@ const DESKTOP = {width: 1440, height: 1000}, MOBILE = {width: 390, height: 844};
     await page.locator('#grok-batches-submit').click();
     await page.getByText('目前沒有 Grok 批次。').waitFor();
     await page.locator('#grok-batches-dialog .dialog-close').click();
-    assert.equal(await page.locator('#pending-badge').innerText(),'1');
+    assert.equal(await navBadge(),'1');
 
     const more=page.locator('#tracked-detail-view .batch-tools');
     if (!(await more.evaluate(el=>el.open))) await more.locator('summary').click();
@@ -269,7 +272,7 @@ const DESKTOP = {width: 1440, height: 1000}, MOBILE = {width: 390, height: 844};
     assert(description.includes('3M 紙膠帶') && description.includes('1 筆'),description);
     await snap('fix-clear-pending',{full:false});
     await page.locator('#candidate-action-submit').click();
-    await page.waitForFunction(() => document.getElementById('pending-badge').hidden);
+    await page.waitForFunction(() => !document.getElementById('nav').shadowRoot.querySelector('.badge'));
 
   }
 

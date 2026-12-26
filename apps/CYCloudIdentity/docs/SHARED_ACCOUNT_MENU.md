@@ -32,7 +32,7 @@
 ## 屬性（property）與 slot
 
 - `element.items = [{ id, label, danger?, disabled? }]`：顯示在固定「登出」之前。`id`、`label` 必須是字串，其餘項目忽略。
-- `slot="appearance"`：選用。放一個子元素（例如手機版的淺色／深色切換）會在選單中顯示一列「外觀」，位於「登出」之前。
+- `slot="appearance"`：選用。放共用的 `<cy-theme-switch>`（`SHARED_THEME_SWITCH.md`）時，電腦版顯示在帳號按鈕左邊、手機版顯示在選單的「外觀」列；其他元素一律在選單內。放一個子元素（例如手機版的淺色／深色切換）會在選單中顯示一列「外觀」，位於「登出」之前。
 - `element.close()`、唯讀 `element.open`。
 
 ## 事件（bubbles、composed）

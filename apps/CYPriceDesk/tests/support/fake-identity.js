@@ -40,7 +40,7 @@ export function createFakeIdentity() {
       const path = new URL(request.url).pathname;
       calls.push(path);
       // Public UI asset of CYID (shared account menu module): no application header, no auth.
-      if (path === '/ui/account-menu/v1.js') {
+      if (path === '/ui/account-menu/v1.js' || path === '/ui/side-nav/v1.js' || path === '/ui/theme-switch/v1.js') {
         uiRequests.push(request);
         if (state.uiHang) return new Promise(() => {});
         if (state.uiStatus !== 200) return new Response('x', {status: state.uiStatus});
