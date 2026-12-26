@@ -360,8 +360,9 @@ dialog::backdrop { background: var(--backdrop); }
   .trash-table tbody tr { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 0 10px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--border); }
   .trash-table tbody td { width: auto; min-width: 0; border: 0; padding: 0; font-size: var(--fs-xs); color: var(--text-muted); }
   .trash-table tbody td:first-child { grid-column: 1 / 4; color: var(--text); font-size: var(--fs-sm); }
+  .trash-table tbody .trash-left { grid-column: 3 / -1; white-space: nowrap; }
   .trash-table tbody .trash-left::before { content: "剩 "; }
-  .trash-table tbody .row-actions { grid-area: 1 / 4 / span 2; flex-wrap: nowrap; }
+  .trash-table tbody .row-actions { grid-area: 1 / 4; flex-wrap: nowrap; }
 }
 
 /* 手機操作紀錄（V1.10.4，使用者 2026-12-13）：一筆兩行，不左右捲動。
