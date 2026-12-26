@@ -92,6 +92,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px;
   padding: 4px 6px 0 10px; border-top: 1px solid var(--border); margin-top: 4px; color: var(--text);
 }
+.appearance:first-child { border-top: 0; margin-top: 0; }
 .appearance > span { font-size: var(--fs-md); }
 .menu.compact .trigger { padding: 3px; border-color: transparent; }
 .menu.compact .popover { width: max-content; min-width: 200px; max-width: 220px; }
