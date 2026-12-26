@@ -904,6 +904,19 @@ internal sealed partial class MainForm : Form
                 report("STOCK", 1, 1);
                 return (result.Result.Items.Count > 0, ErpAgentProtocol.ItemSyncBody(job, result.Result, result.More, version));
             }
+            case ErpAgentJob.CustomerSyncType:
+            {
+                var report = WebProgress(job.Id, cancellationToken);
+                report("STOCK", 0, 1);
+                var result = await RunAutomationAsync(cancellationToken,
+                    (progress, ct) => _service.SyncCustomersAsync(job.Codes, job.CodeFrom, job.CodeTo, progress, ct), r =>
+                    {
+                        SetStatus($"ERP：{job.Display} 完成，{r.Result.Items.Count} 個客戶（{r.Result.Elapsed.TotalSeconds:0} 秒）");
+                        return r.Result.Items.Count > 0 ? AutomationOutcome.Done : AutomationOutcome.NotFound;
+                    });
+                report("STOCK", 1, 1);
+                return (result.Result.Items.Count > 0, ErpAgentProtocol.CustomerSyncBody(job, result.Result, result.More, version));
+            }
             case ErpAgentJob.ReceivableQueryType:
             {
                 var query = job.Receivable();

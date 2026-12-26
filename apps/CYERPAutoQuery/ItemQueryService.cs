@@ -1574,6 +1574,30 @@ internal sealed partial class ItemQueryService
     /// <summary>CY Web's ITEM_SYNC_FIRST_CODE: the codeFrom of a full sync's first page.</summary>
     private const string FirstSyncCode = "0";
 
+    /// <summary>
+    /// 客戶主檔同步 (CUSTOMER_SYNC, user 2026-12-27): the listed 客戶代號, or one page of a 客戶代號 range, from COPI01
+    /// 資料瀏覽 轉出全部 with every <see cref="CustomerSyncFieldCatalog.Fields"/> column, in CY Web's order. Paged like
+    /// ITEM_SYNC: a batch as large as 總資料筆數限制 (500) means more; CY Web asks again from the last 客戶代號.
+    /// </summary>
+    public Task<(ItemSearchResult Result, bool More)> SyncCustomersAsync(IReadOnlyList<string> codes, string? from, string? to,
+        IProgress<string> progress, CancellationToken cancellationToken) =>
+        GuardErpMessagesAsync(async () =>
+        {
+            if (codes.Count > 0)
+            {
+                var (listed, _, took) = await ListByConditionAsync(ErpForm.Copi01, CustomerSync.Condition(codes), $"customer sync codes={codes.Count}",
+                    $"輸入進階設定客戶代號條件（{codes.Count} 個）", CustomerSyncExport.Parse, progress, cancellationToken);
+                return (new ItemSearchResult(string.Join(",", codes), CustomerSync.ForCodes(listed, codes), null, took), false);
+            }
+            var condition = from == FirstSyncCode ? CustomerSync.UpTo(to!) : CustomerSync.Range(from!, to!);
+            var (batch, limit, elapsed) = await ListByConditionAsync(ErpForm.Copi01, condition, $"customer sync from={_log.Value(from!)}",
+                $"輸入進階設定客戶代號範圍（{from} 起）", CustomerSyncExport.Parse, progress, cancellationToken);
+            var page = CustomerSync.Page(batch, from!, to!);
+            var more = batch.Count >= (limit ?? CustomerSync.SyncPage) && page.Count > 0;
+            _log.Info("search", $"customer sync page from={_log.Value(from!)} rows={batch.Count} items={page.Count} limit={limit?.ToString() ?? "?"} more={more}");
+            return (new ItemSearchResult($"{from}~{to}", page, null, elapsed), more);
+        });
+
     /// <summary>The 進階設定 condition box's character limit (EM_GETLIMITTEXT) once read, or null when it did not answer.</summary>
     public int? ConditionLimit { get; private set; }
 
