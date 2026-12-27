@@ -3,14 +3,22 @@
 // CY Web 品號 and are edited only there. All data comes from /api/tracked (audited on the server).
 import {displayTime, money, moneyShort, shortTime} from './core.js';
 import {sanitizeAttributes} from './catalog-core.js';
-import {PLATFORMS, PLATFORM_COLOR, PLATFORM_LABEL, byAttention, needsAttention} from './compare.js';
+import {PLATFORMS, PLATFORM_COLOR, PLATFORM_LABEL, byAttention, needsAttention, searchHealth} from './compare.js';
 import {$, api, esc, pager, showError, tag, toast} from './ui.js';
 import {createChart} from './chart.js';
 import {candidateTable, bindJudging, candidateTasks, refreshCandidateTasks, sendable} from './candidates.js';
 import {loadPending} from './pending.js';
 import {bindDraft, prepareDraft, refreshDrafts} from './grok-draft.js';
 
-const STATUS = {ok: '完成', skipped: '不比價，未查', no_match: '無符合結果', no_price: '無價格', rate_limited: '查詢間隔未到，1 小時後重試', blocked_cooldown: '冷卻中，1 小時後重試', blocked: '被限制，1 小時後重試', provider_refused: '被拒絕，1 小時後重試', network_error: '連線失敗，1 小時後重試'};
+const STATUS = {ok: '完成', skipped: '不比價，未查', kept: '這次不用重查，沿用上次結果', no_match: '無符合結果', no_price: '無價格', rate_limited: '查詢間隔未到，1 小時後重試', blocked_cooldown: '冷卻中，1 小時後重試', blocked: '被限制，1 小時後重試', provider_refused: '被拒絕，1 小時後重試', network_error: '連線失敗，1 小時後重試', http_error: '網站回應錯誤，1 小時後重試', unexpected_redirect: '被轉到別的頁面，1 小時後重試', format_changed: '頁面讀不出商品（多半是沒有結果）'};
+// 沒有任何平台有網路價：排程不查（使用者 2026-12-28「只比有填寫網路價的」）。
+const unpriced = p => PLATFORMS.every(k => !(p.myPrices[k] > 0));
+const nextText = (p, format) => !p.active ? '只手動查價' : unpriced(p) ? '沒有網路價，不查' : format(p.nextRunAt);
+// 這個平台最近一次沒找到：清單先留著上次的，寫明上次找到的日期。
+const missText = (p, platform) => {
+  const s = p.search?.[platform];
+  return s?.miss > 0 ? `這次沒找到${s.foundAt ? `，上次找到 ${shortTime(s.foundAt)}` : ''}` : '';
+};
 const TABS = [['pending', '待確認'], ['same', '同規格'], ['other', '其他包裝'], ['unrelated', '不相關'], ['excluded', '不是同一商品']];
 
 let page = 1, listScroll = 0, requestId;
@@ -42,10 +50,10 @@ function stale(p,platform) {
 function platformCell(p, platform) {
   const c = p.platforms[platform];
   // Say why a platform has no price instead of a bare dash (清單第 6 項).
-  if (!stale(p,platform) && c.min === null && c.mine === null) return `<span class="muted">${p.lastRunAt ? '尚未採用' : '尚未查價'}</span>`;
+  if (!stale(p,platform) && c.min === null && c.mine === null) return `<span class="muted">${p.cywebItemNo ? '不比價' : p.lastRunAt ? '尚未採用' : '尚未查價'}</span>`;
   // Two lines: 我的售價 with the gap, then the market. A third line only when something needs a look (查價失敗、手動比價).
-  const failed = stale(p, platform), last = c.manualDay ? `手動 ${esc(c.manualDay.slice(5))}` : `上次成功 ${esc(shortTime(p.freshness?.[platform === 'momo' ? 'momoAt' : 'feebeeAt']))}`;
-  return `<div class="pcell"><span class="pcell-mine">${c.mine === null ? '<span class="muted">不比價</span>' : `<b>${moneyShort(c.mine)}</b>`} ${c.mine === null || c.gap === null ? '' : gapHtml(c)}</span><span class="pcell-market">${c.min === null ? '市場尚未採用' : `<span>中位 ${moneyShort(c.median)}</span> <span class="pcell-min">最低 ${moneyShort(c.min)}</span>`}</span>${failed ? `<span class="pcell-warn">查價失敗<span class="pcell-last"> · ${last}</span></span>` : c.manualDay ? `<span class="pcell-last muted">${last}</span>` : ''}</div>`;
+  const failed = stale(p, platform), miss = c.mine === null ? '' : missText(p, platform), last = c.manualDay ? `手動 ${esc(c.manualDay.slice(5))}` : `上次成功 ${esc(shortTime(p.freshness?.[platform === 'momo' ? 'momoAt' : 'feebeeAt']))}`;
+  return `<div class="pcell"><span class="pcell-mine">${c.mine === null ? '<span class="muted">不比價</span>' : `<b>${moneyShort(c.mine)}</b>`} ${c.mine === null || c.gap === null ? '' : gapHtml(c)}</span><span class="pcell-market">${c.min === null ? '市場尚未採用' : `<span>中位 ${moneyShort(c.median)}</span> <span class="pcell-min">最低 ${moneyShort(c.min)}</span>`}</span>${failed ? `<span class="pcell-warn">查價失敗<span class="pcell-last"> · ${last}</span></span>` : miss ? `<span class="pcell-last muted">${esc(miss)}</span>` : c.manualDay ? `<span class="pcell-last muted">${last}</span>` : ''}</div>`;
 }
 function renderList() {
   const q = $('tr-search').value.trim().toLocaleLowerCase(), sort = $('tr-sort').value;
@@ -57,18 +65,19 @@ function renderList() {
     $('tr-list').innerHTML = `<div class="empty"><strong>${products.length ? '沒有符合條件的追蹤商品' : '尚無追蹤商品'}</strong><p>${products.length ? '換個搜尋詞或篩選條件。' : '在「查價」頁加入追蹤，或按右上角「新增追蹤商品」。'}</p></div>`;
     return;
   }
+  const health = searchHealth(products);
   const pages=Math.ceil(rows.length/20);
   page=Math.min(page,pages);
   const start=(page-1)*20;
   const pendingLink = p => p.pendingCount ? `<a class="chip warning" href="#tracked/review/${esc(p.id)}">${p.pendingCount} 筆</a>` : '';
-  $('tr-list').innerHTML = `<div class="table-wrap"><table class="data-table tracked-table"><thead><tr><th class="tracked-number">項次</th><th>商品</th>${PLATFORMS.map(p => `<th class="platform-cell">${tag(p)}</th>`).join('')}<th class="tracked-pending">待確認</th><th class="tracked-time">上次／下次查價</th><th class="tracked-delete" aria-label="操作"></th></tr></thead><tbody>${rows.slice(start,start+20).map((p, index) => {
+  $('tr-list').innerHTML = `${health ? `<div class="notice warning">${esc(health.day)} 查了 ${health.checked} 件，其中 ${health.missed} 件蝦皮、酷澎用完整品名都找不到。可能是飛比網站有狀況，價格先看上次找到的日期。</div>` : ''}<div class="table-wrap"><table class="data-table tracked-table"><thead><tr><th class="tracked-number">項次</th><th>商品</th>${PLATFORMS.map(p => `<th class="platform-cell">${tag(p)}</th>`).join('')}<th class="tracked-pending">待確認</th><th class="tracked-time">上次／下次查價</th><th class="tracked-delete" aria-label="操作"></th></tr></thead><tbody>${rows.slice(start,start+20).map((p, index) => {
     const spec = [p.cywebItemNo && esc(p.cywebItemNo), p.model && `型號 ${esc(p.model)}`, packText(p), Object.keys(p.attributes).length && attrText(p.attributes)].filter(Boolean).join(' · ');
     return `<tr class="clickable" data-id="${esc(p.id)}" tabindex="0">
     <td class="tracked-number">${start + index + 1}</td>
     <td class="tracked-name" title="${esc(p.name)}"><strong>${esc(p.name)}</strong><small>${spec}</small>${p.isTest ? '<span class="chip warning">測試</span>' : ''}${p.pendingCount ? `<span class="tracked-pending-phone">待確認 ${pendingLink(p)}</span>` : ''}</td>
     ${PLATFORMS.map(pl => `<td class="platform-cell">${platformCell(p, pl)}</td>`).join('')}
     <td class="tracked-pending">${pendingLink(p)}</td>
-    <td class="tracked-time" title="上次 ${when(p.lastRunAt)}　下次 ${p.active ? when(p.nextRunAt) : '只手動查價'}"><span>${esc(shortTime(p.lastRunAt))}</span><span class="muted">${p.active ? esc(shortTime(p.nextRunAt)) : '只手動查價'}</span></td>
+    <td class="tracked-time" title="上次 ${when(p.lastRunAt)}　下次 ${nextText(p, when)}"><span>${esc(shortTime(p.lastRunAt))}</span><span class="muted">${nextText(p, x => esc(shortTime(x)))}</span></td>
     <td class="tracked-delete"><button type="button" class="icon-btn danger" data-delete-tracked aria-label="刪除追蹤商品 ${esc(p.name)}" title="刪除">${trashIcon}</button></td></tr>`; }).join('')}</tbody></table></div>${pager(page, pages, `共 ${rows.length} 件`)}`;
 }
 $('tr-search').addEventListener('input', ()=>{page=1;renderList();});
@@ -155,13 +164,19 @@ export function cywebState(p) {
   return `<small class="cyweb-state">售價來自 CY Web${read}</small>`;
 }
 
+// 完整品名找不到、放寬再找時用的字（V1.14.0）。
+function widened(p) {
+  const words = [...new Set(PLATFORMS.map(k => p.search?.[k]?.words).filter(Boolean))];
+  return words.length ? `<small class="muted run-status">完整品名找不到，改用「${words.map(esc).join('」「')}」再找；這樣找到的都先放待確認</small>` : '';
+}
+
 function platformCard(platform) {
   const {product: p, platforms} = detail, c = platforms[platform];
   return `<div class="pcard" style="--c:${PLATFORM_COLOR[platform]}">
     <div class="pcard-head"><strong>${PLATFORM_LABEL[platform]}${platform === 'momo' ? '（MO店+）' : ''}</strong>${p.myUrls[platform] ? `<a href="${esc(p.myUrls[platform])}" target="_blank" rel="noopener noreferrer">我的商品頁</a>` : ''}</div>
     <div class="pcard-mine"><span>我的售價</span><b>${c.mine === null ? '不比價' : money(c.mine)}</b>${p.cywebItemNo ? '<small class="muted">來自 CY Web</small>' : ''}</div>
     <dl class="pcard-stats"><div><dt>同規格最低</dt><dd>${money0(c.min)}${manualTag(c)}</dd></div><div><dt>中位數</dt><dd>${money0(c.median)}${convertedTag(c)}</dd></div><div><dt>比中位數</dt><dd>${gapHtml(c, false)}</dd></div><div><dt>計入筆數</dt><dd>${c.count}</dd></div></dl>
-    ${c.mine === null ? `<p class="hint">${p.cywebItemNo ? 'CY Web 網路價留空或填 0，不與此平台比價。' : '沒有 CY Web 品號，不比價。'}</p>` : ''}</div>`;
+    ${c.mine === null ? `<p class="hint">${p.cywebItemNo ? 'CY Web 網路價留空或填 0，不與此平台比價。' : '沒有 CY Web 品號，不比價。'}</p>` : missText(p, platform) ? `<p class="hint">${esc(missText(p, platform))}。先沿用上次的清單，連續三天沒找到才清掉。</p>` : ''}</div>`;
 }
 
 const manualStatus = m => ['shopee', 'momo', 'coupang'].includes(m.platform) ? (m.counted ? '<span class="chip success">計入</span>' : '<span class="chip">已過期，不計入</span>') : '<span class="chip">僅列出</span>';
@@ -176,9 +191,9 @@ function renderDetail() {
     <div class="toolbar-group"><button class="btn" id="tr-edit" type="button">編輯</button><button class="btn primary" id="tr-run" type="button">立即查價</button></div></div>
   <section class="panel"><div class="kv">
     <div><span>型號</span>${esc(p.model)}</div><div><span>規格屬性</span>${attrText(p.attributes)}</div><div><span>包裝</span>${packText(p)}</div><div><span>CY Web 品號</span>${esc(p.cywebItemNo) || '—'}${cywebState(p)}</div>
-    <div class="wide2"><span>查詢關鍵字</span>${keywords}</div>
+    <div class="wide2"><span>查詢關鍵字</span>${keywords}${widened(p)}</div>
     <div><span>上次查價</span>${when(p.lastRunAt)}${lastRun ? `<small class="muted run-status">momo：${esc(STATUS[lastRun.momoStatus] || lastRun.momoStatus)}；飛比：${esc(STATUS[lastRun.feebeeStatus] || lastRun.feebeeStatus)}</small>` : ''}</div>
-    <div><span>下次查價</span>${p.active ? when(p.nextRunAt) : '只手動查價'}</div></div></section>
+    <div><span>下次查價</span>${nextText(p, when)}</div></div></section>
   <nav class="detail-jumps" aria-label="商品明細區段"><button class="btn small" type="button" data-jump="pcards">比價</button><a class="btn small" href="#tracked/review/${esc(p.id)}">待確認 ${groupOf('pending').length} 筆</a><button class="btn small" type="button" data-jump="chart-box">走勢</button><button class="btn small" type="button" data-jump="history-panel">紀錄</button></nav>
   <section class="pcards" id="pcards">${PLATFORMS.map(platformCard).join('')}</section>
   <section class="panel"><div class="panel-head"><h2>價格走勢</h2></div><div id="chart-box"></div></section>
@@ -391,7 +406,7 @@ async function loadOwnStores() {
   const box = $('own-stores-list');
   try {
     const {stores} = await api('GET', '/api/own-stores');
-    box.innerHTML = stores.length ? `<ul class="own-store-list">${stores.map(s => `<li>${tag(s.source)} ${esc(s.name)} <button class="btn small" type="button" data-own-store="${esc(JSON.stringify({source: s.source, name: s.name}))}">移出</button></li>`).join('')}</ul>` : '<p class="muted">名單是空的。</p>';
+    box.innerHTML = stores.length ? `<ul class="own-store-list">${stores.map(s => `<li>${tag(s.source)} ${esc(s.name)}${s.match === 'contains' ? '<span class="chip">名稱包含就算</span>' : ''} <button class="btn small" type="button" data-own-store="${esc(JSON.stringify({source: s.source, name: s.name}))}">移出</button></li>`).join('')}</ul>` : '<p class="muted">名單是空的。</p>';
   } catch (error) { box.innerHTML = `<div class="notice error">${esc(error.message)}</div>`; }
 }
 $('tr-own-stores').addEventListener('click', () => {
@@ -412,8 +427,9 @@ $('own-stores-form').addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target.elements;
   try {
-    const r = await api('POST', '/api/own-stores', {source: f.source.value, name: f.name.value});
+    const r = await api('POST', '/api/own-stores', {source: f.source.value, name: f.name.value, match: f.contains.checked ? 'contains' : 'exact'});
     f.name.value = '';
+    f.contains.checked = false;
     await loadOwnStores();
     await loadList();
     toast(r.removedCandidates ? `已加入，移除 ${r.removedCandidates} 筆候選` : '已加入名單');

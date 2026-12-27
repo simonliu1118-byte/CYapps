@@ -133,6 +133,21 @@ export function comparePlatform({mine, prices, converted = [], manual, today}) {
 export const compareAll = ({myPrices, pricesBy, convertedBy = {}, manual, today}) => Object.fromEntries(PLATFORMS.map(p => [p,
   comparePlatform({mine: myPrices[p], prices: pricesBy[p] || [], converted: convertedBy[p] || [], manual: manual.filter(r => r.platform === p), today})]));
 
+// 飛比突然大量回「沒有結果」時，多半是來源出問題，不是商品沒人賣（2026-12-26 起發生過，三天後才由人發現）。看最近有查價的那一天：
+// 至少查了 10 件，而且過半沒有結果，就提醒。只看完整品名的結果，放寬再找到的也算沒有結果。
+export function searchHealth(products, {least = 10, share = 0.5} = {}) {
+  const days = new Map();
+  for (const p of products) {
+    if (!p.freshness?.feebeeAt || !['shopee', 'coupang'].some(k => p.myPrices?.[k] > 0)) continue;
+    const day = dayOf(p.freshness.feebeeAt), at = days.get(day) || {day, checked: 0, missed: 0};
+    at.checked++;
+    if (['shopee', 'coupang'].filter(k => p.myPrices[k] > 0).every(k => p.search?.[k]?.miss > 0)) at.missed++;
+    days.set(day, at);
+  }
+  const latest = [...days.values()].sort((a, b) => a.day < b.day ? 1 : -1)[0];
+  return latest && latest.checked >= least && latest.missed / latest.checked > share ? latest : null;
+}
+
 // Largest positive gap over the three platforms (0 when none is above the market).
 export const attentionOf = platforms => Math.max(0, ...PLATFORMS.map(p => platforms[p].gap ?? 0));
 export const needsAttention = platforms => PLATFORMS.some(p => platforms[p].warn);

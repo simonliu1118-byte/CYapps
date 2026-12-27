@@ -66,8 +66,8 @@ function seedTracked() {
   const m331 = JSON.stringify({model: 'M331', attributes: {}, quantity: 1, unit: '個', issues: [], reason: ''});
   cand.run('t-2', 'momo', 'L1', '羅技 M331 靜音滑鼠 黑色', 429, '', 'https://www.momoshop.com.tw/product/L1', 'same', m331, 'r-l2');
   cand.run('t-2', 'momo', 'L2', '羅技 M331 靜音滑鼠 黑色／藍色 任選', 399, '', 'https://www.momoshop.com.tw/product/L2', 'pending', JSON.stringify({model: 'M331', attributes: {}, quantity: 1, unit: '個', issues: [], reason: '可能有多規格或多種商品選項'}), 'r-l2');
-  db.prepare("INSERT INTO listing_judgments VALUES ('t-1','momo','M6','not_same',NULL,'',?,?,'seed',NULL,NULL)").run(momo[5][0], iso(now - 2 * day));
-  db.prepare("INSERT INTO listing_judgments VALUES ('t-1','momo','M2','same',NULL,'',?,?,'seed',NULL,NULL)").run(momo[1][0], iso(now - 20 * day));
+  db.prepare("INSERT INTO listing_judgments (product_id,source,listing_key,verdict,title_snapshot,decided_at,decided_by) VALUES ('t-1','momo','M6','not_same',?,?,'seed')").run(momo[5][0], iso(now - 2 * day));
+  db.prepare("INSERT INTO listing_judgments (product_id,source,listing_key,verdict,title_snapshot,decided_at,decided_by) VALUES ('t-1','momo','M2','same',?,?,'seed')").run(momo[1][0], iso(now - 20 * day));
 
   // Recent searches (older than the 10 minute cache, so choosing one queries the fake fetcher again).
   const cache = db.prepare("INSERT INTO search_cache VALUES ('momo',?,1,'{}',?)");

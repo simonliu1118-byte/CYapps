@@ -7,7 +7,7 @@ import {normalizeKeyword} from './search.js';
 import {sanitizeAttributes, normalize} from '../public/catalog-core.js';
 import {validateLink} from '../public/core.js';
 import {PLATFORMS, buildChart, compareAll, conversionLabel, conversionOf, convertedPrices, countedPrices, attentionOf, dayOf, listingId, manualCounts, pageCheckCounts, withPageChecks} from '../public/compare.js';
-import {classifyListing, judgmentOf, normalizeUnit, parsedOf} from './grouping.js';
+import {flagsOf, groupListing, judgmentOf, normalizeUnit, parsedOf} from './grouping.js';
 import {randomRunTime, runTracked, toTracked} from './tracking-run.js';
 import {handleManual, toManual} from './manual.js';
 import {confirmedPrices, handleVariantPrices} from './variant.js';
@@ -360,7 +360,7 @@ async function regroupStatements(DB, id, product, revision) {
   const rows = (await DB.prepare('SELECT source, listing_key, title, grp, parsed_json FROM latest_candidates WHERE product_id=?').bind(id).all()).results;
   const writes = [];
   for (const row of rows) {
-    const result = classifyListing(product, row.title, judgments.get(`${row.source}\u001f${row.listing_key}`));
+    const result = groupListing(product, row.title, judgments.get(`${row.source}\u001f${row.listing_key}`), flagsOf(JSON.parse(row.parsed_json)));
     const parsed = JSON.stringify(parsedOf(result));
     if (result.group === 'own') {
       writes.push(DB.prepare(`DELETE FROM latest_candidates WHERE product_id=? AND source=? AND listing_key=?
@@ -417,7 +417,7 @@ export async function writeJudgment(DB, actor, id, method, body, expectedResult)
     const contentQuantity = body.verdict === 'other_package' ? optionalCount(body.contentQuantity, '每盒片數') : null;
     judgment = {verdict: body.verdict, packageQuantity: other.quantity, packageUnit: other.unit, boxCount, contentQuantity, titleSnapshot: candidate.title};
   } else if (!old) throw new ApiError(404, '找不到這筆判斷');
-  const result = classifyListing(product, candidate.title, judgment);
+  const result = groupListing(product, candidate.title, judgment, flagsOf(JSON.parse(candidate.parsed_json)));
   group = result.group;
   parsed = parsedOf(result);
   // 自家賣場不列入候選：標記後這筆直接從清單拿掉。
@@ -460,9 +460,9 @@ export async function writeJudgment(DB, actor, id, method, body, expectedResult)
     reviewWrites.push(auditStmt(DB,actor,now,'grok.review',task.id,null,{...label,...review}));
   }
   await DB.batch([guard,...reviewWrites,
-    DB.prepare(`INSERT INTO listing_judgments (product_id,source,listing_key,verdict,package_quantity,package_unit,box_count,content_quantity,title_snapshot,decided_at,decided_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)
-      ON CONFLICT(product_id,source,listing_key) DO UPDATE SET verdict=excluded.verdict,package_quantity=excluded.package_quantity,package_unit=excluded.package_unit,box_count=excluded.box_count,content_quantity=excluded.content_quantity,title_snapshot=excluded.title_snapshot,decided_at=excluded.decided_at,decided_by=excluded.decided_by`)
-      .bind(id, body.source, candidate.listing_key, judgment.verdict, judgment.packageQuantity, judgment.packageUnit, judgment.boxCount, judgment.contentQuantity, judgment.titleSnapshot, now, actor.employeeId),
+    DB.prepare(`INSERT INTO listing_judgments (product_id,source,listing_key,verdict,package_quantity,package_unit,box_count,content_quantity,title_snapshot,seller,decided_at,decided_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(product_id,source,listing_key) DO UPDATE SET verdict=excluded.verdict,package_quantity=excluded.package_quantity,package_unit=excluded.package_unit,box_count=excluded.box_count,content_quantity=excluded.content_quantity,title_snapshot=excluded.title_snapshot,seller=excluded.seller,decided_at=excluded.decided_at,decided_by=excluded.decided_by`)
+      .bind(id, body.source, candidate.listing_key, judgment.verdict, judgment.packageQuantity, judgment.packageUnit, judgment.boxCount, judgment.contentQuantity, judgment.titleSnapshot, candidate.seller, now, actor.employeeId),
     regroup,
     auditStmt(DB, actor, now, 'judgment.update', entity, before, {...label, verdict: judgment.verdict, quantity: judgment.packageQuantity, unit: judgment.packageUnit, boxCount: judgment.boxCount, contentQuantity: judgment.contentQuantity})
   ]);

@@ -318,11 +318,10 @@ test('立即查價：分組、儲存方式 B；判斷下次查價自動套用；
   a.fetcher.respond = ({path}) => path === '/v1/momo' ? momoResults(TITLES) : feebeeResults(['3M 1530-0 通氣膠帶 半吋 12入', 262, '示範藥局']);
   const run = await (await a.call('POST', `/api/tracked/${id}/run`)).json();
   assert.deepEqual([run.momoStatus, run.feebeeStatus, run.sameCount], ['ok', 'ok', 3]);
-  const groups = async () => Object.fromEntries((await (await a.call('GET', `/api/tracked/${id}`)).json()).candidates.map(c => [c.listingKey.slice(-2), c.group]));
-  assert.deepEqual(await groups(), {A1: 'same', A2: 'other', A3: 'pending', A4: 'unrelated', A5: 'same', '/0': 'same'});
+  const groups = async () => Object.fromEntries((await (await a.call('GET', `/api/tracked/${id}`)).json()).candidates.map(c => [c.listingKey.startsWith('fb:') ? 'fb' : c.listingKey, c.group]));
+  assert.deepEqual(await groups(), {A1: 'same', A2: 'other', A3: 'pending', A4: 'unrelated', A5: 'same', fb: 'same'});
   assert.equal(a.sql.prepare('SELECT COUNT(*) n FROM price_observations').get().n, 3);
-  const summaries = a.sql.prepare('SELECT group_key, count, min_price, median_price, max_price FROM group_summaries ORDER BY group_key').all();
-  assert.deepEqual(summaries.map(s => [s.group_key, s.count, s.min_price, s.max_price]), [['other:6:入', 1, 140, 140], ['same', 3, 259, 275]]);
+  assert.equal(a.sql.prepare('SELECT COUNT(*) n FROM group_summaries').get().n, 0);   // V1.14.0 起不再寫：沒有任何畫面讀它
   assert.equal(a.sql.prepare("SELECT COUNT(*) n FROM audit_log WHERE action='tracked.run'").get().n, 1);
 
   // Judgments: A3 -> same, A5 -> not the same product.
@@ -341,8 +340,9 @@ test('立即查價：分組、儲存方式 B；判斷下次查價自動套用；
   a.fetcher.respond = ({path}) => path === '/v1/momo' ? momoResults(changed) : feebeeResults();
   a.sql.exec('DELETE FROM search_cache');
   await a.call('POST', `/api/tracked/${id}/run`);
-  assert.deepEqual(await groups(), {A1: 'same', A2: 'other', A3: 'pending', A4: 'unrelated', A5: 'excluded'});
-  assert.equal(a.sql.prepare('SELECT COUNT(*) n FROM latest_candidates').get().n, 5); // latest_candidates 每次覆蓋
+  // 飛比這次一筆都沒有：先沿用上次的清單，不清掉（V1.14.0）
+  assert.deepEqual(await groups(), {A1: 'same', A2: 'other', A3: 'pending', A4: 'unrelated', A5: 'excluded', fb: 'same'});
+  assert.equal(a.sql.prepare('SELECT COUNT(*) n FROM latest_candidates').get().n, 6);
   assert.equal(a.sql.prepare('SELECT COUNT(*) n FROM tracked_runs').get().n, 2);        // 其他表只增不刪
 
   // Restore A5.
@@ -356,7 +356,10 @@ test('排程：只在時間窗內、一次只處理 1 個到期商品、查完 7
   t.after(a.fetcher.restore);
   a.fetcher.respond = ({path}) => path === '/v1/momo' ? momoResults(TITLES) : feebeeResults();
   const ids = [];
-  for (const name of ['甲', '乙', '丙']) ids.push((await (await a.call('POST', '/api/tracked', {...product, name, cywebItemNo: ''})).json()).product.id);
+  for (const [i, name] of ['甲', '乙', '丙'].entries()) {
+    a.cyweb.set('S-' + i, {name, spec: '1530-0', unit: '盒', prices: {1: 320, 2: 300}});      // 排程只查有填網路價的商品
+    ids.push((await (await a.call('POST', '/api/tracked', {...product, name, cywebItemNo: 'S-' + i})).json()).product.id);
+  }
   const base = Date.parse('2026-11-16T02:00:00Z'); // 10:00 Taipei
   ids.forEach((id, i) => a.sql.prepare('UPDATE tracked_products SET next_run_at=? WHERE id=?').run(base - (3 - i) * 1000, id));
   a.sql.prepare('UPDATE tracked_products SET next_run_at=? WHERE id=?').run(base + DAY, ids[2]); // 丙 not due
@@ -427,12 +430,12 @@ test('改型號後立刻用本輪候選重新歸類；型號可以留空，留�
   const created = (await (await a.call('POST', '/api/tracked', wrong)).json()).product;
   a.fetcher.respond = ({path}) => path === '/v1/momo' ? momoResults(TITLES) : feebeeResults(['醫療紙膠帶 半吋 12入', 262, '示範藥局']);
   await a.call('POST', `/api/tracked/${created.id}/run`);
-  const groups = async () => Object.fromEntries((await (await a.call('GET', `/api/tracked/${created.id}`)).json()).candidates.map(c => [c.listingKey.slice(-2), c.group]));
+  const groups = async () => Object.fromEntries((await (await a.call('GET', `/api/tracked/${created.id}`)).json()).candidates.map(c => [c.listingKey.startsWith('fb:') ? 'fb' : c.listingKey, c.group]));
   // 標題寫了別的型號 → 不相關；標題沒寫型號 → 待確認
-  assert.deepEqual(await groups(), {A1: 'unrelated', A2: 'unrelated', A3: 'unrelated', A4: 'unrelated', A5: 'unrelated', '/0': 'pending'});
+  assert.deepEqual(await groups(), {A1: 'unrelated', A2: 'unrelated', A3: 'unrelated', A4: 'unrelated', A5: 'unrelated', fb: 'pending'});
   const current = (await (await a.call('GET', `/api/tracked/${created.id}`)).json()).product;
   assert.equal((await a.call('PUT', `/api/tracked/${created.id}`, {...product, revision: current.revision})).status, 200);
-  assert.deepEqual(await groups(), {A1: 'same', A2: 'other', A3: 'pending', A4: 'unrelated', A5: 'same', '/0': 'pending'});
+  assert.deepEqual(await groups(), {A1: 'same', A2: 'other', A3: 'pending', A4: 'unrelated', A5: 'same', fb: 'pending'});
   const next = (await (await a.call('GET', `/api/tracked/${created.id}`)).json()).product;
   assert.equal((await a.call('PUT', `/api/tracked/${created.id}`, {...product, model: '', revision: next.revision})).status, 200);
   assert.deepEqual(new Set(Object.values(await groups())), new Set(['pending']));

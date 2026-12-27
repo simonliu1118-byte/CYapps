@@ -5,7 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import unittest
 
-from momo import normalize_keyword, parse_results
+from momo import describe_shape, normalize_keyword, parse_results
 
 
 def payload():
@@ -52,6 +52,16 @@ class MomoParseTests(unittest.TestCase):
         self.assertEqual([r["price"] for r in rows], [259,190,54,406,69,100])
         self.assertTrue(rows[1]["url"].endswith("GoodsDetail.jsp?i_code=TP00013930000165"))
         self.assertTrue(rows[0]["url"].endswith("/product/14011391"))
+
+    def test_shape_names_fields_without_values(self):
+        data = {"success": True, "rtnSearchData": {"goodsInfoList": None, "totalCnt": 0, "keyword": "secret words", "maxPage": "1"}}
+        self.assertEqual(parse_results(data, "羅技 M331"), ("format_changed", []))
+        shape = describe_shape(data)
+        self.assertEqual(shape["goods"], "NoneType")
+        self.assertEqual(shape["counts"], {"totalCnt": 0})
+        self.assertNotIn("secret", str(shape))
+        self.assertEqual(describe_shape({"success": True})["section"], "NoneType")
+        self.assertEqual(describe_shape(None), {"section": "NoneType", "keys": []})
 
     def test_explicit_provider_failure(self):
         self.assertEqual(parse_results({"success": False}, "羅技 M331"), ("provider_refused", []))
