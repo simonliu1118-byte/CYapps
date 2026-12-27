@@ -43,7 +43,7 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 | `public/app.js`、`ui.js`、`chart.js`、`candidates.js`、`pending.js` | 使用者與操作紀錄頁、共用小工具、走勢圖（原生 SVG）、候選商品與判斷、待確認頁 |
 | `public/trash.js`、`public/database.js` | 垃圾桶、資料庫管理頁（只限管理員） |
 | `public/index.html`／`styles.css` | 主畫面（PC／手機共用）、RWD |
-| `migrations/` | D1 schema（`0001` 價格紀錄、`0002` 自動查價、`0003` 追蹤商品、`0004` 改版：三平台售價、手動比價、`0005` Grok 試點（V1.15.0 停用）、`0006` 垃圾桶、`0007` 保留期限與測試商品、`0008` CY Web 連動、`0009` 自家賣場與換算、`0010` 頁面核對價、`0011` 降低讀取量、`0012` 固定的賣場識別碼、`0013` 商品照編號） |
+| `migrations/` | D1 schema（`0001` 價格紀錄、`0002` 自動查價、`0003` 追蹤商品、`0004` 改版：三平台售價、手動比價、`0005` Grok 試點（V1.15.0 停用）、`0006` 垃圾桶、`0007` 保留期限與測試商品、`0008` CY Web 連動、`0009` 自家賣場與換算、`0010` 頁面核對價、`0011` 降低讀取量、`0012` 固定的賣場識別碼、`0013` 商品照編號、`0014` 看圖判斷結果） |
 | `wrangler.template.jsonc`、`scripts/render-wrangler.mjs` | 只含 `__PLACEHOLDER__` 的設定模板，與部署時由環境變數產生設定的 script |
 | `scripts/build.mjs` | 產生可供 public-package scan 的 `dist/` |
 | `tests/` | `compare.test.js`（比價與走勢圖資料規則）、`worker.test.js`（Worker＋假 IDENTITY＋node:sqlite D1 替身）、`search.test.js`、`tracking.test.js`、`ui.test.cjs`（Playwright，另備） |
@@ -114,6 +114,8 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 ## 追蹤商品與排程
 
 **自動分組**（沿用 `catalog-core.js` 的 `parseTitle`，判斷在 `src/grouping.js`）：同規格（型號、包裝數量、單位、已設定的規格屬性都一致）進入比價；其他包裝只供參考；待確認等人工判斷；標題不含型號者為無關。人工判斷以「追蹤商品＋來源＋商品識別」保存，下次查價自動套用，標題變了就回到待確認。商品識別（`catalog-core.js` 的 `toListings`，V1.14.0）：momo 用品號；蝦皮、酷澎用飛比連結解析出的商品編號，解析不出就用平台＋賣家＋標題＋圖片網址算出的固定識別碼（飛比的轉址連結每次都不同，不能用）。圖片換了而識別碼變時，`src/listing-carry.js` 依同平台、同標題、同賣家把判斷、頁面核對價、價格確認接過去；不是一對一就不套用，回到待確認。
+
+**看圖判斷**（V1.17.0，`src/photo-match.js`，預設關閉）：`app_settings` 的 `photo_matching` 是 `on`、而且商品在 CY Web 有商品照時才啟用，其他商品照上面的規則分組。文字只刪掉型號或尺寸（`src/specs.js`）明顯不同的；其他等 `listing_matches` 的看圖結果，沒有結果或結果過期（賣場標題、賣場圖、我們的規格、商品照編號有一樣變了）列「等看圖」。有把握是同一件，而且尺寸、盒數、每盒片數核對得上才計入；其餘待確認。人工判斷永遠優先。目前沒有任何程式會寫入 `listing_matches`，也沒有開關畫面。
 
 **排程**：Worker Cron `*/10 * * * *`，只在臺北時間 08:00–22:00 執行，每次最多處理 1 個到期的啟用商品，而且只排至少一個平台有網路價（大於 0）的商品（V1.14.0）；每次查 momo 第 1 頁與飛比（有效關鍵字＝個別覆寫，否則共用關鍵字；走與 `/api/search` 同一個 `querySource`），完整品名一筆都沒有時隔 15 秒用放寬的字（`src/keywords.js`）再查一次，放寬找到的一律待確認。查完 `next_run_at` 為隨機 7–14 天後；來源被限制、節流或失敗則 1 小時後只重查那個來源，momo 讀不出商品的頁面隔天補查一次。某平台一筆都沒有時沿用上次清單，連續三天都沒有才清掉（狀態記在 `tracked_products.source_state_json`）。
 

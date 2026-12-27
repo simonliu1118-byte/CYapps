@@ -18,7 +18,7 @@ const missText = (p, platform) => {
   const s = p.search?.[platform];
   return s?.miss > 0 ? `這次沒找到${s.foundAt ? `，上次找到 ${shortTime(s.foundAt)}` : ''}` : '';
 };
-const TABS = [['pending', '待確認'], ['same', '同規格'], ['other', '其他包裝'], ['unrelated', '不相關'], ['excluded', '不是同一商品']];
+const TABS = [['pending', '待確認'], ['same', '同規格'], ['other', '其他包裝'], ['unrelated', '不相關'], ['excluded', '不是同一商品'], ['waiting', '等看圖']];
 
 let page = 1, listScroll = 0, requestId;
 let products = [], filter = 'all', detail = null, candTab = 'pending', chartState = {}, editing = null, manualEditing = null, deleting = null, busy = false;
@@ -202,7 +202,7 @@ function renderDetail() {
   <nav class="detail-jumps" aria-label="商品明細區段"><button class="btn small" type="button" data-jump="pcards">比價</button><a class="btn small" href="#tracked/review/${esc(p.id)}">待確認 ${groupOf('pending').length} 筆</a><button class="btn small" type="button" data-jump="chart-box">走勢</button><button class="btn small" type="button" data-jump="history-panel">紀錄</button></nav>
   <section class="pcards" id="pcards">${PLATFORMS.map(platformCard).join('')}</section>
   <section class="panel"><div class="panel-head"><h2>價格走勢</h2></div><div id="chart-box"></div></section>
-  <section class="panel"><div class="panel-head"><h2>候選商品</h2><div class="segmented" role="group" aria-label="候選分類">${TABS.map(([k, label]) => `<button type="button" data-tab="${k}" class="${candTab === k ? 'selected' : ''}">${label} ${groupOf(k).length}</button>`).join('')}</div></div>
+  <section class="panel"><div class="panel-head"><h2>候選商品</h2><div class="segmented" role="group" aria-label="候選分類">${TABS.filter(([k]) => k !== 'waiting' || groupOf(k).length).map(([k, label]) => `<button type="button" data-tab="${k}" class="${candTab === k ? 'selected' : ''}">${label} ${groupOf(k).length}</button>`).join('')}</div></div>
     ${candTab==='pending' && shown.length ? clearPendingButton(p.id,p.name) : ''}
     ${shown.length ? candidateTable(shown, p.id) : '<p class="muted">這個分類目前沒有商品。</p>'}
     ${detail.ownListings?.length ? `<details class="own-listings"><summary>自家賣場 ${detail.ownListings.length} 筆不列入</summary><ul>${detail.ownListings.map(o => `<li>${tag(o.source)} ${esc(o.title)} <button class="btn small" type="button" data-own-restore="${esc(JSON.stringify({source:o.source, listingKey:o.listingKey}))}">不是自家賣場</button></li>`).join('')}</ul></details>` : ''}</section>

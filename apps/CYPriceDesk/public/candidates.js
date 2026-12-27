@@ -36,7 +36,7 @@ function candidateActions(c) {
       .filter(([v]) => !(v==='same' && c.group==='same') && !(v==='other_package' && c.group==='other'))
       .map(([value,label]) => button(value,label)).join('');
     const edit = c.group==='other' ? button('other_package','修改盒數與片數') : '';
-    const page = ['same','other','pending'].includes(c.group)
+    const page = ['same','other','pending','waiting'].includes(c.group)
       ? button('page-check', c.pageCheck ? '修改頁面價' : '記錄頁面價') + (c.pageCheck ? button('clear-page-check','取消頁面價') : '') : '';
     options = edit+page+manual+(c.priceConfirmed ? button('unconfirm-price','取消價格確認') : '');
   }

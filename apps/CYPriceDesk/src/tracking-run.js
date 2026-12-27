@@ -1,7 +1,8 @@
 import {ApiError} from './http.js';
 // One price check of a tracked product, and the scheduled entry point (WO-1.3.0 §2.6, §2.7; keywords per WO-1.4.0 §2.3).
 import {GAP_MS, querySource} from './search.js';
-import {flagsOf, groupListing, judgmentOf, parsedOf} from './grouping.js';
+import {flagsOf, judgmentOf, parsedOf} from './grouping.js';
+import {groupCandidate, photoMatches} from './photo-match.js';
 import {isOwnStore, ownStores} from './own-stores.js';
 import {effectiveKeywords, wideKeywords} from './keywords.js';
 import {carryRecords} from './listing-carry.js';
@@ -174,13 +175,14 @@ export async function runTracked(env, productRow, trigger, {actor = null, now = 
     }
   }
   const {judgments, recheck, statements: carried} = await carryRecords(DB, product, listings, observedAt);
+  const matches = await photoMatches(DB, product.id, linked?.photoId ?? product.cyweb.photoId);
   const candidates = [];
   for (const listing of listings) {
     const id = `${listing.source}\u001f${listing.key}`, judgment = judgments.get(id);
     // 酷澎經飛比看不到賣家，價格和我們的酷澎價一樣的可能就是自己的賣場：不直接計入，請人確認。
     const flags = {wide: Boolean(listing.flags?.wide), recheck: recheck.has(id) || Boolean(listing.flags?.recheck),
       maybeOwn: listing.source === 'coupang' && listing.price !== null && listing.price === ownPrices?.coupang};
-    const c = groupListing(product, listing.title, judgment && judgmentOf(judgment), flags);
+    const c = groupCandidate(product, listing, judgment && judgmentOf(judgment), flags, matches);
     if (c.group === 'own') continue;
     candidates.push({...listing, group: c.group, parsedJson: JSON.stringify(parsedOf(c))});
   }
