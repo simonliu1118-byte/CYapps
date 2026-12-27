@@ -35,10 +35,10 @@
 - 假 fetcher、假 IDENTITY＋node:sqlite 替身的測試、`wrangler deploy --dry-run` 與本機 Playwright 不能替代部署後的實機驗證（真實 CYID、真實 D1、自訂網域）。未實際執行前保持待驗收，不把推測寫成成功。
 - 舊 ChatGPT Sites 站與其 localStorage 資料不在本專案處理；搬遷方式見 `README.md`。
 
-## V1.6.0 Grok 試點
+## V1.15.0 拿掉 Grok
 
-- 由 `cypricedesk/v1.6.0-grok` 提交建檔補完、候選判讀與刪除，審查範圍及驗證見 [WO-1.6.0](docs/work-orders/WO-1.6.0.md)。
-- 設定 routine 時使用 [Grok routine 說明](docs/GROK_ROUTINE.md) 與 [部署設定](README.md#部署)。
+- Grok 的 API、webhook、判讀與建檔補完都已刪除；`grok_*` 三張表只剩永久刪除商品時會清，下一版刪表。`audit.js`、`app.js` 裡的 `grok.*` 文字是給舊操作紀錄看的，要留著。
+- 候選的人工操作在 `public/candidates.js`（判斷、刪除、清除全部待確認、頁面價），伺服器端在 `src/tracking.js`；測試在 `tests/candidates.test.js`。
 
 ## V1.14.0 查價來源
 

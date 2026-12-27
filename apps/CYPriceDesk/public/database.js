@@ -19,10 +19,10 @@ const GROUPS = [
     ['page_price_checks', '頁面核對價', () => '跟著商品'],
     ['manual_comparisons', '手動比價', () => '跟著商品'],
     ['listing_classifications', '商品分類', () => '永久（所有商品共用）']]},
-  {title: 'Grok 助手', tables: [
-    ['grok_tasks', '派給 Grok 的任務', () => '跟著商品'],
-    ['grok_task_items', '任務裡的商品', () => '跟著商品'],
-    ['grok_questions', 'Grok 回問的問題', () => '跟著商品']]},
+  {title: '停用的 Grok 助手（V1.15.0 起不再新增，下一版刪除）', tables: [
+    ['grok_tasks', '派給 Grok 的舊任務', () => '跟著商品'],
+    ['grok_task_items', '舊任務裡的商品', () => '跟著商品'],
+    ['grok_questions', 'Grok 回問的舊問題', () => '跟著商品']]},
   {title: '紀錄與設定', tables: [
     ['audit_log', '操作紀錄', s => `商品永久刪除後 ${s.auditYearsAfterPurge} 年`, true],
     ['upstream_state', '平台連線狀態', () => '永久'],

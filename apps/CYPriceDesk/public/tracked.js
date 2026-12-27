@@ -6,9 +6,8 @@ import {sanitizeAttributes} from './catalog-core.js';
 import {PLATFORMS, PLATFORM_COLOR, PLATFORM_LABEL, byAttention, needsAttention, searchHealth} from './compare.js';
 import {$, api, esc, pager, showError, tag, toast} from './ui.js';
 import {createChart} from './chart.js';
-import {candidateTable, bindJudging, candidateTasks, refreshCandidateTasks, sendable} from './candidates.js';
+import {candidateTable, bindJudging, clearPendingButton} from './candidates.js';
 import {loadPending} from './pending.js';
-import {bindDraft, prepareDraft, refreshDrafts} from './grok-draft.js';
 
 const STATUS = {ok: '完成', skipped: '不比價，未查', kept: '這次不用重查，沿用上次結果', no_match: '無符合結果', no_price: '無價格', rate_limited: '查詢間隔未到，1 小時後重試', blocked_cooldown: '冷卻中，1 小時後重試', blocked: '被限制，1 小時後重試', provider_refused: '被拒絕，1 小時後重試', network_error: '連線失敗，1 小時後重試', http_error: '網站回應錯誤，1 小時後重試', unexpected_redirect: '被轉到別的頁面，1 小時後重試', format_changed: '頁面讀不出商品（多半是沒有結果）'};
 // 沒有任何平台有網路價：排程不查（使用者 2026-12-28「只比有填寫網路價的」）。
@@ -137,7 +136,6 @@ function showList() {
   $('tracked-detail-view').hidden = true;
   $('tracked-list-view').hidden = false;
   loadList().then(()=>{if(location.hash==='#tracked')window.scrollTo(0,listScroll);});
-  refreshDrafts();
 }
 window.addEventListener('hashchange', route);
 route();
@@ -198,7 +196,7 @@ function renderDetail() {
   <section class="pcards" id="pcards">${PLATFORMS.map(platformCard).join('')}</section>
   <section class="panel"><div class="panel-head"><h2>價格走勢</h2></div><div id="chart-box"></div></section>
   <section class="panel"><div class="panel-head"><h2>候選商品</h2><div class="segmented" role="group" aria-label="候選分類">${TABS.map(([k, label]) => `<button type="button" data-tab="${k}" class="${candTab === k ? 'selected' : ''}">${label} ${groupOf(k).length}</button>`).join('')}</div></div>
-    ${candidateTasks(p.id,p.name,candidates.filter(sendable).length,candTab==='pending' && shown.length>0)}
+    ${candTab==='pending' && shown.length ? clearPendingButton(p.id,p.name) : ''}
     ${shown.length ? candidateTable(shown, p.id) : '<p class="muted">這個分類目前沒有商品。</p>'}
     ${detail.ownListings?.length ? `<details class="own-listings"><summary>自家賣場 ${detail.ownListings.length} 筆不列入</summary><ul>${detail.ownListings.map(o => `<li>${tag(o.source)} ${esc(o.title)} <button class="btn small" type="button" data-own-restore="${esc(JSON.stringify({source:o.source, listingKey:o.listingKey}))}">不是自家賣場</button></li>`).join('')}</ul></details>` : ''}</section>
   <section class="panel"><div class="panel-head"><h2 title="蝦皮、momo、酷澎的手動比價，30 天內計入該平台比較">手動比價</h2><button class="btn" id="manual-add" type="button">新增手動比價</button></div>
@@ -210,7 +208,6 @@ function renderDetail() {
     ${!p.cywebItemNo ? '<p class="muted">沒有 CY Web 品號，沒有售價紀錄。</p>' : priceChanges === null ? '<p class="muted">暫時讀不到 CY Web 的調價紀錄，請稍後再看。</p>'
       : priceChanges.length ? `<div class="table-wrap"><table class="data-table detail-table"><thead><tr><th>時間</th><th>平台</th><th class="wide-only">操作者</th><th class="num">改前</th><th class="num">改後</th></tr></thead><tbody>${priceChanges.map(c => `<tr><td>${when(c.at)}<div class="narrow-only">${esc(c.actorName) || '—'}</div></td><td>${tag(c.platform)}</td><td class="wide-only">${esc(c.actorName) || '—'}</td><td class="num">${c.oldPrice === null ? '不比價' : moneyShort(c.oldPrice)}</td><td class="num">${c.newPrice === null ? '不比價' : moneyShort(c.newPrice)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">CY Web 尚無這個品號的網路價調整紀錄。</p>'}</section>`;
   createChart($('chart-box'), detail.chart, detail.today, chartState);
-  refreshCandidateTasks($('tracked-detail-view'));
 }
 
 bindJudging($('tracked-detail-view'), async () => { await refreshDetail(); await loadPending(); });
@@ -279,13 +276,11 @@ function openForm(p, prefill = {}) {
   f.active.checked = p?.active ?? true;
   f.isTest.checked = p?.isTest ?? false;
   document.querySelector('#tracked-form .advanced').open = Boolean(p?.momoKeyword || p?.feebeeKeyword);
-  prepareDraft(p?.id ?? null);
   $('tracked-dialog').showModal();
 }
 const openEdit = p => openForm(p);
 export const openTrackedForm = prefill => openForm(null, prefill);   // used by 查價 → 加入追蹤
 $('tr-add').onclick = () => openForm(null);
-const appliedDraft = bindDraft(openForm, parseAttributes, attrLines, async id => (await api('GET', `/api/tracked/${encodeURIComponent(id)}`)).product);
 $('tracked-form').addEventListener('submit', async e => {
   e.preventDefault();
   $('tracked-error').hidden = true;
@@ -299,11 +294,10 @@ $('tracked-form').addEventListener('submit', async e => {
       myUrls: Object.fromEntries(PLATFORMS.map(p => [p, f[`url_${p}`].value]))};
     let created = null;
     if (editing) {
-      await api('PUT', `/api/tracked/${editing.id}`, {...body, revision: editing.revision, grokDraftId: appliedDraft() || undefined});
+      await api('PUT', `/api/tracked/${editing.id}`, {...body, revision: editing.revision});
       if (detail?.product.id === editing.id) await refreshDetail(); else await loadList();
-      await refreshDrafts();
     }
-    else { created = (await api('POST', '/api/tracked', {...body, grokDraftId:appliedDraft()})).product; await loadList(); await refreshDrafts(); }
+    else { created = (await api('POST', '/api/tracked', body)).product; await loadList(); }
     $('tracked-dialog').close();
     // 清單第 15、16 項：沒開定期查價就說清楚不會自動查；新增後可以直接前往商品。
     const message = editing ? '已更新' : body.active ? '已新增追蹤商品，系統會自動安排查價時間' : '已新增追蹤商品，不會自動查價，需要時按立即查價';

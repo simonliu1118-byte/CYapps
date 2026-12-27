@@ -1,6 +1,5 @@
 // Browser flow for the V1.4.0 pages against tests/support/local-server.mjs (seeded; fake IDENTITY and fake fetcher, no network):
 //   PORT=4173 SEED=1 NO_GAP=1 node tests/support/local-server.mjs &   then   node tests/ui.test.cjs
-// Set FAKE_GROK=1 on the local server to run both Grok flows.
 // With SHOT_DIR=<dir> it also writes the WO-1.4.0 §5 screenshots (1440 and 390 wide).
 const {chromium} = require('playwright');
 const assert = require('node:assert/strict');
@@ -168,73 +167,11 @@ const DESKTOP = {width: 1440, height: 1000}, MOBILE = {width: 390, height: 844};
   await page.locator('#confirm-delete').click();
   await page.waitForFunction(() => !document.getElementById('tracked-detail-view').innerText.includes('UI 賣家'));
 
-  await page.waitForSelector('#tracked-detail-view [data-grok-product][data-configured]');
-  const grok = await page.locator('#tracked-detail-view [data-grok-judge]').isEnabled();
-  const bot = async (taskId, suffix = '', method = 'GET', data) => {
-    const response = await page.request.fetch(base + '/api/grok/tasks/' + taskId + suffix, {
-      method, data, headers:{authorization:'Bearer ui-grok'}
-    });
-    assert(response.ok(), await response.text());
-    return response.json();
-  };
-  async function dispatch(button) {
-    const response = page.waitForResponse(r => r.url().endsWith('/api/grok-tasks') && r.request().method() === 'POST');
-    await button.click();
-    const task = await (await response).json();
-    assert.equal(task.status, 'sent');
-    return task.id;
-  }
-
   // ---- judging in the detail page updates the nav badge ----
   assert.equal(await navBadge(), '3');
-  if (grok) {
-    const send = page.locator('#tracked-detail-view [data-grok-judge]');
-    await page.locator('#tracked-detail-view [data-grok-select]').click();
-    await rowOf('#tracked-detail-view tr','0.5吋／1吋').locator('.grok-selection input').check();
-    const selected = await dispatch(send);
-    assert.equal((await bot(selected)).items.length,1);
-    await page.locator('#tracked-detail-view [data-grok-stop]').waitFor();
-    assert(await send.isDisabled());
-    await page.locator('#tracked-detail-view [data-grok-stop]').click();
-    await page.waitForFunction(() => !document.querySelector('#tracked-detail-view [data-grok-judge]').disabled);
-
-    const id = await dispatch(send);
-    const job = await bot(id);
-    await bot(id,'/questions','POST',{question:'需要原盒，還是可以接受分裝？',options:['只收原盒','接受分裝']});
-    const judgeQuestion = page.locator('#tracked-detail-view .grok-question');
-    await judgeQuestion.waitFor();
-    assert(await judgeQuestion.getByRole('button',{name:'送出回答'}).isDisabled());
-    await judgeQuestion.getByText('自填答案',{exact:true}).click();
-    await judgeQuestion.getByRole('textbox').fill('只接受未拆封原盒');
-    await snap('fix-judge-question',{locator:'#tracked-detail-view .candidate-grok'});
-    await judgeQuestion.getByRole('button',{name:'送出回答'}).click();
-    await judgeQuestion.waitFor({state:'hidden'});
-    assert.equal((await bot(id)).questions[0].answer,'只接受未拆封原盒');
-    assert(job.items.some(i => i.source === 'coupang'));
-    await bot(id, '/results/momo/M4', 'PUT', {verdict:'same',option:'半吋 12 入原盒',
-      spec:{model:'1530-0',attributes:{尺寸:'0.5吋'},packageQuantity:12,packageUnit:'入'},price:241,
-      priceConditions:'公開售價',seller:'測試賣家',url:'https://market.example.test/m4',
-      checkedAt:new Date().toISOString(),evidence:'已選取半吋原盒，頁面顯示 12 入。'});
-    await bot(id, '/progress', 'POST', {source:'momo',status:'done'});
-    await bot(id, '/progress', 'POST', {source:'coupang',status:'blocked',reason:'驗證碼'});
-    const suggestion = page.locator('#tracked-detail-view .grok-result');
-    await suggestion.waitFor();
-    assert((await suggestion.innerText()).includes('$241.00'));
-    await snap('wo160-candidate', {locator:'#tracked-detail-view .panel:has(.candidate-table)'});
-    await snap('wo160-blocked', {locator:'#tracked-detail-view .candidate-grok'});
-    await nav('#pending');
-    await page.locator('#pending-list a[href="#tracked/review/t-1"]').click();
-    await page.locator('#review-pane .grok-result').waitFor();
-    await snap('wo160-pending');
-    await page.locator('#review-pane [data-candidate-action="approve"]').click();
-    await page.waitForFunction(() => document.getElementById('nav').shadowRoot?.querySelector('.badge')?.textContent === '2');
-    await page.locator('#review-pane a[href="#tracked/t-1"]').click();
-    await page.waitForFunction(() => document.querySelector('#tracked-detail-view [data-tab="pending"]')?.textContent.trim() === '待確認 1');
-  } else {
-    const row = rowOf('#tracked-detail-view tr','0.5吋／1吋');
-    await row.locator('.candidate-menu summary').click();
-    await row.locator('[data-candidate-action="same"]').click();
-  }
+  const row = rowOf('#tracked-detail-view tr','0.5吋／1吋');
+  await row.locator('.candidate-menu summary').click();
+  await row.locator('[data-candidate-action="same"]').click();
   await page.waitForFunction(() => document.getElementById('nav').shadowRoot?.querySelector('.badge')?.textContent === '2');
   assert((await text('[data-tab="pending"]')).includes('1'));
 
@@ -252,76 +189,22 @@ const DESKTOP = {width: 1440, height: 1000}, MOBILE = {width: 390, height: 844};
   await page.waitForFunction(() => document.querySelectorAll('#pending-list tr[data-href]').length === 1);
   assert.equal(await navBadge(), '1');
 
-  if (grok) {
-    await page.locator('#pending-list a[href^="#tracked/review/"]').click();
-    await page.locator('#review-pane a[href="#tracked/t-1"]').click();
-    await page.locator('#tracked-detail-view .batch-tools summary').click();
-    await page.locator('#tracked-detail-view [data-grok-batches]').click();
-    await page.locator('#grok-batches-list li').first().waitFor();
-    await snap('fix-grok-batches',{full:false});
-    await page.locator('#grok-batches-clear').click();
-    await page.locator('#grok-batches-submit').click();
-    await page.getByText('目前沒有 Grok 批次。').waitFor();
-    await page.locator('#grok-batches-dialog .dialog-close').click();
-    assert.equal(await navBadge(),'1');
-
-    const more=page.locator('#tracked-detail-view .batch-tools');
-    if (!(await more.evaluate(el=>el.open))) await more.locator('summary').click();
-    await more.locator('[data-clear-pending]').click();
-    const description = await text('#candidate-action-summary');
-    assert(description.includes('3M 紙膠帶') && description.includes('1 筆'),description);
-    await snap('fix-clear-pending',{full:false});
-    await page.locator('#candidate-action-submit').click();
-    await page.waitForFunction(() => !document.getElementById('nav').shadowRoot.querySelector('.badge'));
-
-  }
+  // ---- 清除全部待確認 ----
+  await page.locator('#pending-list a[href^="#tracked/review/"]').click();
+  await page.locator('#review-pane a[href="#tracked/t-1"]').click();
+  await page.locator('#tracked-detail-view [data-clear-pending]').click();
+  const description = await text('#candidate-action-summary');
+  assert(description.includes('3M 紙膠帶') && description.includes('1 筆'),description);
+  await snap('fix-clear-pending',{full:false});
+  await page.locator('#candidate-action-submit').click();
+  await page.waitForFunction(() => !document.getElementById('nav').shadowRoot.querySelector('.badge'));
 
   // ---- 操作紀錄 ----
   await nav('#audit');
   await page.waitForSelector('#audit-list tr');
   const audit = await text('#audit-list');
-  for (const part of ['調整售價', '手動比價新增', '手動比價刪除', '判斷', '追蹤新增', '設定規格']) assert(audit.includes(part), part);
+  for (const part of ['調整售價', '手動比價新增', '手動比價刪除', '判斷', '追蹤新增', '設定規格', '清除全部待確認']) assert(audit.includes(part), part);
   await snap('audit');
-  if (grok) {
-    for (const piece of ['Grok Bot', '回填判讀', '採用判讀', '清除全部待確認', '清除全部判讀批次']) assert(audit.includes(piece), piece);
-    await snap('wo160-audit');
-
-    await nav('#tracked');
-    await page.locator('#tr-add').click();
-    await page.locator('[name="grokCondition"]').fill('3M 紙膠 1530-1，1 吋，一盒 12 捲，以盒賣');
-    const draftId = await dispatch(page.locator('#grok-draft-send'));
-    await page.getByText('補完中…').waitFor();
-    await snap('wo160-draft-working', {full:false});
-    await bot(draftId);
-    await bot(draftId, '/questions', 'POST', {question:'需要原盒嗎？',options:['原盒','散裝可']});
-    const question = page.locator('#grok-draft-state .grok-question');
-    await question.waitFor();
-    await question.getByText('原盒',{exact:true}).click();
-    await snap('wo160-question', {full:false});
-    await question.getByRole('button',{name:'送出回答'}).click();
-    await question.waitFor({state:'hidden'});
-    const job = await bot(draftId);
-    assert.equal(job.questions[0].answer,'原盒');
-    await bot(draftId, '/draft', 'PUT', {
-      fields:{name:'3M 紙膠 1530-1',model:'1530-1',attributes:{尺寸:'1吋',包裝:'原盒'},
-        packageQuantity:12,packageUnit:'入',keyword:'3M 1530-1',momoKeyword:'1530-1 12入',feebeeKeyword:'3M 1530-1 1吋'},
-      evidence:{name:'依商品條件',model:'依完整型號',packageQuantity:'一盒 12 捲',momoKeyword:'依試搜結果'},
-      searches:[{source:'momo',keyword:'1530-1 12入',count:2},{source:'feebee',keyword:'3M 1530-1 1吋',count:3}]
-    });
-    await page.waitForFunction(() => document.querySelector('#tracked-form [name="model"]').value === '1530-1');
-    assert.equal(await page.locator('#tracked-form [name="packageQuantity"]').inputValue(), '12');
-    assert((await text('#tracked-dialog')).includes('依完整型號'));
-    await snap('wo160-draft-ready', {full:false});
-    await page.locator('#tracked-form button[data-close="tracked-dialog"]').first().click();
-    await page.locator('#grok-drafts').waitFor();
-    await snap('wo160-draft-list');
-    await page.locator('[data-draft-open]').click();
-    await page.waitForFunction(() => document.querySelector('#tracked-form [name="model"]').value === '1530-1');
-    await page.locator('#tracked-form button[type="submit"]').click();
-    await page.locator('#tracked-dialog').waitFor({state:'hidden'});
-    await page.locator('#grok-drafts').waitFor({state:'hidden'});
-  }
-
   await nav('#tracked');
   const inactive = rowOf('#tr-list tr','舊款膠台');
   await inactive.getByRole('button',{name:/刪除追蹤商品/}).click();

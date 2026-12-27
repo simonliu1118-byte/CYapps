@@ -12,8 +12,6 @@ import {handleAdminApi, runRetention} from './retention.js';
 import {handleOwnStoresApi} from './own-stores.js';
 
 import {handleSharedUiRoute, isSharedUiPath} from './identity-ui.js';
-import {handleGrokApi} from './grok-api.js';
-import {handleGrokTasks} from './grok-tasks.js';
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 export default {
@@ -46,7 +44,6 @@ export default {
 
     if (!pathname.startsWith('/api/')) return noCache(await env.ASSETS.fetch(request));
 
-    if (pathname.startsWith('/api/grok/tasks/')) return handleGrokApi(request,env,url);
     if (pathname === '/api/auth/logout' && method === 'POST') return handleLogout(request, env);
 
     const resolved = await resolveIdentitySession(request, env);
@@ -56,8 +53,7 @@ export default {
     if (pathname === '/api/me' && method === 'GET') {
       return json({employeeNo: principal.employeeNo, displayName: principal.displayName, workspaceRole: principal.workspaceRole, isAdmin: isAdmin(principal)});
     }
-    const response = await handleGrokTasks(request,env,url,principal)
-      || await handleAuditApi(request, env, url)
+    const response = await handleAuditApi(request, env, url)
       || await handleSearchApi(request, env, url)
       || await handleClassificationsApi(request, env, url, principal)
       || await handleTrackingApi(request, env, url, principal)

@@ -270,44 +270,19 @@ dialog::backdrop { background: var(--backdrop); }
 /* Review fixes (WO-1.3.0 §9) */
 .run-status { display: block; }
 
-.grok-draft-controls, .candidate-grok { display: grid; gap: 8px; margin-bottom: 12px; }
-.grok-status, .grok-draft-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.grok-draft-row + .grok-draft-row { border-top: 1px solid var(--border); margin-top: 8px; padding-top: 8px; }
-.grok-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.candidate-tools { display: flex; justify-content: flex-end; margin-bottom: 8px; }
 .btn.quiet.clear-pending { color: var(--danger); }
-.candidate-merchant, .grok-result-line, .candidate-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.candidate-merchant, .candidate-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .candidate-merchant { margin-bottom: 2px; }
-.candidate-reason, .grok-result summary { color: var(--text-muted); }
-.candidate-title { width: 47%; }
-.candidate-result { width: 28%; }
+.candidate-reason { color: var(--text-muted); }
+.candidate-title { width: 60%; }
 .candidate-operation { width: 164px; }
 .candidate-menu summary { display: inline-flex; align-items: center; list-style: none; cursor: pointer; }
 .candidate-menu summary::-webkit-details-marker { display: none; }
 .candidate-menu-items { display: grid; gap: 4px; margin-top: 6px; }
 .candidate-menu-items .btn { justify-content: flex-start; text-align: left; }
 :is(#review-pane, .candidate-table tr:has(.candidate-menu[open])) .candidate-menu-items { display: flex; flex-wrap: wrap; }
-.grok-batch-list { list-style: none; padding: 0; margin: 0; }
-.grok-batch-list li { display: flex; gap: 8px; align-items: flex-start; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--border); }
-.grok-batch-list small { display: block; margin-top: 2px; color: var(--text-muted); }
-.grok-result { display: grid; gap: 4px; overflow-wrap: anywhere; }
-.grok-result p, .grok-status p, .grok-question p { margin: 0; }
-.grok-status p { flex-basis: 100%; }
-.grok-question { min-width: 0; max-width: 560px; margin: 12px 0 0; padding: 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); overflow-wrap: anywhere; }
-.grok-question legend { padding: 0 6px; color: var(--text-muted); font-weight: 650; }
-.grok-question .grok-question-text { margin-bottom: 10px; font-weight: 650; white-space: pre-line; }
-.grok-answers { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(175px,100%),1fr)); gap: 6px; }
-.grok-answers label { display: flex; align-items: center; gap: 8px; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-md); cursor: pointer; }
-.grok-answers label:has(:checked) { border-color: var(--accent); background: var(--surface-muted); }
-.grok-answers input, .grok-selection input { margin: 0; width: 16px; min-height: 0; padding: 0; accent-color: var(--accent); flex: 0 0 auto; }
-.grok-question [data-grok-custom] { margin-top: 8px; }
-.grok-answer-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.grok-answer-footer [role="status"] { color: var(--text-muted); }
-.grok-answer-footer .btn { margin-left: auto; }
-.data-table .grok-pick { width: 4rem; text-align: center; }
-.grok-selection { display: inline-flex; flex-direction: row; gap: 6px; align-items: center; justify-content: center; }
-.grok-selection span { display: none; }
 
-.grok-origin { color: var(--text-muted); overflow-wrap: anywhere; }
 @media (max-width: 680px) {
   .data-table.candidate-table { min-width: 0; }
   .candidate-table thead { display: none; }
@@ -320,10 +295,7 @@ dialog::backdrop { background: var(--backdrop); }
   .candidate-table tbody tr:has(.candidate-menu[open]) .candidate-operation { grid-area: auto / 1 / auto / -1; }
   .candidate-table tbody .candidate-price { grid-area: 1 / 2; }
   .candidate-table tbody .candidate-price::before { content: "搜尋價"; display: block; color: var(--text-muted); font-size: var(--fs-xs); }
-  .candidate-table tbody .grok-pick { grid-row: 3; width: auto; text-align: left; }
-  .candidate-table tbody .candidate-result:not(:has(.grok-result)) { display: none; }
   .candidate-table tbody td { width: auto; }
-  .grok-selection span { display: inline; }
 }
 
 #review-pane .candidate-table {min-width:0}
@@ -335,8 +307,6 @@ dialog::backdrop { background: var(--backdrop); }
 #review-pane .candidate-table .candidate-title {grid-area:1 / 1 / 3 / 2}
 #review-pane .candidate-table .candidate-price {grid-area:1 / 2}
 #review-pane .candidate-table .candidate-operation {grid-area:2 / 2}
-#review-pane .candidate-table .candidate-result {grid-column:1 / -1}
-#review-pane .candidate-table td.candidate-result:not(:has(.grok-result)):not([hidden]) {display:none}
 #review-pane .candidate-table tr:has(.candidate-menu[open]) .candidate-operation {grid-area:auto / 1 / auto / -1}
 #review-pane .candidate-actions {justify-content:flex-end}
 @media(min-width:1240px){
@@ -347,7 +317,6 @@ dialog::backdrop { background: var(--backdrop); }
 }
 @media(max-width:1239px){.reviewing #tracked-list-view {display:none}}
 .detail-jumps {display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-.batch-tools summary {cursor:pointer;background:var(--surface);color:var(--accent);border:1px solid var(--border);border-radius:6px;padding:6px 10px}
 #pcards,#chart-box,#history-panel {scroll-margin-top:70px}
 .trash-table td small { display: block; }
 .trash-table .row-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
