@@ -26,6 +26,7 @@ const OWN_DATA = [
   'DELETE FROM price_observations WHERE product_id=?',
   'DELETE FROM group_summaries WHERE product_id=?',
   'DELETE FROM listing_judgments WHERE product_id=?',
+  'DELETE FROM listing_matches WHERE product_id=?',
   'DELETE FROM manual_comparisons WHERE product_id=?',
   'DELETE FROM price_confirmations WHERE product_id=?',
   'DELETE FROM page_price_checks WHERE product_id=?',

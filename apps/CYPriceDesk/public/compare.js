@@ -68,8 +68,10 @@ export function withPageChecks(rows, checks = new Map(), today) {
 export const MIN_SAME = 3;
 const CONTENT_KEYS = ['入數', '片數', '內容量'];
 const unitOf = unit => parseTitle(`1${unit ?? ''}`).unit || String(unit ?? '').trim();
-// 每個包裝裡有多少（例如 1 盒 200 片的「200 片」），取自規格屬性「入數」；label 保留原本寫的單位（片）。
-export function contentOf(product) {
+// 每個包裝裡有多少（例如 1 盒 200 片的「200 片」），取自規格屬性「入數」。label 保留原本寫的單位（片）。
+// named：沒填「入數」時改看品名，例如「酒精棉片(200入)」。只在已經知道賣場每盒幾片時用；品名寫了兩種以上，或單位就是
+// 我們的包裝單位時，不猜。
+export function contentOf(product, {named: useName = false} = {}) {
   for (const key of CONTENT_KEYS) {
     const raw = String(product.attributes?.[key] ?? '').trim();
     const m = raw.match(/^(\d+(?:\.\d+)?)\s*(\S+)$/);
@@ -77,14 +79,18 @@ export function contentOf(product) {
     const quantity = Number(m[1]), unit = unitOf(m[2]);
     if (quantity > 0 && unit) return {quantity, unit, label: m[2]};
   }
-  return null;
+  if (!useName) return null;
+  const named = [...String(product.name ?? '').normalize('NFKC').replace(/<[^>]*>/g, ' ').matchAll(/(\d+)\s*([片入張支粒顆枚])/g)];
+  if (new Set(named.map(m => m[1])).size !== 1 || !(Number(named[0][1]) > 0)) return null;
+  const unit = unitOf(named[0][2]);
+  return unit === unitOf(product.packageUnit) ? null : {quantity: Number(named[0][1]), unit, label: named[0][2]};
 }
 // c: an other-package listing {price, quantity, unit, boxCount, contentQuantity} (quantity/unit = its package as judged).
 // boxCount = 幾盒（我們的包裝單位）, contentQuantity = 每盒幾片. Without them, a package in our unit counts as that many of
 // ours, and a package in our content unit (片) as one box of that much. Returns null when it cannot be converted.
 export function conversionOf(product, c) {
   if (c.price === null || c.price === undefined || !(c.price > 0)) return null;
-  const ours = contentOf(product), packUnit = unitOf(product.packageUnit), unit = unitOf(c.unit);
+  const ours = contentOf(product, {named: c.contentQuantity > 0}), packUnit = unitOf(product.packageUnit), unit = unitOf(c.unit);
   let boxes = c.boxCount > 0 ? c.boxCount : null, content = c.contentQuantity > 0 ? c.contentQuantity : null;
   if (!boxes) {
     if (unit && unit === packUnit && c.quantity > 0) boxes = c.quantity;

@@ -35,6 +35,14 @@
 - 假 fetcher、假 IDENTITY＋node:sqlite 替身的測試、`wrangler deploy --dry-run` 與本機 Playwright 不能替代部署後的實機驗證（真實 CYID、真實 D1、自訂網域）。未實際執行前保持待驗收，不把推測寫成成功。
 - 舊 ChatGPT Sites 站與其 localStorage 資料不在本專案處理；搬遷方式見 `README.md`。
 
+## V1.17.0 看圖判斷的資料和規則
+
+- 一筆賣場落在哪一組只由 `src/photo-match.js` 的 `groupCandidate` 決定（查價、改規格後重新分組、取消判斷三處共用）；`grouping.js` 仍是文字規則和人工判斷。尺寸解析只在 `src/specs.js`。
+- 開關是 `app_settings.photo_matching`，沒有這一列就是關。沒有商品照的商品連這一列都不讀。
+- 誤差兩段：只看文字時 9% 內當成一樣（3 吋和 7.5 公分、7 公分都不刪），看圖說是同一件後收緊到 3%，超過就請人看。
+- 看圖結果不能用時的分組是 `waiting`：不在待確認件數裡，也不計入比價。
+- 設計文件原本列的「賣場」表沒有做：`latest_candidates` 已經有同樣的資料。工作與憑證的表留到連接 Offhand 那一版。
+
 ## V1.16.0 商品照
 
 - 照片只在 CY Web 換；這裡只記封面照編號 `tracked_products.cyweb_photo_id`（空白＝沒有），和售價走同一條快取路徑（`src/cyweb.js` 的 `cacheFrom`、`cacheStatement`、`sameCache`），不得另寫一條更新。
