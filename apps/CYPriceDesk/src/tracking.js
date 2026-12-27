@@ -1,4 +1,3 @@
-import {candidateJoin,candidateCols,currentItem,stopJudges,taskById} from './grok-store.js';
 // Tracked products API: CRUD with revision checks, own selling price read from CY Web (by CY Web 品號, src/cyweb.js), manual judgments,
 // list / detail with the per-platform comparison and trend chart data, and manual run. Every write is audited in the same D1 batch.
 import {ApiError, json, readBody} from './http.js';
@@ -18,13 +17,6 @@ import {cacheFrom, cacheStatement, myPriceChanges, normalizeItemNo, readCywebIte
 const VERDICTS = ['same', 'other_package', 'not_same', 'own'];
 const conflict = () => new ApiError(409, '資料已被他人更新，請重新整理');
 
-function price(value, label) {
-  if (value === '' || value === null || value === undefined) return null;
-  const n = Number(value);
-  if (!Number.isFinite(n) || n < 0 || n > 1e9) throw new ApiError(400, `${label}需為 0 到 1,000,000,000 的數字`);
-  return Math.round(n * 100) / 100;
-}
-
 function quantityAndUnit(body) {
   const quantity = Number(body.packageQuantity ?? body.quantity);
   const unit = normalizeUnit(String(body.packageUnit ?? body.unit ?? '').trim().slice(0, 20));
@@ -38,7 +30,7 @@ function validated(body) {
   const name = String(body.name ?? '').trim();
   const model = normalize(body.model).slice(0, 80);
   if (!name || name.length > 200) throw new ApiError(400, '請填入商品名稱（200 字內）');
-  // 型號可以留空（清單第 12 項）：沒有型號時每筆結果都先待確認，由人或 Grok 判斷。
+  // 型號可以留空（清單第 12 項）：沒有型號時每筆結果都先待確認，由人判斷。
   const {quantity, unit} = quantityAndUnit(body);
   // 我的售價 is not taken from the form: it is read from CY Web by 品號.
   const myUrls = {};
@@ -56,7 +48,7 @@ function validated(body) {
 
 // An other-package candidate as compare.js converts it.
 const convertible = c => ({source: c.source, price: c.price, quantity: c.parsed.quantity, unit: c.parsed.unit, boxCount: c.parsed.boxCount, contentQuantity: c.parsed.contentQuantity});
-export const toCandidate = row => ({runId:row.run_id, grok:row.grok_id ? {taskId:row.grok_id,status:row.grok_status,result:JSON.parse(row.grok_result)} : null, source: row.source, listingKey: row.listing_key, title: row.title, price: row.price, seller: row.seller, url: row.url, group: row.grp, parsed: JSON.parse(row.parsed_json)});
+export const toCandidate = row => ({runId:row.run_id, source: row.source, listingKey: row.listing_key, title: row.title, price: row.price, seller: row.seller, url: row.url, group: row.grp, parsed: JSON.parse(row.parsed_json)});
 const auditFields = p => ({name: p.name, model: p.model, attributes: p.attributes, packageQuantity: p.packageQuantity, packageUnit: p.packageUnit, cywebItemNo: p.cywebItemNo, keyword: p.keyword, momoKeyword: p.momoKeyword, feebeeKeyword: p.feebeeKeyword, myUrls: p.myUrls, active: p.active, isTest: p.isTest});
 
 // One CY Web 品號 ↔ one tracked product (使用者 2026-12-13); the trash does not count.
@@ -144,7 +136,7 @@ async function detail(env, id) {
   const product = toTracked(synced);
   const today = dayOf(new Date().toISOString());
   const run = await DB.prepare('SELECT * FROM tracked_runs WHERE product_id=? ORDER BY started_at DESC LIMIT 1').bind(id).first();
-  const candidates = (await DB.prepare(`SELECT c.*, ${candidateCols} FROM latest_candidates c ${candidateJoin} WHERE c.product_id=? ORDER BY c.grp,c.source,c.price,c.listing_key`).bind(id).all()).results.map(toCandidate);
+  const candidates = (await DB.prepare(`SELECT c.* FROM latest_candidates c WHERE c.product_id=? ORDER BY c.grp,c.source,c.price,c.listing_key`).bind(id).all()).results.map(toCandidate);
   const manual = (await DB.prepare('SELECT * FROM manual_comparisons WHERE product_id=? ORDER BY checked_at DESC, created_at DESC').bind(id).all()).results.map(toManual);
   // 調價紀錄 lives only in CY Web; the snapshot taken at each check covers the chart when CY Web cannot be read.
   const snapshots = (await DB.prepare('SELECT finished_at, my_prices_json FROM tracked_runs WHERE product_id=? AND my_prices_json IS NOT NULL ORDER BY finished_at').bind(id).all()).results
@@ -214,14 +206,9 @@ export async function handleTrackingApi(request, env, url, actor) {
         DB.prepare('INSERT INTO tracked_products (id,name,model,attributes_json,package_quantity,package_unit,keyword,momo_keyword,feebee_keyword,my_price_shopee,my_price_momo,my_price_coupang,my_url_shopee,my_url_momo,my_url_coupang,cyweb_item_no,cyweb_status,cyweb_synced_at,active,is_test,next_run_at,revision,created_at,created_by,updated_at,updated_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)')
           .bind(id, input.name, input.model, JSON.stringify(input.attributes), input.packageQuantity, input.packageUnit, input.keyword, input.momoKeyword, input.feebeeKeyword,
             linked.prices.shopee, linked.prices.momo, linked.prices.coupang, input.myUrls.shopee, input.myUrls.momo, input.myUrls.coupang, input.cywebItemNo,
-            linked.status, linked.syncedAt, input.active ? 1 : 0, input.isTest ? 1 : 0, nextRunAt, now, actor.employeeId, now, actor.employeeId)
+            linked.status, linked.syncedAt, input.active ? 1 : 0, input.isTest ? 1 : 0, nextRunAt, now, actor.employeeId, now, actor.employeeId),
+        auditStmt(DB, actor, now, 'tracked.create', id, null, auditFields(input))
       ];
-      if (body.grokDraftId) {
-        statements.unshift(DB.prepare("UPDATE grok_tasks SET status='applied' WHERE id=? AND kind='draft' AND status='done' AND json_extract(conditions_json,'$.productId') IS NULL").bind(body.grokDraftId));
-        // Abort this batch if another user has already used the same completion.
-        statements.splice(1,0,DB.prepare("SELECT CASE WHEN changes()=0 THEN json('draft_conflict') ELSE 1 END"));
-      }
-      statements.push(auditStmt(DB, actor, now, 'tracked.create', id, null, auditFields(input)));
       try { await DB.batch(statements); }
       catch (error) {
         const existing=body.requestId && await DB.prepare('SELECT * FROM tracked_products WHERE id=? AND created_by=? AND deleted_at IS NULL').bind(id,actor.employeeId).first();
@@ -251,9 +238,7 @@ export async function handleTrackingApi(request, env, url, actor) {
                 AND json_extract(i.value,'$.listingKey')=c.listing_key AND json_extract(i.value,'$.runId')=c.run_id
             )
           )`).bind(id,id,id,items.length,id,JSON.stringify(items)),
-        auditStmt(DB,actor,now,'candidate.clear_pending',id,null,{name:product.name,count:items.length},true),
-        stopJudges(DB,id,now,{emptyOnly:true}),
-        auditStmt(DB,actor,now,'grok.stop',id,null,{reason:'已無本輪待判讀候選'},true)
+        auditStmt(DB,actor,now,'candidate.clear_pending',id,null,{name:product.name,count:items.length},true)
       ]);
       if (!removed.meta.changes) throw new ApiError(409,'待確認清單已更新，請重新整理後再清除');
       return json({removed:removed.meta.changes});
@@ -292,8 +277,7 @@ export async function handleTrackingApi(request, env, url, actor) {
       const [removed] = await DB.batch([
         DB.prepare('UPDATE tracked_products SET deleted_at=?,active=0,revision=revision+1,updated_at=?,updated_by=? WHERE id=? AND revision=? AND deleted_at IS NULL')
           .bind(now,now,actor.employeeId,id,before.revision),
-        auditStmt(DB,actor,now,'tracked.delete',id,auditFields(before),null,true),
-        stopJudges(DB,id,now,{deletedRevision:before.revision + 1})
+        auditStmt(DB,actor,now,'tracked.delete',id,auditFields(before),null,true)
       ]);
       if (!removed.meta.changes) throw conflict();
       return json({ok:true});
@@ -310,19 +294,12 @@ export async function handleTrackingApi(request, env, url, actor) {
       else if (input.isTest !== before.isTest && !isAdmin(actor)) throw new ApiError(403, '只有管理員可以標記測試商品');
       const now = new Date().toISOString();
       const relinked = input.cywebItemNo !== before.cywebItemNo ? await linkedCache(env, input.cywebItemNo, now, id) : null;
-      // 編輯時也能用 Grok 補完（清單第 17 項）：補完只能用一次，而且要是這件商品的補完。
-      const draft = body.grokDraftId ? [
-        DB.prepare("UPDATE grok_tasks SET status='applied' WHERE id=? AND kind='draft' AND status='done' AND json_extract(conditions_json,'$.productId')=? AND EXISTS(SELECT 1 FROM tracked_products WHERE id=? AND revision=?)")
-          .bind(body.grokDraftId, id, id, before.revision + 1),
-        DB.prepare("SELECT CASE WHEN changes()=0 THEN json('draft_conflict') ELSE 1 END")
-      ] : [];
       const [result] = await DB.batch([
         DB.prepare('UPDATE tracked_products SET name=?,model=?,attributes_json=?,package_quantity=?,package_unit=?,keyword=?,momo_keyword=?,feebee_keyword=?,my_url_shopee=?,my_url_momo=?,my_url_coupang=?,cyweb_item_no=?,active=?,is_test=?,revision=revision+1,updated_at=?,updated_by=? WHERE id=? AND revision=?')
           .bind(input.name, input.model, JSON.stringify(input.attributes), input.packageQuantity, input.packageUnit, input.keyword, input.momoKeyword, input.feebeeKeyword,
             input.myUrls.shopee, input.myUrls.momo, input.myUrls.coupang, input.cywebItemNo, input.active ? 1 : 0, input.isTest ? 1 : 0, now, actor.employeeId, id, before.revision),
         auditStmt(DB, actor, now, 'tracked.update', id, auditFields(before), auditFields(input), true),
         ...await regroupStatements(DB, id, input, before.revision + 1),
-        ...draft,
         ...(relinked ? [DB.prepare(`UPDATE tracked_products SET my_price_shopee=?,my_price_momo=?,my_price_coupang=?,cyweb_status=?,cyweb_synced_at=?
           WHERE id=? AND revision=? AND cyweb_item_no=?`).bind(relinked.prices.shopee, relinked.prices.momo, relinked.prices.coupang, relinked.status,
           relinked.syncedAt, id, before.revision + 1, input.cywebItemNo)] : [])
@@ -383,10 +360,9 @@ function optionalCount(value, label) {
   return n;
 }
 
-export async function writeJudgment(DB, actor, id, method, body, expectedResult) {
+async function writeJudgment(DB, actor, id, method, body) {
   if (!PLATFORMS.includes(body.source)) throw new ApiError(400, '不支援的查詢來源');
-  const row = await getProduct(DB, id);
-  const product = toTracked(row);
+  const product = toTracked(await getProduct(DB, id));
   // 改回「不是自家賣場」：那筆已經不在候選裡，只刪標記，下次查價會再出現。
   if (method === 'DELETE') {
     const own = await DB.prepare("SELECT * FROM listing_judgments WHERE product_id=? AND source=? AND listing_key=? AND verdict='own'").bind(id, body.source, String(body.listingKey ?? '')).first();
@@ -411,7 +387,6 @@ export async function writeJudgment(DB, actor, id, method, body, expectedResult)
   let judgment = null, group, parsed;
   if (method === 'PUT') {
     if (!VERDICTS.includes(body.verdict)) throw new ApiError(400, '判斷結果不正確');
-    if (body.verdict === 'own' && body.grokTaskId) throw new ApiError(400, '判斷結果不正確');
     const other = body.verdict === 'other_package' ? quantityAndUnit(body) : {quantity: null, unit: ''};
     const boxCount = body.verdict === 'other_package' ? optionalCount(body.boxCount, '盒數') : null;
     const contentQuantity = body.verdict === 'other_package' ? optionalCount(body.contentQuantity, '每盒片數') : null;
@@ -431,35 +406,7 @@ export async function writeJudgment(DB, actor, id, method, body, expectedResult)
     ]);
     return json({ok: true, group});
   }
-  const reviewWrites=[];
-  let reviewedPrice;
-  if (body.grokTaskId) {
-    const task=await taskById(DB,body.grokTaskId);
-    if(task.product_id!==id || task.status==='discarded') throw new ApiError(404,'任務商品不符');
-    const {item}=await currentItem(DB,task,body.source,body.listingKey);
-    if(item.status!=='answered' || (expectedResult!==undefined && item.result_json!==expectedResult)) throw conflict();
-    reviewedPrice=body.price==null ? null : price(body.price,'選項價格');
-    const review={verdict:body.verdict,packageQuantity:judgment.packageQuantity,packageUnit:judgment.packageUnit,boxCount:judgment.boxCount,contentQuantity:judgment.contentQuantity,price:reviewedPrice};
-    reviewWrites.push(DB.prepare(`UPDATE grok_task_items SET status='reviewed',review_json=?,reviewed_at=?,reviewed_by=?
-      WHERE task_id=? AND source=? AND listing_key=? AND status='answered' AND result_json=?
-      AND EXISTS(SELECT 1 FROM grok_tasks WHERE id=grok_task_items.task_id AND status<>'discarded')
-      AND EXISTS(SELECT 1 FROM latest_candidates WHERE product_id=? AND source=? AND listing_key=? AND run_id=?)
-      AND EXISTS(SELECT 1 FROM tracked_products WHERE id=? AND deleted_at IS NULL AND model=? AND attributes_json=? AND package_quantity=? AND package_unit=?)`)
-      .bind(JSON.stringify(review),now,actor.employeeId,task.id,body.source,body.listingKey,item.result_json,id,body.source,body.listingKey,item.run_id,id,row.model,row.attributes_json,row.package_quantity,row.package_unit),
-      DB.prepare("SELECT CASE WHEN changes()=0 THEN json('review_conflict') ELSE 1 END"));
-    if(body.verdict==='same') {
-      reviewWrites.push(DB.prepare('UPDATE latest_candidates SET price=? WHERE product_id=? AND source=? AND listing_key=?').bind(reviewedPrice,id,body.source,body.listingKey));
-      if(reviewedPrice!==null) {
-        const original=JSON.parse(item.result_json);
-        const run = await DB.prepare('SELECT finished_at FROM tracked_runs WHERE product_id=? AND id=?').bind(id,item.run_id).first();
-        reviewWrites.push(DB.prepare('DELETE FROM price_observations WHERE run_id=? AND product_id=? AND source=? AND listing_key=?').bind(item.run_id,id,body.source,body.listingKey),
-          DB.prepare('INSERT INTO price_observations(run_id,product_id,source,listing_key,seller,title,price,url,observed_at) VALUES(?,?,?,?,?,?,?,?,?)')
-            .bind(item.run_id,id,body.source,body.listingKey,original.seller||candidate.seller,candidate.title,reviewedPrice,original.url||candidate.url,run?.finished_at || original.checkedAt));
-      }
-    }
-    reviewWrites.push(auditStmt(DB,actor,now,'grok.review',task.id,null,{...label,...review}));
-  }
-  await DB.batch([guard,...reviewWrites,
+  await DB.batch([guard,
     DB.prepare(`INSERT INTO listing_judgments (product_id,source,listing_key,verdict,package_quantity,package_unit,box_count,content_quantity,title_snapshot,seller,decided_at,decided_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(product_id,source,listing_key) DO UPDATE SET verdict=excluded.verdict,package_quantity=excluded.package_quantity,package_unit=excluded.package_unit,box_count=excluded.box_count,content_quantity=excluded.content_quantity,title_snapshot=excluded.title_snapshot,seller=excluded.seller,decided_at=excluded.decided_at,decided_by=excluded.decided_by`)
       .bind(id, body.source, candidate.listing_key, judgment.verdict, judgment.packageQuantity, judgment.packageUnit, judgment.boxCount, judgment.contentQuantity, judgment.titleSnapshot, candidate.seller, now, actor.employeeId),

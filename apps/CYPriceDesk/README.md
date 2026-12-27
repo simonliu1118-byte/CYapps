@@ -43,7 +43,7 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 | `public/app.js`、`ui.js`、`chart.js`、`candidates.js`、`pending.js` | 使用者與操作紀錄頁、共用小工具、走勢圖（原生 SVG）、候選商品與判斷、待確認頁 |
 | `public/trash.js`、`public/database.js` | 垃圾桶、資料庫管理頁（只限管理員） |
 | `public/index.html`／`styles.css` | 主畫面（PC／手機共用）、RWD |
-| `migrations/` | D1 schema（`0001` 價格紀錄、`0002` 自動查價、`0003` 追蹤商品、`0004` 改版：三平台售價、手動比價、`0005` Grok、`0006` 垃圾桶、`0007` 保留期限與測試商品、`0008` CY Web 連動、`0009` 自家賣場與換算、`0010` 頁面核對價） |
+| `migrations/` | D1 schema（`0001` 價格紀錄、`0002` 自動查價、`0003` 追蹤商品、`0004` 改版：三平台售價、手動比價、`0005` Grok 試點（V1.15.0 停用）、`0006` 垃圾桶、`0007` 保留期限與測試商品、`0008` CY Web 連動、`0009` 自家賣場與換算、`0010` 頁面核對價） |
 | `wrangler.template.jsonc`、`scripts/render-wrangler.mjs` | 只含 `__PLACEHOLDER__` 的設定模板，與部署時由環境變數產生設定的 script |
 | `scripts/build.mjs` | 產生可供 public-package scan 的 `dist/` |
 | `tests/` | `compare.test.js`（比價與走勢圖資料規則）、`worker.test.js`（Worker＋假 IDENTITY＋node:sqlite D1 替身）、`search.test.js`、`tracking.test.js`、`ui.test.cjs`（Playwright，另備） |
@@ -93,7 +93,7 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 - **頁面核對價**（V1.13.0，使用者 2026-12-14）：人在商品頁看到的現價比查價結果準（飛比有時間差，多規格商品只給最低的選項價）。候選記了頁面價，核對日起 30 天內用它取代查價結果的價格；標「頁面上已沒有這個選項」的 30 天內不計入。套用規則只在 `public/compare.js` 的 `withPageChecks`。
 - **自家賣場與換算**（V1.12.0，使用者 2026-12-13）：自家賣場名單上的賣場（名稱相同，或勾「名稱包含就算」；V1.14.0）、或逐筆標成「自家賣場」的商品，不列入候選也不算市場價。同規格（含手動比價）不到 3 筆的平台，「其他包裝」換算成我們的規格一起算（多盒組÷盒數、不同片數×我們的片數），標「含換算 N 筆」，候選顯示原規格與換算價。
 - **待確認**（V1.10.5）：一張表，每件商品一列，分蝦皮／momo／酷澎筆數與合計，整列點進逐筆確認；手機是同一張表，收起合計與時間（V1.13.5）。查價最久的排在最前面。
-- **系統 › 資料庫**（管理員，V1.10.5）：用量卡片（大小、總筆數、1 GB 提醒線），資料表分「商品與查價」「判斷與比價」「Grok 助手」「紀錄與設定」四組，每列有保留多久；保留期限設定、整理蝦皮與酷澎連結。
+- **系統 › 資料庫**（管理員，V1.10.5）：用量卡片（大小、總筆數、1 GB 提醒線），資料表分「商品與查價」「判斷與比價」「停用的 Grok 助手」「紀錄與設定」四組，每列有保留多久；保留期限設定、整理蝦皮與酷澎連結。
 - **商品詳情**：三張平台卡、走勢圖、候選商品（待確認／同規格／其他包裝／不相關／不是同一商品）、手動比價表、售價調整紀錄（來自 CY Web）。
 - **走勢圖**（`public/chart.js`，原生 SVG，不用圖表套件）：市場最低價（實線）、中位數（虛線，預設隱藏）、我的售價（同色粗階梯線）、手動比價（圓點）；可切換各線與 3 個月／1 年／全部；滑鼠移過（手機點按）顯示當日各線數值。平台顏色固定：蝦皮 `#EE4D2D`、momo `#B5179E`、酷澎 `#346AFF`，只用於標籤、線條與卡片色條；主色為 petrol `#0F5E73`。
 - 手機（≤ 820px）導覽收進抽屜，頁面與清單都不橫向捲動；不用一筆一張大卡片（V1.13.5）。
@@ -152,22 +152,16 @@ python3 ../../.github/scripts/scan-public-package.py dist
 - `npm run dev` 以 `wrangler dev` 啟動 Worker 與本機 D1，需要先設好 `CF_*` 環境變數（值與部署相同，本機測試可用假值；`CF_IDENTITY_SERVICE` 必須是可用的 CYID Worker 才能真正登入）。先以 `npm run db:migrate:local` 套用 migration。
 - 沒有 CYID 時，可用測試替身起本機 server：`PORT=4173 SEED=1 NO_GAP=1 node tests/support/local-server.mjs`（任何員工編號與密碼都能登入，資料為記憶體內假資料），本機 server 的 fetcher 是回傳 fixture 的假實作，不連任何外部網站（`NO_GAP=1` 可略過 15 秒間隔，供截圖用）。再用 Playwright 執行 `NODE_PATH=<playwright 套件目錄> TEST_BASE_URL=http://localhost:4173 node tests/ui.test.cjs`（需帶 `SEED=1`；加 `SHOT_DIR=<目錄>` 會輸出 1440／390 截圖）。
 
-## Grok Bot 試點
+## 候選商品的人工操作
 
-新增追蹤商品時可輸入條件，請 Grok 補完欄位及關鍵字。商品詳情與待確認頁可送 momo 及飛比酷澎候選判讀。Worker 送 webhook 通知，Grok 領取任務後可回填或提問，使用者在 PriceDesk 複審後才會更新正式資料。
-
-| 接口 | 驗證與用途 |
+| 接口 | 用途 |
 | --- | --- |
-| 對外 webhook | Worker 用 `GROK_WEBHOOK_TOKEN` 送任務、答覆與再查通知給 routine |
-| `/api/grok/tasks/:taskId` 及子路徑 | Grok 用 `GROK_API_TOKEN` 領取、回報進度、提問與回填 |
-| `/api/grok-tasks` 及子路徑 | 使用者經 CYID 派工、回答、重送、同意與再查 |
-| `PUT /api/tracked/:id/judgments` | 使用者經 CYID 修正並採用候選判讀 |
-| `DELETE /api/tracked/:id?revision=…` | 刪除追蹤項目：移到垃圾桶 30 天，停止排程與目前判讀，到期由排程永久刪除 |
+| `PUT／DELETE /api/tracked/:id/judgments` | 判斷候選（同規格、其他包裝、不是同一商品、自家賣場）與恢復 |
+| `DELETE /api/tracked/:id/candidates/:source/:listingKey` | 以 `runId` 刪除這一輪的一筆候選 |
 | `DELETE /api/tracked/:id/candidates?group=pending` | 依確認時的候選快照清除單一商品全部待確認 |
-| `DELETE /api/grok-tasks?productId=…` | 清除指定商品的 Grok 批次及待複審回填 |
-| `DELETE /api/tracked/:id/candidates/:source/:listingKey` | 使用者經 CYID 以 `runId` 刪除當輪候選 |
+| `DELETE /api/tracked/:id?revision=…` | 刪除追蹤商品：移到垃圾桶 30 天，停止排程，到期由排程永久刪除 |
 
-完整請求和回填範例見 [Grok routine 說明](docs/GROK_ROUTINE.md)。本機運行瀏覽器測試時，為假資料 server 加上 `FAKE_GROK=1` 可啟用 Grok 流程。
+Grok Bot 試點（V1.6.0）已在 V1.15.0 拿掉。舊任務的資料表先留著、不再寫入，匯出備份後於下一版刪除；採用過的判斷、價格紀錄與舊操作紀錄保留。
 
 ## 部署
 
@@ -178,14 +172,6 @@ python3 ../../.github/scripts/scan-public-package.py dist
 ### GitHub Environment `cypricedesk-production`
 
 Secrets：`CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`、`CYPD_FETCHER_SECRET`。
-
-啟用 Grok 時，在 GitHub Environment 新增以下 secrets，部署時 workflow 會將已設定的值寫入 Worker。
-
-- `GROK_WEBHOOK_URL` 為 routine 接收事件的 URL。
-- `GROK_WEBHOOK_TOKEN` 為 routine 驗證 PriceDesk 派工所用的 token。
-- `GROK_API_TOKEN` 為 PriceDesk 驗證 routine 請求所用的獨立 token。
-
-在 routine 保存相同的兩個 token，貼上 [Grok routine 說明](docs/GROK_ROUTINE.md) 並填入價格觀測室網域。三項設定齊備後，PriceDesk 顯示可用的派工按鈕。首次部署請依工作單 §7 驗證。
 
 Variables：無（部署識別碼全部在部署時從 Cloudflare 解析並先遮蔽；舊的 `CF_*` variables 待首次部署 log 驗證乾淨後可刪除，清單見 `TODO.md`）。
 

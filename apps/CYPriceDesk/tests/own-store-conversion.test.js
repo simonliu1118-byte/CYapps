@@ -17,7 +17,7 @@ test('換算：多盒組除以盒數、不同片數換成我們的片數，標�
   const hundred = conversionOf(swab, {price: 59, quantity: 100, unit: '片'});
   assert.equal(hundred.price, 118);
   assert.equal(conversionLabel(swab, hundred, 59), '100 片 $59 → 每盒 $118');
-  // 盒數與每盒片數由人或 Grok 填：5 盒、每盒 100 片 $250 → 200 片 $100
+  // 盒數與每盒片數由人填：5 盒、每盒 100 片 $250 → 200 片 $100
   assert.equal(conversionOf(swab, {price: 250, quantity: 5, unit: '盒', boxCount: 5, contentQuantity: 100}).price, 100);
   assert.equal(conversionOf(swab, {price: 250, quantity: 1, unit: '箱'}), null);           // 不知道一箱幾盒：不換算
   assert.equal(conversionOf(swab, {price: null, quantity: 2, unit: '盒'}), null);

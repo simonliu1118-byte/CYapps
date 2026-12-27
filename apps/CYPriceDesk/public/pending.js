@@ -1,7 +1,7 @@
 import {$, api, esc, pager, setBadge, tag} from './ui.js';
 import {PLATFORMS} from './compare.js';
 import {displayTime} from './core.js';
-import {candidateTable, bindJudging, candidateTasks, refreshCandidateTasks, sendable} from './candidates.js';
+import {candidateTable, bindJudging} from './candidates.js';
 
 // 待確認頁（使用者 2026-12-13 核准的設計稿）：一張表，一列一件商品，分蝦皮／momo／酷澎筆數；手機是同一張表，欄位精簡。
 // 排序照舊：這輪查價最久的在最前面。
@@ -47,16 +47,11 @@ async function loadReview() {
   try {
     const data=await api('GET','/api/tracked/'+encodeURIComponent(id));
     if(token!==request || location.hash!==hash)return;
-    const rows=data.candidates.filter(c=>c.group==='pending'||c.grok?.status==='answered');
-    const available=data.candidates.filter(sendable);
+    const rows=data.candidates.filter(c=>c.group==='pending');
     position=Math.min(position,Math.max(0,rows.length-1));
     pane.innerHTML=`<a href="#tracked">‹ 追蹤商品</a><h2>${esc(data.product.name)}</h2><p>${esc(data.product.model)} · ${data.product.packageQuantity} ${esc(data.product.packageUnit)}</p>
-      ${candidateTasks(id,data.product.name,available.length,false)}
       ${rows.length?`${pager(position+1,rows.length,`共 ${rows.length} 筆`,'data-step')}${candidateTable([rows[position]],id)}`:'<p>本商品已完成複審。</p>'}
       <a href="#tracked/${esc(id)}">查看商品詳情與全部候選 ›</a>`;
-    const approve=pane.querySelector('[data-candidate-action="approve"]');
-    if(approve)approve.textContent='採用並看下一筆';
-    refreshCandidateTasks(pane);
   } catch(error) {
     if(token===request)pane.innerHTML=`<a href="#tracked">‹ 追蹤商品</a><p role="alert">${esc(error.message)} <button data-retry>重試</button></p>`;
   }

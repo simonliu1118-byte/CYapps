@@ -54,7 +54,7 @@ export function classifyListing(tracked, title, judgment) {
   }
 
   // Without a model, or when the title names no model at all (many shops leave it out), the listing may still be the same
-  // product: it waits for a person or Grok instead of being dropped as unrelated (使用者清單第 12 項).
+  // product: it waits for a person instead of being dropped as unrelated (使用者清單第 12 項).
   const model = squash(tracked.model);
   if (!model) return result('pending', '商品未設定型號，請確認是否同一商品');
   const named = (parsed.models || []).map(squash);

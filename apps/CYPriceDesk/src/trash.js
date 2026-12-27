@@ -16,8 +16,8 @@ export const isAdmin = principal => ['ADMIN', 'SUPER_ADMIN'].includes(principal?
 const squash = value => normalize(value).replace(/\s+/g, '').toUpperCase();
 const expiryOf = deletedAt => new Date(Date.parse(deletedAt) + TRASH_DAYS * DAY_MS).toISOString();
 
-// Every table that holds a product's own data, children first. grok_task_items and grok_questions cascade from grok_tasks,
-// but are deleted explicitly so the purge does not depend on foreign-key enforcement.
+// Every table that holds a product's own data, children first. The grok_* tables belong to the Grok trial removed in V1.15.0:
+// nothing writes them any more, but their old rows still go with the product until a later migration drops the tables.
 const OWN_DATA = [
   'DELETE FROM grok_questions WHERE task_id IN (SELECT id FROM grok_tasks WHERE product_id=?)',
   'DELETE FROM grok_task_items WHERE product_id=?',

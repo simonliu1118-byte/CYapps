@@ -22,7 +22,7 @@ test('分組：同規格、其他包裝、待確認、無關', () => {
     ['3M 1530-0 / 1530-1 膠帶 半吋 12入', 'pending'],     // 多個型號
     ['3M 15300 通氣膠帶 半吋 12入', 'unrelated'],         // 型號不同
     ['3M 1530-1 通氣膠帶 半吋 12入', 'unrelated'],
-    ['醫療膠帶 半吋 12入', 'pending'],                    // 標題沒寫型號：交給人或 Grok 判斷
+    ['醫療膠帶 半吋 12入', 'pending'],                    // 標題沒寫型號：交給人判斷
     ['3M 1533 通氣膠帶 半吋 12入', 'unrelated']           // 標題寫了別的型號
   ];
   for (const [title, group] of cases) assert.equal(classifyListing(tracked, title).group, group, title);
