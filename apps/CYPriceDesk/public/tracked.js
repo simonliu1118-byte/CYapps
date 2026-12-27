@@ -6,7 +6,7 @@ import {sanitizeAttributes} from './catalog-core.js';
 import {PLATFORMS, PLATFORM_COLOR, PLATFORM_LABEL, byAttention, needsAttention, searchHealth} from './compare.js';
 import {$, api, esc, pager, showError, tag, toast} from './ui.js';
 import {createChart} from './chart.js';
-import {candidateTable, bindJudging, clearPendingButton} from './candidates.js';
+import {candidateTable, bindJudging, clearPendingButton, photoUrl} from './candidates.js';
 import {loadPending} from './pending.js';
 
 const STATUS = {ok: '完成', skipped: '不比價，未查', kept: '這次不用重查，沿用上次結果', no_match: '無符合結果', no_price: '無價格', rate_limited: '查詢間隔未到，1 小時後重試', blocked_cooldown: '冷卻中，1 小時後重試', blocked: '被限制，1 小時後重試', provider_refused: '被拒絕，1 小時後重試', network_error: '連線失敗，1 小時後重試', http_error: '網站回應錯誤，1 小時後重試', unexpected_redirect: '被轉到別的頁面，1 小時後重試', format_changed: '頁面讀不出商品（多半是沒有結果）'};
@@ -172,7 +172,7 @@ function widened(p) {
 function photoBox(p) {
   if (!p.cywebItemNo) return '';
   if (!p.cyweb.photoId) return '<div class="product-photo empty">還沒有<br>商品照</div>';
-  return `<div class="product-photo"><img src="/api/tracked/${encodeURIComponent(p.id)}/photo?v=${encodeURIComponent(p.cyweb.photoId)}" alt="${esc(p.name)} 的商品照" width="132" height="132"></div>`;
+  return `<div class="product-photo"><img src="${photoUrl(p.id, p.cyweb.photoId)}" alt="${esc(p.name)} 的商品照" width="132" height="132"></div>`;
 }
 
 function platformCard(platform) {

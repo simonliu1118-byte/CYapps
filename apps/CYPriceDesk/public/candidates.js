@@ -22,12 +22,25 @@ function pageCheckCell(c) {
     ? `<small><span class="chip" title="人在商品頁看到的價格，比查價結果準">頁面價</span> ${esc(p.checkedOn)} 核對 · 查價結果 ${priceText(c.price)}${note}</small>`
     : `<small><span class="chip warning">頁面已沒有這個選項</span> ${esc(p.checkedOn)} 核對，不計入 · 查價結果 ${priceText(c.price)}${note}</small>`;
 }
-const priceCell = c => shownPrice(c) + pageCheckCell(c) + conversionCell(c) + (c.variantPrice
+export const priceCell = c => shownPrice(c) + pageCheckCell(c) + conversionCell(c) + (c.variantPrice
   ? `<small><span class="chip warning" title="比同規格中位數低三成以上，多半是多規格商品的最低選項價，不算進最低價">可能是規格價</span></small><button type="button" class="btn small" data-candidate-action="confirm-price">確認價格是真的</button>`
   : c.priceConfirmed ? '<small><span class="chip">已確認價格</span></small>' : '');
 
+// 賣場的圖直接向對方網站讀，不存、不經過本站，也不告訴對方是從哪裡看的；讀不到就寫出來，不留破圖。
+const shopImage = (c, size) => /^https:\/\//.test(c.image ?? '')
+  ? `<img src="${esc(c.image)}" alt="賣場圖片" width="${size}" height="${size}" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : '<span>沒有圖片</span>';
+document.addEventListener('error', e => {
+  const box = e.target instanceof HTMLImageElement && e.target.closest('.shop-thumb, .photo-pair figure > div');
+  if (box) box.innerHTML = '<span>圖片讀不到</span>';
+}, true);
+export const photoUrl = (id, photoId) => `/api/tracked/${encodeURIComponent(id)}/photo?v=${encodeURIComponent(photoId)}`;
+/** 我們的商品照和賣場的圖並排（V1.19.0）；手機也是左右兩張，各佔一半。 */
+export const photoPair = (product, c) => `<div class="photo-pair">
+  <figure><div>${product.photoId ? `<img src="${photoUrl(product.id, product.photoId)}" alt="我們的商品照" width="240" height="240" loading="lazy">` : '<span>還沒有商品照</span>'}</div><figcaption>我們的</figcaption></figure>
+  <figure><div>${shopImage(c, 240)}</div><figcaption>${esc(PLATFORM_LABEL[c.source] || c.source)}${c.seller ? ` · ${esc(c.seller)}` : ''}</figcaption></figure></div>`;
+
 const button = (action, label) => `<button type="button" class="btn small" data-candidate-action="${action}">${label}</button>`;
-function candidateActions(c) {
+export function candidateActions(c) {
   let options;
   if (c.group==='excluded') {
     options = button('restore','恢復');
@@ -45,10 +58,11 @@ function candidateActions(c) {
   return `<div class="candidate-actions"><details class="candidate-menu">
     <summary class="btn small">${menuLabel}</summary><div class="candidate-menu-items">${options+button('delete','刪除')}</div></details></div>`;
 }
-export const candidateTable = (rows, productId) => `<div class="table-wrap"><table class="data-table wide candidate-table"><thead><tr>
+// pictures：每列前面放賣場小圖；複審窗格上面已經有並排的大圖，不再重複。
+export const candidateTable = (rows, productId, pictures = true) => `<div class="table-wrap"><table class="data-table wide candidate-table"><thead><tr>
   <th>候選商品</th><th class="num">價格</th><th>操作</th></tr></thead>
   <tbody>${rows.map(c => `<tr data-candidate="${esc(JSON.stringify(c))}" data-product="${esc(productId)}" class="${c.group==='excluded' ? 'muted-row' : ''}">
-    <td class="candidate-title"><div class="candidate-merchant">${tag(c.source)}${c.seller ? `<small>${esc(c.seller)}</small>` : ''}</div>
+    <td class="candidate-title">${pictures ? `<div class="shop-thumb">${shopImage(c, 64)}</div>` : ''}<div class="candidate-merchant">${tag(c.source)}${c.seller ? `<small>${esc(c.seller)}</small>` : ''}</div>
       <a href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">${esc(c.title)}</a>
       ${c.parsed.reason ? `<small class="candidate-reason">${esc(c.parsed.reason)}</small>` : ''}</td>
     <td class="num candidate-price">${priceCell(c)}</td>
@@ -167,6 +181,13 @@ export function bindJudging(root, onDone) {
       const action = b.dataset.candidateAction;
       const menu = b.closest('.candidate-menu');
       if (menu) menu.open = false;
+      if (action === 'match-right') {   // 看圖算對了：把同一個結果記成人的判斷，之後不再重看
+        const {quantity, unit, boxCount, contentQuantity} = c.parsed, at = {source:c.source, listingKey:c.listingKey, runId:c.runId};
+        await api('PUT', judgmentPath(product), c.group === 'same' ? {...at, verdict:'same'}
+          : {...at, verdict:'other_package', packageQuantity:quantity, packageUnit:unit, boxCount, contentQuantity});
+        await onDone();
+        return toast('已記錄，這筆照這樣計入');
+      }
       if (action === 'delete') return openCandidateAction(context, action);
       if (action === 'other_package') return openJudgment(context);
       if (action === 'page-check') return openPageCheck(context);

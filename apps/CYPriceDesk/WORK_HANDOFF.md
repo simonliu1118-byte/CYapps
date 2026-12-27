@@ -35,6 +35,11 @@
 - 假 fetcher、假 IDENTITY＋node:sqlite 替身的測試、`wrangler deploy --dry-run` 與本機 Playwright 不能替代部署後的實機驗證（真實 CYID、真實 D1、自訂網域）。未實際執行前保持待驗收，不把推測寫成成功。
 - 舊 ChatGPT Sites 站與其 localStorage 資料不在本專案處理；搬遷方式見 `README.md`。
 
+## V1.19.0 兩張圖並排
+
+- 並排圖與小圖只在 `public/candidates.js`（`photoPair`、`shopImage`）；賣場圖用 `no-referrer` 直接讀對方網址，不經 Worker、不存。
+- 「看圖算進來的」沒有自己的狀態：查詢條件是「有把握的同一件、已計入、標題圖片照片都沒變、還沒有人工判斷」（`src/pending.js` 的 `FROM_MATCHED`）。按「正確」就是存一筆和目前分組相同的人工判斷。
+
 ## V1.18.0 交給 GPT 看圖
 
 - 流程只在 `src/match-jobs.js` 的 `runMatchTick`：重新分組 → 收答案 → 送出 → 凌晨清舊批次。只在 5、15、25…分那幾次排程跑，和查價不搶同一次的額度。
