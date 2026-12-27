@@ -50,7 +50,7 @@ function validated(body) {
 
 // An other-package candidate as compare.js converts it.
 const convertible = c => ({source: c.source, price: c.price, quantity: c.parsed.quantity, unit: c.parsed.unit, boxCount: c.parsed.boxCount, contentQuantity: c.parsed.contentQuantity});
-export const toCandidate = row => ({runId:row.run_id, source: row.source, listingKey: row.listing_key, title: row.title, price: row.price, seller: row.seller, url: row.url, group: row.grp, parsed: JSON.parse(row.parsed_json)});
+export const toCandidate = row => ({runId:row.run_id, source: row.source, listingKey: row.listing_key, title: row.title, price: row.price, seller: row.seller, url: row.url, image: row.image, group: row.grp, parsed: JSON.parse(row.parsed_json)});
 const auditFields = p => ({name: p.name, model: p.model, attributes: p.attributes, packageQuantity: p.packageQuantity, packageUnit: p.packageUnit, cywebItemNo: p.cywebItemNo, keyword: p.keyword, momoKeyword: p.momoKeyword, feebeeKeyword: p.feebeeKeyword, myUrls: p.myUrls, active: p.active, isTest: p.isTest});
 
 // One CY Web 品號 ↔ one tracked product (使用者 2026-12-13); the trash does not count.

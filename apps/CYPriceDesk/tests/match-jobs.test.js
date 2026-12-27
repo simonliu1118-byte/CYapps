@@ -226,6 +226,36 @@ using('永久刪除商品：批次裡的賣場一起刪，晚到的答案不會�
   assert.equal(a.sql.prepare('SELECT status FROM match_jobs').get().status, 'missed');
 });
 
+using('看圖算進來的：兩張圖一起列出來核對，按過就不再列，按錯的可以改', {listings: 4}, async a => {
+  const matched = () => a.call('GET', '/api/pending?view=matched');
+  assert.deepEqual([(await matched()).count, (await matched()).listings], [0, []]);
+  await a.tick();
+  a.offhand.finish(a.offhand.tasks[0], '1|same|sure|1|?|M|盒子一樣\n2|same|sure|3|?|M|三盒一組\n3|same|unsure|1|?|M|太模糊\n4|different|sure|?|?|?|顏色不同');
+  await a.tick();
+  assert.equal(a.groups(), 'same,other,pending,unrelated');
+  const {count, listings} = await matched(), [one, three] = listings;
+  assert.deepEqual([count, (await a.call('GET', '/api/pending?view=groups')).matched], [2, 2]);
+  assert.deepEqual([one.group, one.image, one.matchReason, one.product], ['same', 'https://img.example/A-1-1.jpg', '盒子一樣', {id: a.product.id, name: '勤達手套(M)', packageQuantity: 1, packageUnit: '盒', photoId: PHOTO}]);
+  assert.deepEqual([three.group, three.parsed.quantity, three.parsed.unit], ['other', 3, '盒']);
+
+  // 正確：記成人的判斷，分組和換算都不變
+  const put = (c, body) => a.call('PUT', `/api/tracked/${a.product.id}/judgments`, {source: c.source, listingKey: c.listingKey, runId: c.runId, ...body});
+  const {quantity, unit, boxCount, contentQuantity} = three.parsed;
+  assert.equal((await put(three, {verdict: 'other_package', packageQuantity: quantity, packageUnit: unit, boxCount, contentQuantity})).group, 'other');
+  assert.equal(JSON.parse(a.sql.prepare("SELECT parsed_json FROM latest_candidates WHERE listing_key='A-1-2'").get().parsed_json).boxCount, 3);
+  assert.deepEqual((await matched()).listings.map(c => c.listingKey), ['A-1-1']);
+  // 不對：馬上不計入，留下操作紀錄；反悔時恢復成看圖的結果，再列出來
+  assert.equal((await put(one, {verdict: 'not_same'})).group, 'excluded');
+  assert.equal((await matched()).count, 0);
+  assert.equal(a.sql.prepare("SELECT COUNT(*) n FROM audit_log WHERE action='judgment.update'").get().n, 2);
+  assert.equal((await a.call('DELETE', `/api/tracked/${a.product.id}/judgments?source=shopee&listingKey=A-1-1&runId=run-1`)).group, 'same');
+  assert.equal((await matched()).count, 1);
+  // 關閉看圖：分組回到原本的方式，這裡就沒有東西
+  await a.call('PUT', '/api/admin/matching', {mode: 'off'});
+  await a.tick();
+  assert.equal((await matched()).count, 0);
+});
+
 test('部署：加密金鑰由部署流程自己產生，只在確定沒有時才產生，不經過 GitHub', () => {
   const workflow = fs.readFileSync(new URL('../../../.github/workflows/cypricedesk-deploy.yml', import.meta.url), 'utf8');
   const step = workflow.slice(workflow.indexOf('Create the vault key when missing'), workflow.indexOf('Verify live PriceDesk version'));
