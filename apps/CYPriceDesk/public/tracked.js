@@ -57,7 +57,7 @@ function platformCell(p, platform) {
 function renderList() {
   const q = $('tr-search').value.trim().toLocaleLowerCase(), sort = $('tr-sort').value;
   // 測試商品只在「測試商品」篩選出現，不算進其他篩選和筆數（清單第 26 項）。
-  const keep = {failed: p => PLATFORMS.some(k=>stale(p,k)), all: () => true, attention: p => needsAttention(p.platforms), pending: p => p.pendingCount > 0, inactive: p => !p.active, test: () => true}[filter];
+  const keep = {failed: p => PLATFORMS.some(k=>stale(p,k)), all: () => true, attention: p => needsAttention(p.platforms), pending: p => p.pendingCount > 0, inactive: p => !p.active, nophoto: p => p.cywebItemNo && !p.cyweb.photoId, test: () => true}[filter];
   const rows = products.filter(p => (filter === 'test') === p.isTest && (!q || `${p.name} ${p.model} ${p.cywebItemNo} ${packText(p)} ${Object.entries(p.attributes).flat().join(' ')}`.toLocaleLowerCase().includes(q)) && keep(p))
     .sort(sort === 'attention' ? byAttention : sort === 'name' ? (a, b) => a.name.localeCompare(b.name, 'zh-TW') : (a, b) => (b.lastRunAt ?? 0) - (a.lastRunAt ?? 0));
   if (!rows.length) {
@@ -168,6 +168,13 @@ function widened(p) {
   return words.length ? `<small class="muted run-status">完整品名找不到，改用「${words.map(esc).join('」「')}」再找；這樣找到的都先放待確認</small>` : '';
 }
 
+// CY Web 的封面照（看圖判斷的標準）。照片只在 CY Web 換，這裡只看。
+function photoBox(p) {
+  if (!p.cywebItemNo) return '';
+  if (!p.cyweb.photoId) return '<div class="product-photo empty">還沒有<br>商品照</div>';
+  return `<div class="product-photo"><img src="/api/tracked/${encodeURIComponent(p.id)}/photo?v=${encodeURIComponent(p.cyweb.photoId)}" alt="${esc(p.name)} 的商品照" width="132" height="132"></div>`;
+}
+
 function platformCard(platform) {
   const {product: p, platforms} = detail, c = platforms[platform];
   return `<div class="pcard" style="--c:${PLATFORM_COLOR[platform]}">
@@ -187,7 +194,7 @@ function renderDetail() {
   $('tracked-detail-view').innerHTML = `
   <div class="detail-head"><div class="toolbar-group"><a class="back" href="#tracked">← 追蹤商品</a><h2>${esc(p.name)}</h2>${stateChip(p)}${p.isTest ? '<span class="chip warning">測試商品</span>' : ''}</div>
     <div class="toolbar-group"><button class="btn" id="tr-edit" type="button">編輯</button><button class="btn primary" id="tr-run" type="button">立即查價</button></div></div>
-  <section class="panel"><div class="kv">
+  <section class="panel product-info">${photoBox(p)}<div class="kv">
     <div><span>型號</span>${esc(p.model)}</div><div><span>規格屬性</span>${attrText(p.attributes)}</div><div><span>包裝</span>${packText(p)}</div><div><span>CY Web 品號</span>${esc(p.cywebItemNo) || '—'}${cywebState(p)}</div>
     <div class="wide2"><span>查詢關鍵字</span>${keywords}${widened(p)}</div>
     <div><span>上次查價</span>${when(p.lastRunAt)}${lastRun ? `<small class="muted run-status">momo：${esc(STATUS[lastRun.momoStatus] || lastRun.momoStatus)}；飛比：${esc(STATUS[lastRun.feebeeStatus] || lastRun.feebeeStatus)}</small>` : ''}</div>

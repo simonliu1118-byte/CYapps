@@ -12,7 +12,7 @@ import {handleManual, toManual} from './manual.js';
 import {confirmedPrices, handleVariantPrices} from './variant.js';
 import {handlePageChecks, pageChecks} from './page-checks.js';
 import {isAdmin} from './trash.js';
-import {cacheFrom, cacheStatement, myPriceChanges, normalizeItemNo, readCywebItem, readCywebItems, readCywebPriceChanges, sameCache, validItemNo} from './cyweb.js';
+import {cacheFrom, cacheStatement, myPriceChanges, normalizeItemNo, readCywebItem, readCywebItems, readCywebPhoto, readCywebPriceChanges, sameCache, validItemNo} from './cyweb.js';
 
 const VERDICTS = ['same', 'other_package', 'not_same', 'own'];
 const conflict = () => new ApiError(409, '資料已被他人更新，請重新整理');
@@ -82,7 +82,7 @@ async function syncRows(env, rows) {
     const cache = cacheFrom(r.cyweb_item_no, item ? {status: 'ok', item} : {status: 'not_found'}, now);
     if (!sameCache(r, cache)) writes.push(cacheStatement(env.DB, r.id, r.cyweb_item_no, cache));
     return {...r, my_price_shopee: cache.prices.shopee, my_price_momo: cache.prices.momo, my_price_coupang: cache.prices.coupang,
-      cyweb_status: cache.status, cyweb_synced_at: cache.syncedAt, cyweb_live: true};
+      cyweb_status: cache.status, cyweb_synced_at: cache.syncedAt, cyweb_photo_id: cache.photoId, cyweb_live: true};
   });
   // Only the read time changed: not worth a write on every page view.
   if (writes.length) await env.DB.batch(writes);
@@ -120,6 +120,16 @@ export async function list(env) {
     const platforms = compareAll({myPrices: p.myPrices, pricesBy, convertedBy: converted, manual: manual.get(p.id) || [], today});
     return {...p, freshness: freshnessById.get(p.id), platforms, attention: attentionOf(platforms), pendingCount: pending.get(p.id) || 0};
   });
+}
+
+// 商品照小圖: signed-in people only (index.js checks before any /api/ route), read from CY Web each time and never stored here.
+// `v` is the photo id the page knows: with it the browser may keep the picture, because a new photo gets a new address.
+async function productPhoto(env, row, version) {
+  const photo = await readCywebPhoto(env, row.cyweb_item_no, row.cyweb_photo_id);
+  if (photo.status === 'unavailable') throw new ApiError(503, '暫時讀不到 CY Web，請稍後再試');
+  if (photo.status !== 'ok') throw new ApiError(404, '這個商品還沒有商品照');
+  return new Response(photo.bytes, {headers: {'content-type': 'image/jpeg', 'x-content-type-options': 'nosniff',
+    'cache-control': version === row.cyweb_photo_id ? 'private, max-age=86400' : 'no-store'}});
 }
 
 // 換算說明，例如「2 盒×200 片 $180 → 每盒 $90」；沒辦法換算的（例如不知道盒數）不標。
@@ -203,10 +213,10 @@ export async function handleTrackingApi(request, env, url, actor) {
       const nextRunAt = randomRunTime(Date.now(), 0, 7);
       const linked = await linkedCache(env, input.cywebItemNo, now, id);
       const statements = [
-        DB.prepare('INSERT INTO tracked_products (id,name,model,attributes_json,package_quantity,package_unit,keyword,momo_keyword,feebee_keyword,my_price_shopee,my_price_momo,my_price_coupang,my_url_shopee,my_url_momo,my_url_coupang,cyweb_item_no,cyweb_status,cyweb_synced_at,active,is_test,next_run_at,revision,created_at,created_by,updated_at,updated_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)')
+        DB.prepare('INSERT INTO tracked_products (id,name,model,attributes_json,package_quantity,package_unit,keyword,momo_keyword,feebee_keyword,my_price_shopee,my_price_momo,my_price_coupang,my_url_shopee,my_url_momo,my_url_coupang,cyweb_item_no,cyweb_status,cyweb_synced_at,cyweb_photo_id,active,is_test,next_run_at,revision,created_at,created_by,updated_at,updated_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)')
           .bind(id, input.name, input.model, JSON.stringify(input.attributes), input.packageQuantity, input.packageUnit, input.keyword, input.momoKeyword, input.feebeeKeyword,
             linked.prices.shopee, linked.prices.momo, linked.prices.coupang, input.myUrls.shopee, input.myUrls.momo, input.myUrls.coupang, input.cywebItemNo,
-            linked.status, linked.syncedAt, input.active ? 1 : 0, input.isTest ? 1 : 0, nextRunAt, now, actor.employeeId, now, actor.employeeId),
+            linked.status, linked.syncedAt, linked.photoId, input.active ? 1 : 0, input.isTest ? 1 : 0, nextRunAt, now, actor.employeeId, now, actor.employeeId),
         auditStmt(DB, actor, now, 'tracked.create', id, null, auditFields(input))
       ];
       try { await DB.batch(statements); }
@@ -262,6 +272,8 @@ export async function handleTrackingApi(request, env, url, actor) {
     if (variant) return await handleVariantPrices(request, url, DB, actor, await getProduct(DB, decodeURIComponent(variant[1])));
     const pageCheck = path.match(/^\/api\/tracked\/([^/]+)\/page-checks$/);
     if (pageCheck) return await handlePageChecks(request, url, DB, actor, await getProduct(DB, decodeURIComponent(pageCheck[1])));
+    const photo = path.match(/^\/api\/tracked\/([^/]+)\/photo$/);
+    if (photo && method === 'GET') return await productPhoto(env, await getProduct(DB, decodeURIComponent(photo[1])), url.searchParams.get('v'));
     const match = path.match(/^\/api\/tracked\/([^/]+)(?:\/(run|judgments|manual)(?:\/([^/]+))?)?$/);
     if (!match) return null;
     const id = decodeURIComponent(match[1]);
@@ -300,9 +312,9 @@ export async function handleTrackingApi(request, env, url, actor) {
             input.myUrls.shopee, input.myUrls.momo, input.myUrls.coupang, input.cywebItemNo, input.active ? 1 : 0, input.isTest ? 1 : 0, now, actor.employeeId, id, before.revision),
         auditStmt(DB, actor, now, 'tracked.update', id, auditFields(before), auditFields(input), true),
         ...await regroupStatements(DB, id, input, before.revision + 1),
-        ...(relinked ? [DB.prepare(`UPDATE tracked_products SET my_price_shopee=?,my_price_momo=?,my_price_coupang=?,cyweb_status=?,cyweb_synced_at=?
+        ...(relinked ? [DB.prepare(`UPDATE tracked_products SET my_price_shopee=?,my_price_momo=?,my_price_coupang=?,cyweb_status=?,cyweb_synced_at=?,cyweb_photo_id=?
           WHERE id=? AND revision=? AND cyweb_item_no=?`).bind(relinked.prices.shopee, relinked.prices.momo, relinked.prices.coupang, relinked.status,
-          relinked.syncedAt, id, before.revision + 1, input.cywebItemNo)] : [])
+          relinked.syncedAt, relinked.photoId, id, before.revision + 1, input.cywebItemNo)] : [])
       ]).catch(async error => {
         const other = String(error.message).includes('UNIQUE') && await takenBy(DB, input.cywebItemNo, id);
         throw other ? taken(other) : error;

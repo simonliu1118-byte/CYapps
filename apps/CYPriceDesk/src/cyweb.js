@@ -23,7 +23,7 @@ export const sellingPrice = value => { const p = price(value); return p !== null
 export const pricesOf = item => Object.fromEntries(Object.entries(CYWEB_PLATFORM).map(([p, id]) => [p, sellingPrice(item?.prices?.[id])]));
 const cleanItem = item => item && typeof item === 'object' ? {
   itemNo: String(item.itemNo ?? ''), name: String(item.name ?? ''), spec: String(item.spec ?? ''), unit: String(item.unit ?? ''),
-  active: item.active !== false, prices: pricesOf(item)
+  active: item.active !== false, prices: pricesOf(item), photoId: String(item.photoId ?? '')   // '' = 沒有商品照（或 CY Web 還沒更新到會給照片的版本）
 } : null;
 
 /** One item: {status:'ok'|'not_found'|'unavailable', item}. */
@@ -54,6 +54,20 @@ export async function readCywebItems(env, itemNos) {
   } catch { return null; }
 }
 
+/**
+ * The small picture of the CY Web 封面照: {status:'ok', bytes} | {status:'none'} (no such photo, or it was replaced meanwhile) |
+ * {status:'unavailable'}. CY Web answers only when `photoId` is the item's present cover, so no other photo can be read.
+ */
+export async function readCywebPhoto(env, itemNo, photoId) {
+  const no = normalizeItemNo(itemNo), cyweb = reader(env);
+  if (!no || !photoId) return {status: 'none'};
+  if (!cyweb) return {status: 'unavailable'};
+  try {
+    const photo = await cyweb.getPhotoThumb(no, photoId);
+    return photo?.photoId === photoId && photo.contentType === 'image/jpeg' && photo.bytes?.byteLength ? {status: 'ok', bytes: photo.bytes} : {status: 'none'};
+  } catch { return {status: 'unavailable'}; }
+}
+
 /** CY Web 調價紀錄 for the three platforms, oldest first, or null when CY Web cannot be read. */
 export async function readCywebPriceChanges(env, itemNo) {
   const no = normalizeItemNo(itemNo), cyweb = reader(env);
@@ -69,20 +83,20 @@ export async function readCywebPriceChanges(env, itemNo) {
 
 // What the cache becomes after a read. A product without 品號 has no own price and is not compared.
 export function cacheFrom(itemNo, result, now) {
-  if (!normalizeItemNo(itemNo)) return {prices: {shopee: null, momo: null, coupang: null}, status: '', active: null, syncedAt: null};
-  if (result.status === 'ok') return {prices: result.item.prices, status: result.item.active ? 'ok' : 'inactive', active: result.item.active, syncedAt: now};
-  if (result.status === 'not_found') return {prices: {shopee: null, momo: null, coupang: null}, status: 'not_found', active: null, syncedAt: now};
+  if (!normalizeItemNo(itemNo)) return {prices: {shopee: null, momo: null, coupang: null}, status: '', active: null, syncedAt: null, photoId: ''};
+  if (result.status === 'ok') return {prices: result.item.prices, status: result.item.active ? 'ok' : 'inactive', active: result.item.active, syncedAt: now, photoId: result.item.photoId};
+  if (result.status === 'not_found') return {prices: {shopee: null, momo: null, coupang: null}, status: 'not_found', active: null, syncedAt: now, photoId: ''};
   return null; // unavailable: keep the last read prices and time
 }
 
 /** Updates the cached CY Web values. Not a user edit: the revision is not bumped (like a price check's run results). */
 // Guarded by the 品號 that was read, so a 品號 changed meanwhile never gets another item's prices.
 export const cacheStatement = (DB, id, itemNo, cache) => DB.prepare(`UPDATE tracked_products SET my_price_shopee=?,my_price_momo=?,my_price_coupang=?,
-    cyweb_status=?,cyweb_synced_at=? WHERE id=? AND cyweb_item_no=? AND deleted_at IS NULL`)
-  .bind(cache.prices.shopee, cache.prices.momo, cache.prices.coupang, cache.status, cache.syncedAt, id, itemNo);
+    cyweb_status=?,cyweb_synced_at=?,cyweb_photo_id=? WHERE id=? AND cyweb_item_no=? AND deleted_at IS NULL`)
+  .bind(cache.prices.shopee, cache.prices.momo, cache.prices.coupang, cache.status, cache.syncedAt, cache.photoId, id, itemNo);
 
 export const sameCache = (row, cache) => row.my_price_shopee === cache.prices.shopee && row.my_price_momo === cache.prices.momo
-  && row.my_price_coupang === cache.prices.coupang && (row.cyweb_status ?? '') === cache.status;
+  && row.my_price_coupang === cache.prices.coupang && (row.cyweb_status ?? '') === cache.status && row.cyweb_photo_id === cache.photoId;
 
 /**
  * Chart line of my own price: CY Web's 調價紀錄 per platform when it has one; otherwise (CY Web unreachable or no history)

@@ -33,8 +33,9 @@ export const toTracked = row => ({
   // Per platform: how many checks in a row found nothing, when it last found something, and the wider words if they were used.
   search: Object.fromEntries(Object.entries(JSON.parse(row.source_state_json || '{}')).filter(([k]) => PLATFORM_SOURCES.includes(k))),
   active: Boolean(row.active), nextRunAt: row.next_run_at, lastRunAt: row.last_run_at, revision: row.revision, isTest: Boolean(row.is_test),
+  // photoId = CY Web 封面照的編號，'' = 還沒有商品照。
   // 我的售價 comes from CY Web; status '' (no 品號), ok, inactive (停用 in CY Web), not_found. live=false: CY Web unreachable just now.
-  cyweb: {status: row.cyweb_status ?? '', syncedAt: row.cyweb_synced_at ?? null, live: row.cyweb_live ?? null}
+  cyweb: {status: row.cyweb_status ?? '', syncedAt: row.cyweb_synced_at ?? null, live: row.cyweb_live ?? null, photoId: row.cyweb_photo_id}
 });
 
 // A random moment 08:00-22:00 Taipei time, a whole number of days (minDays..maxDays) after `now`, never before `now`.
