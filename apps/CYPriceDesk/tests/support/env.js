@@ -21,9 +21,9 @@ const ASSETS = {
 // and set `down` to simulate CY Web being unreachable. Prices are keyed by CY Web platform id (1 蝦皮, 2 momo, 3 酷澎).
 export function createFakeCyweb() {
   const cyweb = {
-    items: new Map(), changes: new Map(), down: false, calls: [],
-    set(itemNo, {name = '商品 ' + itemNo, spec = '', unit = '個', active = true, prices = {}} = {}) {
-      cyweb.items.set(itemNo, {itemNo, name, spec, unit, active, prices: {1: null, 2: null, 3: null, ...prices}});
+    items: new Map(), changes: new Map(), photos: new Map(), down: false, calls: [],
+    set(itemNo, {name = '商品 ' + itemNo, spec = '', unit = '個', active = true, prices = {}, photoId = null} = {}) {
+      cyweb.items.set(itemNo, {itemNo, name, spec, unit, active, prices: {1: null, 2: null, 3: null, ...prices}, photoId});
     },
     binding: {
       async getItemByNo(itemNo) { cyweb.calls.push(['getItemByNo', itemNo]); if (cyweb.down) throw new Error('down'); return structuredClone(cyweb.items.get(itemNo) ?? null); },
@@ -31,6 +31,13 @@ export function createFakeCyweb() {
         cyweb.calls.push(['getItemsByNos', itemNos]);
         if (cyweb.down) throw new Error('down');
         return itemNos.map(no => cyweb.items.get(no)).filter(Boolean).map(x => structuredClone(x));
+      },
+      // Like CY Web: only the item's present cover answers.
+      async getPhotoThumb(itemNo, photoId) {
+        cyweb.calls.push(['getPhotoThumb', itemNo, photoId]);
+        if (cyweb.down) throw new Error('down');
+        const bytes = cyweb.items.get(itemNo)?.photoId === photoId && cyweb.photos.get(photoId);
+        return bytes ? {photoId, contentType: 'image/jpeg', bytes: bytes.slice().buffer} : null;
       },
       async getPriceChanges(itemNo) { cyweb.calls.push(['getPriceChanges', itemNo]); if (cyweb.down) throw new Error('down'); return structuredClone(cyweb.changes.get(itemNo) ?? []); }
     }

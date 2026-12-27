@@ -35,6 +35,13 @@
 - 假 fetcher、假 IDENTITY＋node:sqlite 替身的測試、`wrangler deploy --dry-run` 與本機 Playwright 不能替代部署後的實機驗證（真實 CYID、真實 D1、自訂網域）。未實際執行前保持待驗收，不把推測寫成成功。
 - 舊 ChatGPT Sites 站與其 localStorage 資料不在本專案處理；搬遷方式見 `README.md`。
 
+## V1.16.0 商品照
+
+- 照片只在 CY Web 換；這裡只記封面照編號 `tracked_products.cyweb_photo_id`（空白＝沒有），和售價走同一條快取路徑（`src/cyweb.js` 的 `cacheFrom`、`cacheStatement`、`sameCache`），不得另寫一條更新。
+- 小圖每次經 `CYWEB.getPhotoThumb(品號, 照片編號)` 讀，不存進 D1。CY Web 只回目前的封面照，換過照片的舊編號讀不到。
+- 換照片編號一定會變：看圖判斷要記下判斷當時的編號，不同就重看。給 GPT 看的短期網址還沒做（之後的步驟）。
+- 測試用 `createFakeCyweb()` 的 `set(品號, {photoId})` 與 `photos`。
+
 ## V1.15.0 拿掉 Grok
 
 - Grok 的 API、webhook、判讀與建檔補完都已刪除；`grok_*` 三張表只剩永久刪除商品時會清，下一版刪表。`audit.js`、`app.js` 裡的 `grok.*` 文字是給舊操作紀錄看的，要留著。

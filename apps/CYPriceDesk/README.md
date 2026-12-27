@@ -43,7 +43,7 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 | `public/app.js`、`ui.js`、`chart.js`、`candidates.js`、`pending.js` | 使用者與操作紀錄頁、共用小工具、走勢圖（原生 SVG）、候選商品與判斷、待確認頁 |
 | `public/trash.js`、`public/database.js` | 垃圾桶、資料庫管理頁（只限管理員） |
 | `public/index.html`／`styles.css` | 主畫面（PC／手機共用）、RWD |
-| `migrations/` | D1 schema（`0001` 價格紀錄、`0002` 自動查價、`0003` 追蹤商品、`0004` 改版：三平台售價、手動比價、`0005` Grok 試點（V1.15.0 停用）、`0006` 垃圾桶、`0007` 保留期限與測試商品、`0008` CY Web 連動、`0009` 自家賣場與換算、`0010` 頁面核對價） |
+| `migrations/` | D1 schema（`0001` 價格紀錄、`0002` 自動查價、`0003` 追蹤商品、`0004` 改版：三平台售價、手動比價、`0005` Grok 試點（V1.15.0 停用）、`0006` 垃圾桶、`0007` 保留期限與測試商品、`0008` CY Web 連動、`0009` 自家賣場與換算、`0010` 頁面核對價、`0011` 降低讀取量、`0012` 固定的賣場識別碼、`0013` 商品照編號） |
 | `wrangler.template.jsonc`、`scripts/render-wrangler.mjs` | 只含 `__PLACEHOLDER__` 的設定模板，與部署時由環境變數產生設定的 script |
 | `scripts/build.mjs` | 產生可供 public-package scan 的 `dist/` |
 | `tests/` | `compare.test.js`（比價與走勢圖資料規則）、`worker.test.js`（Worker＋假 IDENTITY＋node:sqlite D1 替身）、`search.test.js`、`tracking.test.js`、`ui.test.cjs`（Playwright，另備） |
@@ -70,7 +70,8 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 | `GET／PUT／DELETE /api/classifications` | 人工規格設定（「設定規格」，D1、全站共用、依來源隔離、寫 audit） |
 | `GET／POST /api/tracked` | 列表（每平台 `{mine,min,median,count,gap,warn}`、`attention`、待確認筆數）／新增 |
 | `GET／PUT /api/tracked/:id` | 詳情（三平台比較、走勢圖資料、候選、手動比價、CY Web 調價紀錄 `priceChanges`，讀不到 CY Web 時為 `null`）／編輯（帶 `revision`，衝突 409；不能改售價；改 CY Web 品號會立刻讀 CY Web） |
-| `GET /api/tracked/cyweb/:itemNo` | 從 CY Web 帶入：`{itemNo, status: ok｜not_found｜unavailable, item: {name, spec, unit, active, prices}, trackedId, trackedName}` |
+| `GET /api/tracked/cyweb/:itemNo` | 從 CY Web 帶入：`{itemNo, status: ok｜not_found｜unavailable, item: {name, spec, unit, active, prices, photoId}, trackedId, trackedName}` |
+| `GET /api/tracked/:id/photo?v=<照片編號>` | CY Web 封面照的小圖（JPEG，要登入）；沒有商品照 404，讀不到 CY Web 503。每次向 CY Web 讀，本 App 不存照片 |
 | `POST /api/tracked/:id/run` | 立即查價 |
 | `GET /api/trash` | 垃圾桶（只限管理員，其他人 403）：`{days: 30, products: [{id, name, model, deletedAt, deletedBy, purgeAt, daysLeft, isTest}]}` |
 | `DELETE /api/trash?test=1` | 一次永久刪除垃圾桶裡所有測試商品（只限管理員），回 `{purged}` |
@@ -182,5 +183,6 @@ Variables：無（部署識別碼全部在部署時從 Cloudflare 解析並先�
 - 部署後實機確認：登入、查價（各來源）、追蹤商品、立即查價、手動比價、待確認與操作紀錄。
 - V1.10.0 起要**先部署 CY Web（含具名入口 `PriceDeskReader`）再部署價格觀測室**，否則 `CYWEB` binding 讀不到，畫面會顯示「暫時讀不到 CY Web」。
 - V1.11.0 起 CY Web 也要先有具名入口 `PriceDeskNotifier`（chihyuan-web V0.33.29），`CYWEB_NOTIFY` 與 `CYWEB` 指向同一個 CY Web Worker，部署解析不用另設。
+- V1.16.0 的商品照要 CY Web V0.34.40 以上（`PriceDeskReader.getPhotoThumb`）；先部署價格觀測室也不會壞，只是全部顯示「還沒有商品照」。
 
 Copyright © 2026 C.C. Liu, Chihyuan Co. All Rights Reserved. 授權以 repository 根 `LICENSE` 為準。

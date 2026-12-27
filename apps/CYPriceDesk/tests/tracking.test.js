@@ -119,7 +119,7 @@ test('CY Web 連動：帶入查詢、品號不存在或讀不到、一個品號�
   a.cyweb.set('B-200', {name: '3M 1527 透氣膠帶', spec: '1527-1', unit: '盒', active: false, prices: {1: 410, 3: 199.5}});
   const look = async no => (await a.call('GET', '/api/tracked/cyweb/' + encodeURIComponent(no))).json();
   assert.deepEqual(await look('B-200'), {itemNo: 'B-200', status: 'ok', trackedId: null, trackedName: null,
-    item: {itemNo: 'B-200', name: '3M 1527 透氣膠帶', spec: '1527-1', unit: '盒', active: false, prices: {shopee: 410, momo: null, coupang: 199.5}}});
+    item: {itemNo: 'B-200', name: '3M 1527 透氣膠帶', spec: '1527-1', unit: '盒', active: false, prices: {shopee: 410, momo: null, coupang: 199.5}, photoId: ''}});
   assert.equal((await look('NOPE')).status, 'not_found');
   assert.equal((await a.call('GET', '/api/tracked/cyweb/' + encodeURIComponent('有 空白'))).status, 400);
   assert.equal((await a.call('POST', '/api/tracked', {...product, cywebItemNo: 'NOPE'})).status, 400);
