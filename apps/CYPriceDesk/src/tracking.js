@@ -6,8 +6,9 @@ import {normalizeKeyword} from './search.js';
 import {sanitizeAttributes, normalize} from '../public/catalog-core.js';
 import {validateLink} from '../public/core.js';
 import {PLATFORMS, buildChart, compareAll, conversionLabel, conversionOf, convertedPrices, countedPrices, attentionOf, dayOf, listingId, manualCounts, pageCheckCounts, withPageChecks} from '../public/compare.js';
-import {flagsOf, judgmentOf, normalizeUnit, parsedOf} from './grouping.js';
+import {flagsOf, normalizeUnit, parsedOf} from './grouping.js';
 import {groupCandidate, photoMatches} from './photo-match.js';
+import {asListing, regroupStatements} from './regroup.js';
 import {randomRunTime, runTracked, toTracked} from './tracking-run.js';
 import {handleManual, toManual} from './manual.js';
 import {confirmedPrices, handleVariantPrices} from './variant.js';
@@ -50,7 +51,6 @@ function validated(body) {
 // An other-package candidate as compare.js converts it.
 const convertible = c => ({source: c.source, price: c.price, quantity: c.parsed.quantity, unit: c.parsed.unit, boxCount: c.parsed.boxCount, contentQuantity: c.parsed.contentQuantity});
 export const toCandidate = row => ({runId:row.run_id, source: row.source, listingKey: row.listing_key, title: row.title, price: row.price, seller: row.seller, url: row.url, group: row.grp, parsed: JSON.parse(row.parsed_json)});
-const asListing = row => ({source: row.source, key: row.listing_key, title: row.title, image: row.image});
 const auditFields = p => ({name: p.name, model: p.model, attributes: p.attributes, packageQuantity: p.packageQuantity, packageUnit: p.packageUnit, cywebItemNo: p.cywebItemNo, keyword: p.keyword, momoKeyword: p.momoKeyword, feebeeKeyword: p.feebeeKeyword, myUrls: p.myUrls, active: p.active, isTest: p.isTest});
 
 // One CY Web 品號 ↔ one tracked product (使用者 2026-12-13); the trash does not count.
@@ -313,7 +313,7 @@ export async function handleTrackingApi(request, env, url, actor) {
           .bind(input.name, input.model, JSON.stringify(input.attributes), input.packageQuantity, input.packageUnit, input.keyword, input.momoKeyword, input.feebeeKeyword,
             input.myUrls.shopee, input.myUrls.momo, input.myUrls.coupang, input.cywebItemNo, input.active ? 1 : 0, input.isTest ? 1 : 0, now, actor.employeeId, id, before.revision),
         auditStmt(DB, actor, now, 'tracked.update', id, auditFields(before), auditFields(input), true),
-        ...await regroupStatements(DB, id, input, before.revision + 1, relinked ? relinked.photoId : before.cyweb.photoId),
+        ...await regroupStatements(DB, id, input, before.revision + 1, await photoMatches(DB, id, relinked ? relinked.photoId : before.cyweb.photoId)),
         ...(relinked ? [DB.prepare(`UPDATE tracked_products SET my_price_shopee=?,my_price_momo=?,my_price_coupang=?,cyweb_status=?,cyweb_synced_at=?,cyweb_photo_id=?
           WHERE id=? AND revision=? AND cyweb_item_no=?`).bind(relinked.prices.shopee, relinked.prices.momo, relinked.prices.coupang, relinked.status,
           relinked.syncedAt, relinked.photoId, id, before.revision + 1, input.cywebItemNo)] : [])
@@ -341,30 +341,6 @@ export async function handleTrackingApi(request, env, url, actor) {
     throw error;
   }
   return null;
-}
-
-// After the model, spec or package changes, the listings of the latest run are grouped again at once instead of waiting
-// for the next run (清單第 14 項). Each write only lands if the product update in the same batch did (revision check).
-async function regroupStatements(DB, id, product, revision, photoId) {
-  const matches = await photoMatches(DB, id, photoId);
-  const judgments = new Map((await DB.prepare('SELECT * FROM listing_judgments WHERE product_id=?').bind(id).all()).results
-    .map(j => [`${j.source}\u001f${j.listing_key}`, judgmentOf(j)]));
-  const rows = (await DB.prepare('SELECT source, listing_key, title, image, grp, parsed_json FROM latest_candidates WHERE product_id=?').bind(id).all()).results;
-  const writes = [];
-  for (const row of rows) {
-    const result = groupCandidate(product, asListing(row), judgments.get(`${row.source}\u001f${row.listing_key}`), flagsOf(JSON.parse(row.parsed_json)), matches);
-    const parsed = JSON.stringify(parsedOf(result));
-    if (result.group === 'own') {
-      writes.push(DB.prepare(`DELETE FROM latest_candidates WHERE product_id=? AND source=? AND listing_key=?
-        AND EXISTS(SELECT 1 FROM tracked_products WHERE id=? AND revision=? AND deleted_at IS NULL)`).bind(id, row.source, row.listing_key, id, revision));
-      continue;
-    }
-    if (result.group === row.grp && parsed === row.parsed_json) continue;
-    writes.push(DB.prepare(`UPDATE latest_candidates SET grp=?, parsed_json=? WHERE product_id=? AND source=? AND listing_key=?
-      AND EXISTS(SELECT 1 FROM tracked_products WHERE id=? AND revision=? AND deleted_at IS NULL)`)
-      .bind(result.group, parsed, id, row.source, row.listing_key, id, revision));
-  }
-  return writes;
 }
 
 // 盒數與每盒片數（換算用，可留空）。

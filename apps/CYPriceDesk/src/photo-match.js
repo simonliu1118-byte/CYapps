@@ -7,17 +7,24 @@ import {EXACT, specConflict} from './specs.js';
 import {contentOf} from '../public/compare.js';
 import {normalize} from '../public/catalog-core.js';
 
-export const PHOTO_SETTING = 'photo_matching';
+// off（沒有設定也是）：不啟用；trial：只有 TRIAL_SETTING 列的商品（JSON 商品 id 陣列）；on：每一件有商品照的商品。
+export const PHOTO_SETTING = 'photo_matching', TRIAL_SETTING = 'photo_matching_trial';
 export const matchKey = (source, key) => `${source}\u001f${key}`;
 
 // 我們這一邊的標準：品名、型號、規格或包裝改了，舊的看圖結果就不能再用。
 export const standardOf = product => JSON.stringify([product.name, product.model, product.attributes, product.packageQuantity, product.packageUnit]);
 
+export async function photoSetting(DB) {
+  const rows = (await DB.prepare('SELECT key, value FROM app_settings WHERE key IN (?,?)').bind(PHOTO_SETTING, TRIAL_SETTING).all()).results;
+  const value = key => rows.find(r => r.key === key)?.value;
+  return {mode: ['trial', 'on'].includes(value(PHOTO_SETTING)) ? value(PHOTO_SETTING) : 'off', trial: JSON.parse(value(TRIAL_SETTING) || '[]')};
+}
+export const inPhotoFlow = (setting, productId) => setting.mode === 'on' || setting.mode === 'trial' && setting.trial.includes(productId);
+
 // null = 這件商品不走看圖判斷；否則是這件商品目前存著的看圖結果。沒有商品照的商品連設定都不用讀。
 export async function photoMatches(DB, productId, photoId) {
   if (!photoId) return null;
-  const setting = await DB.prepare('SELECT value FROM app_settings WHERE key=?').bind(PHOTO_SETTING).first();
-  if (setting?.value !== 'on') return null;
+  if (!inPhotoFlow(await photoSetting(DB), productId)) return null;
   const rows = (await DB.prepare('SELECT * FROM listing_matches WHERE product_id=?').bind(productId).all()).results;
   return {photoId, byListing: new Map(rows.map(r => [matchKey(r.source, r.listing_key), r]))};
 }
@@ -25,6 +32,9 @@ export async function photoMatches(DB, productId, photoId) {
 // 圖片、標題、我們的商品照或我們的規格有一樣變了，就要重看。
 export const isCurrent = (match, product, listing, photoId) => match.title_snapshot === listing.title && match.image_snapshot === listing.image
   && match.photo_id === photoId && match.standard_snapshot === standardOf(product);
+
+// 交得出去給 GPT 看的圖片網址。
+const PICTURE = /^https:\/\/[^\s"<>]{1,1500}$/;
 
 // 標題裡緊接著我們包裝單位的數字，例如單位是盒時「6盒」「*10盒」→ [6]、[10]。「100片/盒」沒有數字，不算。
 function packsInTitle(title, unit) {
@@ -61,7 +71,7 @@ export function groupCandidate(product, listing, judgment, flags = {}, matches =
   if (text.group === 'unrelated') return as('unrelated', '標題寫的型號不同');
   const conflict = specConflict(product, listing.title);
   if (conflict) return as('unrelated', conflict);
-  if (!listing.image) return as('pending', '賣場沒有圖片可以比對，請確認是否同一商品');
+  if (!PICTURE.test(listing.image ?? '')) return as('pending', '賣場沒有圖片可以比對，請確認是否同一商品');
 
   const match = matches.byListing.get(matchKey(listing.source, listing.key));
   if (!match || !isCurrent(match, product, listing, matches.photoId)) return as('waiting', '等看圖判斷');

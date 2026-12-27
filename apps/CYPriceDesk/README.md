@@ -16,7 +16,8 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
    ├─ CYWEB（private Service Binding，具名入口 PriceDeskReader）→ CY Web：依 CY Web 品號讀商品、網路售價與調價紀錄（唯讀 RPC）
    ├─ CYWEB_NOTIFY（private Service Binding，具名入口 PriceDeskNotifier）→ CY Web 鈴鐺：送要看的品號（不含價格）
    ├─ DB（D1）：audit_log、manual_comparisons、search_cache、upstream_state、listing_classifications、tracked_*（見「追蹤商品」）
-   ├─ Cron（*/10 * * * *）→ scheduled()：定期查價（每小時整點那一輪之後通知 CY Web 鈴鐺）、清除垃圾桶到期商品、每日整理（保留期限）
+   ├─ Cron（*/5 * * * *）→ scheduled()：0、10、20…分定期查價（每小時整點那一輪之後通知 CY Web 鈴鐺）、清除垃圾桶到期商品、每日整理（保留期限）；5、15、25…分只做看圖判斷
+   ├─ offhandapp.com（HTTPS，管理員核准過才會連）→ 把等看圖的賣場交給 GPT、收回答案
    └─ CYPD_FETCHER_URL（HTTPS，HMAC 簽章）→ fetcher/（Vercel，Python）→ momo、飛比
 ```
 
@@ -34,6 +35,10 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 | `src/retention.js` | 保留期限與每日整理（操作紀錄、歷史價格摘要）、資料庫管理頁 API（只限管理員） |
 | `src/variant.js` | 可能是規格價的人工確認（`price_confirmations`） |
 | `src/page-checks.js` | 頁面核對價（`page_price_checks`）：人在商品頁看到的現價，30 天內取代查價結果 |
+| `src/photo-match.js`、`src/regroup.js`、`src/specs.js` | 看圖判斷的分組規則、重新分組、尺寸核對 |
+| `src/match-jobs.js` | 看圖的工作：送出、收回、逾時、重新分組（每 10 分鐘一輪） |
+| `src/match-admin.js`、`src/match-link.js`、`src/offhand.js`、`src/vault.js` | 看圖設定 API（只限管理員）、連接與換新授權、呼叫 Offhand、加密與簽章 |
+| `src/match-photo.js` | `GET /match-photo/<簽章>.jpg`：給 GPT 看的商品照，不用登入、3 小時失效 |
 | `src/classifications.js` | 人工規格分類 API（D1、全站共用、依來源隔離、寫 audit） |
 | `fetcher/` | Python 抓價服務（Vercel）：`app.py`（Vercel Flask 預設入口）、`momo.py`、`feebee.py`、`tests/` |
 | `public/tracked.js`、`public/shell.js` | 追蹤商品頁；頁面切換、使用者選單 |
@@ -41,9 +46,9 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 | `public/compare.js` | 三平台比價、差距與注意度排序、手動比價計入規則、走勢圖資料整理的唯一實作；瀏覽器與 Worker 共用 |
 | `public/core.js` | 金額與臺北時間格式、連結驗證（Worker 與瀏覽器共用） |
 | `public/app.js`、`ui.js`、`chart.js`、`candidates.js`、`pending.js` | 使用者與操作紀錄頁、共用小工具、走勢圖（原生 SVG）、候選商品與判斷、待確認頁 |
-| `public/trash.js`、`public/database.js` | 垃圾桶、資料庫管理頁（只限管理員） |
+| `public/trash.js`、`public/database.js`、`public/matching.js` | 垃圾桶、資料庫管理頁、頁內的「看圖判斷」設定（只限管理員） |
 | `public/index.html`／`styles.css` | 主畫面（PC／手機共用）、RWD |
-| `migrations/` | D1 schema（`0001` 價格紀錄、`0002` 自動查價、`0003` 追蹤商品、`0004` 改版：三平台售價、手動比價、`0005` Grok 試點（V1.15.0 停用）、`0006` 垃圾桶、`0007` 保留期限與測試商品、`0008` CY Web 連動、`0009` 自家賣場與換算、`0010` 頁面核對價、`0011` 降低讀取量、`0012` 固定的賣場識別碼、`0013` 商品照編號、`0014` 看圖判斷結果） |
+| `migrations/` | D1 schema（`0001` 價格紀錄、`0002` 自動查價、`0003` 追蹤商品、`0004` 改版：三平台售價、手動比價、`0005` Grok 試點（V1.15.0 停用）、`0006` 垃圾桶、`0007` 保留期限與測試商品、`0008` CY Web 連動、`0009` 自家賣場與換算、`0010` 頁面核對價、`0011` 降低讀取量、`0012` 固定的賣場識別碼、`0013` 商品照編號、`0014` 看圖判斷結果、`0015` 看圖工作與連線授權） |
 | `wrangler.template.jsonc`、`scripts/render-wrangler.mjs` | 只含 `__PLACEHOLDER__` 的設定模板，與部署時由環境變數產生設定的 script |
 | `scripts/build.mjs` | 產生可供 public-package scan 的 `dist/` |
 | `tests/` | `compare.test.js`（比價與走勢圖資料規則）、`worker.test.js`（Worker＋假 IDENTITY＋node:sqlite D1 替身）、`search.test.js`、`tracking.test.js`、`ui.test.cjs`（Playwright，另備） |
@@ -115,9 +120,16 @@ Cloudflare Worker（src/index.js）── Workers Static Assets（ASSETS）
 
 **自動分組**（沿用 `catalog-core.js` 的 `parseTitle`，判斷在 `src/grouping.js`）：同規格（型號、包裝數量、單位、已設定的規格屬性都一致）進入比價；其他包裝只供參考；待確認等人工判斷；標題不含型號者為無關。人工判斷以「追蹤商品＋來源＋商品識別」保存，下次查價自動套用，標題變了就回到待確認。商品識別（`catalog-core.js` 的 `toListings`，V1.14.0）：momo 用品號；蝦皮、酷澎用飛比連結解析出的商品編號，解析不出就用平台＋賣家＋標題＋圖片網址算出的固定識別碼（飛比的轉址連結每次都不同，不能用）。圖片換了而識別碼變時，`src/listing-carry.js` 依同平台、同標題、同賣家把判斷、頁面核對價、價格確認接過去；不是一對一就不套用，回到待確認。
 
-**看圖判斷**（V1.17.0，`src/photo-match.js`，預設關閉）：`app_settings` 的 `photo_matching` 是 `on`、而且商品在 CY Web 有商品照時才啟用，其他商品照上面的規則分組。文字只刪掉型號或尺寸（`src/specs.js`）明顯不同的；其他等 `listing_matches` 的看圖結果，沒有結果或結果過期（賣場標題、賣場圖、我們的規格、商品照編號有一樣變了）列「等看圖」。有把握是同一件，而且尺寸、盒數、每盒片數核對得上才計入；其餘待確認。人工判斷永遠優先。目前沒有任何程式會寫入 `listing_matches`，也沒有開關畫面。
+**看圖判斷**（V1.17.0，`src/photo-match.js`，預設關閉）：`app_settings` 的 `photo_matching` 是 `on`（或 `trial`，只算列出的品號）、而且商品在 CY Web 有商品照時才啟用，其他商品照上面的規則分組。文字只刪掉型號或尺寸（`src/specs.js`）明顯不同的；其他等 `listing_matches` 的看圖結果，沒有結果或結果過期（賣場標題、賣場圖、我們的規格、商品照編號有一樣變了）列「等看圖」。有把握是同一件，而且尺寸、盒數、每盒片數核對得上才計入；其餘待確認。人工判斷永遠優先。
 
-**排程**：Worker Cron `*/10 * * * *`，只在臺北時間 08:00–22:00 執行，每次最多處理 1 個到期的啟用商品，而且只排至少一個平台有網路價（大於 0）的商品（V1.14.0）；每次查 momo 第 1 頁與飛比（有效關鍵字＝個別覆寫，否則共用關鍵字；走與 `/api/search` 同一個 `querySource`），完整品名一筆都沒有時隔 15 秒用放寬的字（`src/keywords.js`）再查一次，放寬找到的一律待確認。查完 `next_run_at` 為隨機 7–14 天後；來源被限制、節流或失敗則 1 小時後只重查那個來源，momo 讀不出商品的頁面隔天補查一次。某平台一筆都沒有時沿用上次清單，連續三天都沒有才清掉（狀態記在 `tracked_products.source_state_json`）。
+**交給 GPT 看圖**（V1.18.0，`src/match-jobs.js`）：管理員在「資料庫」頁的「看圖判斷」連接 Offhand、選要交給哪一個 GPT（預設 `dot`）、選關閉／試跑／全部。每 10 分鐘一輪：先把商品照剛補上、剛換掉或剛關閉的商品重新分組（每輪 5 件），再收答案，最後送新的。
+- 一個任務最多 10 筆賣場、同時最多 4 個任務、一輪最多送 2 個、一天最多 100 個。任務裡只有品名、規格、賣場標題和圖片網址，沒有任何價格、成本或帳號。
+- 答案只收固定格式、而且編號在這一批裡的；其他文字一律不理。存進 `listing_matches` 的同時重新分組，並記一筆「看圖判斷」操作紀錄，操作人是「系統（GPT 看圖）」。
+- 兩小時沒回、對方說做不到、或漏答的，之後再送；同一筆漏答三次就進「待確認」。整批都沒回時一次只試一批，不算在三次裡。
+- 任務網址裡的商品照是短期簽章網址，只能看那一件商品目前的封面照，3 小時後失效，照片換掉就馬上打不開。
+- 連線授權以 AES-GCM 加密存在 `service_credentials`，金鑰只在 Worker secret `CYPD_VAULT_KEY`；授權失效時自動停止送出，並在設定裡顯示「需要重新連接」。
+
+**排程**：Worker Cron `*/5 * * * *`，逢 10 的那幾次查價（另外幾次只做看圖判斷，V1.18.0）；查價只在臺北時間 08:00–22:00 執行，每次最多處理 1 個到期的啟用商品，而且只排至少一個平台有網路價（大於 0）的商品（V1.14.0）；每次查 momo 第 1 頁與飛比（有效關鍵字＝個別覆寫，否則共用關鍵字；走與 `/api/search` 同一個 `querySource`），完整品名一筆都沒有時隔 15 秒用放寬的字（`src/keywords.js`）再查一次，放寬找到的一律待確認。查完 `next_run_at` 為隨機 7–14 天後；來源被限制、節流或失敗則 1 小時後只重查那個來源，momo 讀不出商品的頁面隔天補查一次。某平台一筆都沒有時沿用上次清單，連續三天都沒有才清掉（狀態記在 `tracked_products.source_state_json`）。
 
 **垃圾桶**：同一個 Cron 每次最多永久刪除 5 個進垃圾桶超過 30 天的商品（不限時段），每個商品一個 `DB.batch()`，以系統身分 `system` 記 `tracked.purge`。
 
@@ -175,6 +187,8 @@ Grok Bot 試點（V1.6.0）已在 V1.15.0 拿掉。舊任務的資料表先留�
 ### GitHub Environment `cypricedesk-production`
 
 Secrets：`CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`、`CYPD_FETCHER_SECRET`。
+
+Worker secret `CYPD_VAULT_KEY`（V1.18.0）不放 GitHub：部署流程發現 Worker 上沒有時自己產生一把寫進去，之後不再動，也沒有人看得到。要作廢時刪掉它再部署一次，然後在「看圖判斷」重新連接。
 
 Variables：無（部署識別碼全部在部署時從 Cloudflare 解析並先遮蔽；舊的 `CF_*` variables 待首次部署 log 驗證乾淨後可刪除，清單見 `TODO.md`）。
 

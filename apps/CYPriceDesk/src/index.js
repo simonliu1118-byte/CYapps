@@ -10,6 +10,9 @@ import {syncCywebAlerts} from './cyweb-alerts.js';
 import {handleTrashApi, isAdmin, purgeExpired} from './trash.js';
 import {handleAdminApi, runRetention} from './retention.js';
 import {handleOwnStoresApi} from './own-stores.js';
+import {handleMatchAdminApi} from './match-admin.js';
+import {runMatchTick} from './match-jobs.js';
+import {handleMatchPhoto, isMatchPhotoPath} from './match-photo.js';
 
 import {handleSharedUiRoute, isSharedUiPath} from './identity-ui.js';
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -31,6 +34,9 @@ export default {
 
     // Shared account menu module from CYID, same-origin and public (it carries no data), so it comes before any sign-in check.
     if (isSharedUiPath(pathname)) return handleSharedUiRoute(request, env, pathname);
+
+    // 給 GPT 看的單張商品照：不用登入，但網址要有本站的簽章，幾小時後失效（src/match-photo.js）。
+    if (isMatchPhotoPath(pathname)) return handleMatchPhoto(request, env, pathname);
 
     if ((pathname === '/' || pathname === '/index.html') && method === 'GET') {
       const resolved = await resolveIdentitySession(request, env);
@@ -59,15 +65,18 @@ export default {
       || await handleTrackingApi(request, env, url, principal)
       || await handleOwnStoresApi(request, env, url, principal)
       || await handleTrashApi(request, env, url, principal)
+      || await handleMatchAdminApi(request, env, url, principal)
       || await handleAdminApi(request, env, url, principal)
       || await handlePendingApi(request, env, url);
     return response || json({error: '找不到此功能'}, 404);
   },
 
-  // Cron */10: runs at most one due tracked product (see tracking-run.js), empties expired trash (see trash.js) and,
+  // Cron */5. Minutes 5, 15, 25… only hand out and collect the picture comparisons (match-jobs.js); minutes 0, 10, 20… run the rest.
+  // Every ten minutes: runs at most one due tracked product (see tracking-run.js), empties expired trash (see trash.js) and,
   // 03:00-05:00 Taipei, removes expired audit rows and folds old price history into daily summaries (see retention.js).
   // After that check, the list of items to look at goes to CY Web's bell (see cyweb-alerts.js).
   async scheduled(event, env, ctx) {
+    if (new Date(event?.scheduledTime ?? 0).getUTCMinutes() % 10 >= 5) return ctx.waitUntil(runMatchTick(env));
     // 鈴鐺同步要讀整份清單，每小時整點那一輪做一次就好（原本每 10 分鐘一次，一天讀三百多萬列）。
     const hourly = new Date(event?.scheduledTime ?? Date.now()).getUTCMinutes() < 10;
     ctx.waitUntil(Promise.all([runScheduled(env).then(() => hourly ? syncCywebAlerts(env) : undefined), purgeExpired(env), runRetention(env)]));
