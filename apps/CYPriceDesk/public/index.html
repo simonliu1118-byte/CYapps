@@ -6,7 +6,7 @@
   <meta name="description" content="私有的競品價格觀測工具：查價、追蹤商品、三平台比價與價格走勢。">
   <title>價格觀測室</title>
   <link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="apple-touch-icon" href="/icon-256.png">
-  <script src="/theme.js"></script><link rel="stylesheet" href="/styles.css"><script type="module" src="/_cyid/ui/account-menu/v1.js"></script><script type="module" src="/_cyid/ui/side-nav/v1.js"></script><script type="module" src="/_cyid/ui/theme-switch/v1.js"></script><script type="module" src="/shell.js"></script><script type="module" src="/app.js"></script><script type="module" src="/search.js"></script><script type="module" src="/tracked.js"></script><script type="module" src="/pending.js"></script><script type="module" src="/trash.js"></script><script type="module" src="/database.js"></script>
+  <script src="/theme.js"></script><link rel="stylesheet" href="/styles.css"><script type="module" src="/_cyid/ui/account-menu/v1.js"></script><script type="module" src="/_cyid/ui/side-nav/v1.js"></script><script type="module" src="/_cyid/ui/theme-switch/v1.js"></script><script type="module" src="/shell.js"></script><script type="module" src="/app.js"></script><script type="module" src="/search.js"></script><script type="module" src="/tracked.js"></script><script type="module" src="/pending.js"></script><script type="module" src="/trash.js"></script><script type="module" src="/database.js"></script><script type="module" src="/matching.js"></script>
 </head>
 <body>
 <div class="app-shell">
@@ -72,6 +72,7 @@
 
     <main class="page" id="database" hidden>
       <div class="op-tabs page-tabs" role="tablist" aria-label="系統"><button type="button" role="tab" data-tab-href="#audit" aria-selected="false">操作紀錄</button><button type="button" role="tab" data-tab-href="#database" data-admin-only hidden class="active" aria-selected="true">資料庫</button></div>
+      <div id="match-body" class="sections"></div>
       <div id="db-body" class="sections"><p class="muted loading">載入中…</p></div>
     </main>
   </div>

@@ -228,7 +228,7 @@ export async function runTracked(env, productRow, trigger, {actor = null, now = 
 const WANTED = `(my_price_shopee>0 OR my_price_momo>0 OR my_price_coupang>0
   OR (cyweb_item_no<>'' AND EXISTS(SELECT 1 FROM latest_candidates c WHERE c.product_id=tracked_products.id)))`;
 
-// Cron entry (*/10): only 08:00-22:00 Taipei, at most one due product per tick. The provisional next_run_at both claims
+// Cron entry (every ten minutes): only 08:00-22:00 Taipei, at most one due product per tick. The provisional next_run_at both claims
 // the product against an overlapping tick and retries it in an hour if the run dies midway.
 export async function runScheduled(env, {now = Date.now(), rand = Math.random} = {}) {
   if (!inRunWindow(now) || !fetcherConfigured(env)) return null;

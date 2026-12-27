@@ -3,7 +3,7 @@
 //   到期由排程刪掉。年數是設定值。
 // - 歷史價格：超過 365 天（設定值）的，每件商品每個平台每天只留一筆摘要（最低價、中位數、筆數）。
 // - 管理頁：資料庫大小、各表筆數，超過 1 GB 提醒；兩個期限可改；飛比轉址網址改用商品編號的整理（先算筆數再執行）。
-// The cleanup runs on the */10 cron between 03:00 and 05:00 Taipei, a bounded chunk per tick, each chunk audited in its batch.
+// The cleanup runs on the ten-minute round between 03:00 and 05:00 Taipei, a bounded chunk per tick, each chunk audited in its batch.
 import {ApiError, json, readBody} from './http.js';
 import {auditStmt} from './audit.js';
 import {isAdmin} from './trash.js';
@@ -18,7 +18,7 @@ export const SETTINGS = {
   auditYearsAfterPurge: {label: '商品永久刪除後，操作紀錄保留幾年', default: 5, min: 1, max: 50},
   priceDetailDays: {label: '歷史價格逐筆保留幾天（更舊的每天只留一筆摘要）', default: 365, min: 90, max: 3650}
 };
-const REKEY_TABLES = ['listing_judgments', 'listing_classifications', 'listing_matches', 'latest_candidates', 'price_observations', 'price_confirmations', 'page_price_checks'];
+const REKEY_TABLES = ['listing_judgments', 'listing_classifications', 'listing_matches', 'match_job_items', 'latest_candidates', 'price_observations', 'price_confirmations', 'page_price_checks'];
 
 export async function readSettings(DB) {
   const rows = (await DB.prepare('SELECT key, value FROM app_settings').all()).results;

@@ -9,6 +9,7 @@ export const auditStmt = (DB, actor, now, action, entityId, before, after, after
 ).bind(now, actor.employeeId, actor.displayName, action, entityId, before && JSON.stringify(before), after && JSON.stringify(after));
 
 const VERDICT = {same: '同規格', other_package: '其他包裝', not_same: '不是同一商品', own: '自家賣場'};
+const MATCH = {same: '同一件', different: '不同', unclear: '看不出來'}, MATCH_MODE = {off: '關閉', trial: '試跑', on: '全部商品'};
 const SETTING_LABEL = {auditYearsAfterPurge: '商品永久刪除後操作紀錄保留（年）', priceDetailDays: '歷史價格逐筆保留（天）'};
 const shorten = text => !text ? '' : text.length > 60 ? text.slice(0, 60) + '…' : text;
 
@@ -29,6 +30,9 @@ function detailOf(action, before, after) {
   if (action==='settings.update') return Object.entries(after || {}).map(([k, v]) => `${SETTING_LABEL[k] || k}：${before?.[k] ?? '預設'} → ${v}`).join('；');
   if (action==='retention.run') return `每日整理：刪除 ${after.auditDeleted} 筆到期操作紀錄，${after.pricesSummarized} 筆歷史價格併成 ${after.summaryRows} 筆每日摘要`;
   if (action==='listing.rekey') return `飛比連結改用商品編號：${after.changed} 筆`;
+  if (action==='match.save') return `${after.name} · 看了 ${after.answers.length} 筆：${after.answers.map(a => `${MATCH[a.verdict]}${a.confident ? '' : '（沒把握）'} ${shorten(a.title)}`).join('；')}`;
+  if (action==='match.link') return after.connected ? '已連接 Offhand' : '已中斷 Offhand';
+  if (action==='match.settings') return `${MATCH_MODE[after.mode]} · 由 ${after.agent} 看圖 · 試跑 ${after.trial} 件（原本 ${MATCH_MODE[before.mode]}、${before.agent}、${before.trial} 件）`;
   if (action.startsWith('tracked.') && action !== 'tracked.price') return `${record.name}（${record.model || '未設定型號'}）`;
   if (action === 'tracked.price') return `${record.name} · ${PLATFORM_LABEL[record.platform]}：${before?.myPrice ?? '未設定'} → ${after.myPrice ?? '停止比價'}`;
   if (action.startsWith('manual.')) return `${record.name} · ${PLATFORM_LABEL[record.platform]} · ${record.price}${record.seller ? ` · ${record.seller}` : ''}`;

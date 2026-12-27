@@ -84,6 +84,17 @@ jobs:
           if [ -z "$CYPD_FETCHER_SECRET" ]; then echo "CYPD_FETCHER_SECRET not set; auto query stays disabled."; exit 0; fi
           printf '%s' "$CYPD_FETCHER_SECRET" | npx wrangler secret put CYPD_FETCHER_SECRET --config wrangler.deploy.jsonc
 
+      # The key that seals the stored Offhand grant and signs picture links. Made once here and never shown or kept anywhere else;
+      # when the list cannot be read or already has it, nothing changes (a new key would only mean connecting Offhand again).
+      - name: Create the vault key when missing
+        shell: bash
+        run: |
+          set -euo pipefail
+          names="$(npx wrangler secret list --config wrangler.deploy.jsonc)" || names=""
+          if grep -q '"CYPD_VAULT_KEY"' <<<"$names"; then echo "Vault key already set."; exit 0; fi
+          grep -q '"CYPD_FETCHER_SECRET"' <<<"$names" || { echo "Secret list not readable; vault key left alone, GPT matching cannot be connected yet."; exit 0; }
+          openssl rand -hex 32 | tr -d '\n' | npx wrangler secret put CYPD_VAULT_KEY --config wrangler.deploy.jsonc
+
       - name: Verify live PriceDesk version
         shell: bash
         run: |

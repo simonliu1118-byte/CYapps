@@ -13,7 +13,7 @@
 
 - 本專案自 2026-11-17 起由獨立對話負責；目前進度與待辦只看 `TODO.md`。
 - 正式部署：網域 `price.chihyuancm.com`、GitHub Environment `cypricedesk-production`、Vercel 抓價服務（Root Directory `apps/CYPriceDesk/fetcher`）。Worker／D1／Vercel 專案的實際名稱依 `REPO_POLICY` 不寫入本公開 repo，見 Private `CYapps_pvt` 的 `docs/ops/CY_CLOUD_RESOURCES.md`；部署時由網域向 Cloudflare 查得。
-- 部署 workflow `.github/workflows/cypricedesk-deploy.yml` 只能從 `main` 手動觸發；部署識別碼由 workflow 在部署時從 Cloudflare 解析並先遮蔽，GitHub 只保留 `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`、`CYPD_FETCHER_SECRET`。2026-11-18 首次部署 log 已驗證乾淨，不再需要部署後刪除 run log。
+- 部署 workflow `.github/workflows/cypricedesk-deploy.yml` 只能從 `main` 手動觸發；部署識別碼由 workflow 在部署時從 Cloudflare 解析並先遮蔽，GitHub 只保留 `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`、`CYPD_FETCHER_SECRET`（V1.18.0 起 Worker 另有自動產生的 `CYPD_VAULT_KEY`，不經 GitHub）。2026-11-18 首次部署 log 已驗證乾淨，不再需要部署後刪除 run log。
 - 版本 Major 只由使用者決定；commit 身分 `simonliu1118-byte`（noreply email）；PR 以 squash 合併。
 - 介面主色 petrol `#0F5E73`；平台色 蝦皮 `#EE4D2D`、momo `#B5179E`、酷澎 `#346AFF`（使用者 2026-11-17）。
 
@@ -35,19 +35,28 @@
 - 假 fetcher、假 IDENTITY＋node:sqlite 替身的測試、`wrangler deploy --dry-run` 與本機 Playwright 不能替代部署後的實機驗證（真實 CYID、真實 D1、自訂網域）。未實際執行前保持待驗收，不把推測寫成成功。
 - 舊 ChatGPT Sites 站與其 localStorage 資料不在本專案處理；搬遷方式見 `README.md`。
 
+## V1.18.0 交給 GPT 看圖
+
+- 流程只在 `src/match-jobs.js` 的 `runMatchTick`：重新分組 → 收答案 → 送出 → 凌晨清舊批次。只在 5、15、25…分那幾次排程跑，和查價不搶同一次的額度。
+- `tracked_products.photo_match` 記「上次重新分組時用的照片編號」，空白＝照文字規則。和 `cyweb_photo_id` 或開關不一致的商品才會重新分組。
+- 批次先寫進 `match_jobs`（`sending`）才送；送到一半斷線，下一輪用標題裡的批號找回。收答案時以送出當時的快照比對，標題、圖或照片變了就不採用。
+- 授權：`service_credentials` 的 `offhand` 是使用中的，`offhand-pending` 是等管理員允許的；換新時以 `lock_until` 擋住同時換新（舊的 refresh token 用過就失效）。任何回應、audit、log 都不得出現授權內容。
+- `dot` 和 `chatgpt` 在 Offhand 是兩個不同的 GPT，名稱是設定值，不要寫死。
+- 測試用 `tests/support/fake-offhand.js`，不連外。
+
 ## V1.17.0 看圖判斷的資料和規則
 
 - 一筆賣場落在哪一組只由 `src/photo-match.js` 的 `groupCandidate` 決定（查價、改規格後重新分組、取消判斷三處共用）；`grouping.js` 仍是文字規則和人工判斷。尺寸解析只在 `src/specs.js`。
 - 開關是 `app_settings.photo_matching`，沒有這一列就是關。沒有商品照的商品連這一列都不讀。
 - 誤差兩段：只看文字時 9% 內當成一樣（3 吋和 7.5 公分、7 公分都不刪），看圖說是同一件後收緊到 3%，超過就請人看。
 - 看圖結果不能用時的分組是 `waiting`：不在待確認件數裡，也不計入比價。
-- 設計文件原本列的「賣場」表沒有做：`latest_candidates` 已經有同樣的資料。工作與憑證的表留到連接 Offhand 那一版。
+- 設計文件原本列的「賣場」表沒有做：`latest_candidates` 已經有同樣的資料。工作與憑證的表在 V1.18.0。
 
 ## V1.16.0 商品照
 
 - 照片只在 CY Web 換；這裡只記封面照編號 `tracked_products.cyweb_photo_id`（空白＝沒有），和售價走同一條快取路徑（`src/cyweb.js` 的 `cacheFrom`、`cacheStatement`、`sameCache`），不得另寫一條更新。
 - 小圖每次經 `CYWEB.getPhotoThumb(品號, 照片編號)` 讀，不存進 D1。CY Web 只回目前的封面照，換過照片的舊編號讀不到。
-- 換照片編號一定會變：看圖判斷要記下判斷當時的編號，不同就重看。給 GPT 看的短期網址還沒做（之後的步驟）。
+- 換照片編號一定會變：看圖判斷要記下判斷當時的編號，不同就重看。給 GPT 看的短期網址在 `src/match-photo.js`（V1.18.0）。
 - 測試用 `createFakeCyweb()` 的 `set(品號, {photoId})` 與 `photos`。
 
 ## V1.15.0 拿掉 Grok

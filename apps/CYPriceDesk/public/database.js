@@ -13,7 +13,10 @@ const GROUPS = [
     ['group_summaries', '每輪的價格統計（V1.14.0 起不再新增）', () => '跟著商品'],
     ['search_cache', '查價暫存', () => '約 1 天']]},
   {title: '判斷與比價', tables: [
-    ['listing_judgments', '同規格判斷結果', () => '跟著商品'],
+    ['listing_judgments', '人工判斷結果', () => '跟著商品'],
+    ['listing_matches', 'GPT 看圖結果', () => '跟著商品'],
+    ['match_jobs', '交給 GPT 的批次', () => '30 天'],
+    ['match_job_items', '批次裡的賣場', () => '30 天'],
     ['own_stores', '自家賣場名單', () => '永久'],
     ['price_confirmations', '已確認的規格價', () => '跟著商品'],
     ['page_price_checks', '頁面核對價', () => '跟著商品'],
@@ -26,7 +29,8 @@ const GROUPS = [
   {title: '紀錄與設定', tables: [
     ['audit_log', '操作紀錄', s => `商品永久刪除後 ${s.auditYearsAfterPurge} 年`, true],
     ['upstream_state', '平台連線狀態', () => '永久'],
-    ['app_settings', '系統設定', () => '永久']]}
+    ['app_settings', '系統設定', () => '永久'],
+    ['service_credentials', 'GPT 連接授權（加密）', () => '到中斷連接為止']]}
 ];
 let info = null;
 
