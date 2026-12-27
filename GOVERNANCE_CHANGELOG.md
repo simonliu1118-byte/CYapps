@@ -1,5 +1,9 @@
 # CYApps Governance Changelog
 
+## 2.3.82 — 2026/12/28
+
+- CYPriceDesk `PROJECT_RULES.md` §2、§4、§5：配合使用者 2026-12-28 指示的新查價流程。CY Web 可提供的固定欄位增加「封面照的編號與縮圖」；允許 GPT 看圖比對，有把握的結果直接計入比價、其他待人確認，人的判斷永遠優先；自動寫入以固定系統身分留 audit；Offhand 授權加密存放、金鑰只在 Worker secret；商品照網址簽章且短時效。移除 Grok Bot 的寫入例外與 Grok 金鑰條款（使用者 2026-12-28：新流程拿掉 Grok）。不變更 App 版本。CYID Consumer Impact: NONE。
+
 ## 2.3.81 — 2026/12/27
 
 - CYERPAutoQuery `PROJECT_RULES.md` §2：新增供應廠商主檔同步 `SUPPLIER_SYNC`。使用者 2026-12-27 同意 CY Web 叫貨模組新增「供應商」頁，資料由 ERP 同步，因此 PURI01 進階設定除原本的名稱條件外，另允許程式固定產生、只讀的廠商代號條件（`PURMA.MA001` 範圍 >=／<=，或最多 100 個代號以 OR 連接的 =），從資料瀏覽「轉出全部」，比照客戶主檔同步（CUSTOMER_SYNC）。匯款帳號依使用者指示同步。不增加任何 ERP 寫入。程式為 V1.4.9。CYID Consumer Impact: NONE。
