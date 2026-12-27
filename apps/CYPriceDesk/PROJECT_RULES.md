@@ -40,5 +40,5 @@
 - 合併與發布分離。經使用者授權後，可從 `main` 手動啟動部署 workflow，或將 `deploy/cypricedesk-production` 非強制快轉至最新 `main` 的完整 SHA。兩個入口共用同一部署工作，在遠端遷移及發布前核對事件 SHA 和 checkout 皆為最新遠端 `main`。發布分支只用於指向已核對的 `main`。PR 與一般分支 push 只作驗證。
 - D1 database ID／name、Identity service 名稱、Workspace／Application ID、自訂網域等 deployment-specific 值只由 GitHub Deployment Environment 注入；source 只放 placeholder。
 - Cloudflare API token 只存在 GitHub Environment secret，不得寫入 source、log 或 artifact。
-- 交工作給 GPT 所用的 Offhand 授權由管理員在畫面上核准取得，只要讀取與新增工作所需的最小範圍。授權會自動換新，因此加密後存放在 D1；加密金鑰只存在 Worker secret（由 GitHub Environment secret 於部署時寫入）。授權與金鑰不得寫入 source、log、audit、錯誤訊息或交給 GPT 的內容。授權失效時停止交工作並提示重新連接，不得改用其他憑證。
+- 交工作給 GPT 所用的 Offhand 授權由管理員在畫面上核准取得，只要讀取與新增工作所需的最小範圍。授權會自動換新，因此加密後存放在 D1；加密金鑰只存在 Worker secret（部署流程發現沒有時隨機產生並直接寫入，不經 GitHub，也不顯示內容）。授權與金鑰不得寫入 source、log、audit、錯誤訊息或交給 GPT 的內容。授權失效時停止交工作並提示重新連接，不得改用其他憑證。
 - 給 GPT 看的商品照網址由本 App 簽章，短時效、只對應單張縮圖；簽章金鑰只存在 Worker secret。
