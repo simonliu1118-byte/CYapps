@@ -195,13 +195,16 @@ internal static class Win32Automation
             NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_SHOWWINDOW);
         NativeMethods.BringWindowToTop(hwnd);
         NativeMethods.SetForegroundWindow(hwnd);
-        for (var i = 0; i < 10; i++)
+        // 2 s (0.5 s before: user LOG 2026-12-24, something else was in front for a moment while an
+        // invoice printed, and the whole MO店+ batch stopped on it).
+        for (var i = 0; i < 40; i++)
         {
             if (NativeMethods.GetForegroundWindow() == hwnd) return true;
             Thread.Sleep(50);
             NativeMethods.SetForegroundWindow(hwnd);
         }
-        log?.Warn("focus", $"foreground confirmation failed hwnd=0x{hwnd:X}");
+        var front = NativeMethods.GetForegroundWindow();
+        log?.Warn("focus", $"foreground confirmation failed hwnd=0x{hwnd:X} in_front={NativeMethods.ClassName(front)} title={NativeMethods.WindowText(front)}");
         return NativeMethods.GetForegroundWindow() == hwnd;
     }
 

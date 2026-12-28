@@ -773,6 +773,7 @@ internal sealed partial class MainForm : Form
     private async Task<bool> StartAutomationAsync(bool fullAuto = false, bool batch = false)
     {
         _lastRunResult = null;
+        _batchRefusal = string.Empty;
         if (_automationCts is not null) return false;
         if (_batchFinishing && !batch)
         {
@@ -782,6 +783,7 @@ internal sealed partial class MainForm : Form
         var snapshot = CreateSnapshot(out var validationError);
         if (snapshot is null)
         {
+            if (batch) { _batchRefusal = $"資料檢查：{validationError}"; return false; }
             _automationSession?.End(); // a question is never behind a locked mouse (full auto, user 2026-10-12)
             MessageBox.Show(this, validationError, "資料檢查", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
@@ -794,7 +796,7 @@ internal sealed partial class MainForm : Form
             MessageBox.Show(this, "有統一編號，但沒有發票的客戶全名（經濟部查無或未填）。\n\n建議先填寫客戶全名；仍要開始輸入嗎？",
                 "客戶全名", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             return false;
-        if (!ConfirmRestartIfErpBusy(out var abandonFirst)) return false;
+        if (!ConfirmRestartIfErpBusy(out var abandonFirst, batch ? why => _batchRefusal = why : null)) return false;
 
         _lastRunError = null;
         await RunGuardedAsync(async token =>
@@ -843,6 +845,9 @@ internal sealed partial class MainForm : Form
     /// Shared automation envelope: one run at a time, global Esc watcher, status and error
     /// reporting. A cancelled or failed run never presses ERP 取消 or 儲存.
     /// </summary>
+    /// <summary>Why a batch order's input did not start (noted instead of asked).</summary>
+    private string _batchRefusal = string.Empty;
+
     /// <summary>The error a quiet run ended with (a batch order: noted instead of a message box).</summary>
     private Exception? _lastRunError;
 
@@ -897,14 +902,35 @@ internal sealed partial class MainForm : Form
             if (others.Count == 0) return true;
             var names = others.Select(NativeMethods.WindowText).Where(t => t.Trim().Length > 0).Distinct().ToList();
             _log.Info("automation", $"entry refused: erp has {others.Count} other window(s)");
-            MessageBox.Show(this, "ERP 目前有其他視窗開著" + (names.Count > 0 ? $"（{string.Join("、", names)}）" : string.Empty) +
-                    "。\n\n請先關閉這些對話框再開始。", "ERP 視窗", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            Tell("ERP 視窗", "ERP 目前有其他視窗開著" + (names.Count > 0 ? $"（{string.Join("、", names)}）" : string.Empty) +
+                    "。\n\n請先關閉這些對話框再開始。", MessageBoxIcon.Warning);
             return false;
         }
-        MessageBox.Show(this, MultipleCopi08Message, "ERP 視窗", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        Tell("ERP 視窗", MultipleCopi08Message, MessageBoxIcon.Warning);
         _log.Info("automation", $"entry refused: erp state {state}");
         return false;
     }
+
+    /// <summary>
+    /// Before a 全自動, while the person is still there: a document open in ERP is theirs to save or
+    /// abandon (user LOG 2026-12-24: the first order was shipped and then waited on that question).
+    /// </summary>
+    private bool ErpFreeForFullAuto(string title)
+    {
+        RefreshErpState();
+        if (_shownState is not (ErpDocumentState.New or ErpDocumentState.Modify or ErpDocumentState.InputUnconfirmed)) return true;
+        _log.Info("automation", $"full auto refused: erp state {_shownState}");
+        MessageBox.Show(this, $"ERP 目前在「{BusyWord(_shownState)}」狀態，有一張還沒儲存的單據。\n\n請先在 ERP 儲存或放棄這張單、回到檢視，再開始全自動。",
+            title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        return false;
+    }
+
+    private static string BusyWord(ErpDocumentState? state) => state switch
+    {
+        ErpDocumentState.New => "新增",
+        ErpDocumentState.Modify => "修改",
+        _ => "新增或修改"
+    };
 
     private const string MultipleCopi08Message =
         "開著多個銷貨單建立作業（COPI08），但沒有一個在檢視狀態。\n\n請把其中一個儲存或取消後再開始。";
@@ -914,11 +940,22 @@ internal sealed partial class MainForm : Form
     /// starting; on confirmation it first abandons that document (ERP back to 檢視) and then
     /// runs the normal flow from 新增. Returns false when the user declines.
     /// </summary>
-    private bool ConfirmRestartIfErpBusy(out bool abandonFirst)
+    /// <param name="refusal">
+    /// Inside a 全自動: nobody may be there to answer, so nothing is asked and the reason comes back
+    /// here (user LOG 2026-12-22: a run waited 33 minutes on the question).
+    /// </param>
+    private bool ConfirmRestartIfErpBusy(out bool abandonFirst, Action<string>? refusal = null)
     {
         abandonFirst = false;
         RefreshErpState();
         var state = _shownState;
+        if (refusal is not null)
+        {
+            if (state is not (ErpDocumentState.MultipleWindows or ErpDocumentState.New or ErpDocumentState.Modify or ErpDocumentState.InputUnconfirmed)) return true;
+            _log.Warn("automation", $"order not entered, nobody asked: erp state {state}");
+            refusal(state == ErpDocumentState.MultipleWindows ? "開著多個銷貨單建立作業（COPI08），沒有一個在檢視狀態" : $"ERP 正在「{BusyWord(state)}」另一張還沒儲存的單據");
+            return false;
+        }
         // Checked before anything starts (user, 2026-10-13: from the MO店+ preview two COPI08
         // windows ended in an error mid-run), so the preview comes back unchanged.
         if (state == ErpDocumentState.MultipleWindows)
@@ -930,12 +967,7 @@ internal sealed partial class MainForm : Form
         }
         if (state is not (ErpDocumentState.New or ErpDocumentState.Modify or ErpDocumentState.InputUnconfirmed)) return true;
 
-        var what = state switch
-        {
-            ErpDocumentState.New => "新增",
-            ErpDocumentState.Modify => "修改",
-            _ => "新增或修改"
-        };
+        var what = BusyWord(state);
         _automationSession?.End();
         var answer = MessageBox.Show(this,
             $"ERP 目前在「{what}」狀態。\n\n要放棄 ERP 上這張尚未儲存的單據（{what}的內容不會保留），回到檢視後再從新增開始輸入嗎？",
@@ -1225,7 +1257,7 @@ internal sealed partial class MainForm : Form
     {
         const string title = "全自動印單";
         if (Busy) return;
-        if (!ErpWindowReady()) return;
+        if (!ErpWindowReady() || !ErpFreeForFullAuto(title)) return;
         if (MessageBox.Show(this,
                 "全自動印單會依序執行：\n\n" +
                 "1. 蝦皮全自動（安排出貨＋寄件單＋ERP）\n" +
@@ -1254,6 +1286,9 @@ internal sealed partial class MainForm : Form
                 run.Platform = name;
                 SetStatus($"全自動印單：{name}…");
                 _log.Info("all-platforms", $"platform {name}");
+                // The last document's print window is no reason to leave a platform out.
+                for (var i = 0; i < 40 && _automation.SelectCopi08(out _) is var copi && copi != 0 && Win32Automation.FindVisibleProcessPeerWindows(copi).Count > 0; i++)
+                    await Task.Delay(500);
                 try { await step(); }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
@@ -1587,7 +1622,7 @@ internal sealed partial class MainForm : Form
     private async Task RunShopeeBatchAsync(bool resume = false)
     {
         if (Busy) return;
-        if (!ErpWindowReady()) return;
+        if (!ErpWindowReady() || _combined is null && !ErpFreeForFullAuto(ShopeeBatchTitle)) return;
         var missing = new[]
         {
             _settings.ShopeeOrderType.Length == 0 ? "蝦皮銷貨單別" : null,
@@ -1840,9 +1875,22 @@ internal sealed partial class MainForm : Form
     /// safely (a document is still open): the batch stops then (user, 2026-12-07: skip the order
     /// and go on; stop only when ERP itself is stuck).
     /// </summary>
-    private async Task<string?> RecoverErpAfterFailureAsync(CancellationToken token)
+    private async Task<string?> RecoverErpAfterFailureAsync(CancellationToken token, Exception? failure = null)
     {
         var createdNumber = _automation.LastSalesOrderNumber;
+        // F5 given up can still open its document a few seconds later (user LOG 2026-12-22: 2 s; the
+        // next order then found ERP busy): waited for, so that it is this program's and abandoned here.
+        if (failure?.Message == ErpAutomationService.NewDocumentNotOpened)
+        {
+            for (var i = 0; i < 20 && _automation.ProbeStatus().Mode != ErpMode.Input; i++) await Task.Delay(500, token);
+            // Only a new document may be this program's (PROJECT_RULES §1); anything else is left alone.
+            RefreshErpState();
+            if (_automation.ProbeStatus().Mode == ErpMode.Input && _shownState != ErpDocumentState.New)
+            {
+                _lastAbandonError = "ERP 上的單據不是新增狀態，無法確認是本程式建立的";
+                return null;
+            }
+        }
         // Failed before ERP opened a document (no COPI08 at all, or still browsing): nothing to abandon.
         bool NothingOpen()
         {
@@ -1879,6 +1927,7 @@ internal sealed partial class MainForm : Form
     {
         runner.Front();
         ShopeeShotResult? read;
+        string unread;
         using (var dialog = new ShopeeScreenshotForm(_automation.Ocr, mapping, _log, autoStart: true, session: Session, browser: runner.Window))
         {
             // Esc while it waits on the person stops the batch, not just this order (user, 2026-10-26).
@@ -1886,9 +1935,10 @@ internal sealed partial class MainForm : Form
             var ok = dialog.ShowDialog(this) == DialogResult.OK;
             token.ThrowIfCancellationRequested();
             read = ok ? dialog.Result : null;
+            unread = dialog.Problem;
         }
         var NotEntered = order.LabelProblem is null ? "已出貨（寄件單已印），ERP 未輸入：" : "已出貨（寄件單未印），ERP 未輸入：";
-        if (read?.Order is not { } imported) return NotEntered + "訂單頁沒有讀進表單。";
+        if (read?.Order is not { } imported) return NotEntered + (unread.Length > 0 ? unread : "訂單頁沒有讀進表單。");
         if (imported.OrderSn != order.OrderSn)
             return NotEntered + $"訂單頁讀到的訂單編號 {imported.OrderSn} 不是這筆。";
         if (!ShopeeBatchScreens.SameTracking(imported.TrackingNumber, order.Tracking))
@@ -1906,12 +1956,18 @@ internal sealed partial class MainForm : Form
             // ERP input failed: the order is left out of ERP and noted, ERP made ready for the
             // next (user, 2026-12-07: skip the order, do not stop); stopped only when ERP cannot be
             // left safely, or the same reason comes three times in a row.
-            var recovered = await RecoverErpAfterFailureAsync(token);
+            var recovered = await RecoverErpAfterFailureAsync(token, error);
             if (recovered is null)
                 throw new ShopeeBatchStop($"ERP 輸入失敗（{error.Message}），且無法安全放棄這張 ERP 單據（{_lastAbandonError}），請人工處理。", true);
             if (_shopeeFailures.Add(error.Message))
                 throw new ShopeeBatchStop($"連續 {RepeatedFailureLimit} 張 ERP 都因同一原因失敗：{error.Message}", true);
             return NotEntered + error.Message + recovered;
+        }
+        if (!started && _batchRefusal.Length > 0)
+        {
+            if (_shopeeFailures.Add(_batchRefusal))
+                throw new ShopeeBatchStop($"連續 {RepeatedFailureLimit} 張都沒有輸入 ERP：{_batchRefusal}", true);
+            return NotEntered + _batchRefusal;
         }
         if (!started || _lastRunResult is not { } result) throw new ShopeeBatchStop("ERP 輸入沒有完成（請看前一個訊息或本機 LOG）。", true);
         _shopeeFailures.Reset();
@@ -1989,7 +2045,7 @@ internal sealed partial class MainForm : Form
     {
         const string title = "MO店+ 全自動";
         if (Busy) return;
-        if (!ErpWindowReady()) return;
+        if (!ErpWindowReady() || _combined is null && !ErpFreeForFullAuto(title)) return;
         var missing = new[]
         {
             _settings.MoOrderType.Length == 0 ? "MO店+ 銷貨單別" : null,
@@ -2615,7 +2671,13 @@ internal sealed partial class MainForm : Form
                 "資料檢查", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
         }
-        if (!ConfirmRestartIfErpBusy(out var abandonFirst)) return false;
+        var refusal = string.Empty;
+        if (!ConfirmRestartIfErpBusy(out var abandonFirst, _combined is null ? null : why => refusal = why))
+        {
+            if (_combined is null) return false;
+            Collect([new BatchSummarySection($"失敗 {orders.Count} 張：", orders.Select(o => $"{o.OrderSn}：{refusal}，未輸入 ERP").ToList())], null);
+            return true;
+        }
 
         if (_combined is null) _pickList = NewPickList();
         var done = new List<string>();
@@ -2668,7 +2730,7 @@ internal sealed partial class MainForm : Form
                 catch (Exception ex)
                 {
                     _log.Error("import", ex);
-                    var recovered = await RecoverErpAfterFailureAsync(token);
+                    var recovered = await RecoverErpAfterFailureAsync(token, ex);
                     if (recovered is not null)
                     {
                         failed.Add($"{order.OrderSn}：{ex.Message}{recovered}");

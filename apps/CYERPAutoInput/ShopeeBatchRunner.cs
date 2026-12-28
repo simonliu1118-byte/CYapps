@@ -764,8 +764,11 @@ internal sealed partial class ShopeeBatchRunner
             catch (ShopeeBatchStop stop) when (!_token.IsCancellationRequested)
             {
                 _log.Warn("shopee-batch", $"label attempt {attempt + 1} failed: {stop.Message}");
+                // The dialog drawn without its button stays so however long it is read; shut and
+                // opened again it had it at once (user LOG 2026-12-25), so that comes first.
+                var halfDrawn = stop.Message.Contains(NoPrintButton, StringComparison.Ordinal);
                 // Shopee may still be making the label (a 寄件編號 just applied for): longer each time.
-                if (attempt < Retries) await Task.Delay(5000 * (attempt + 1), _token);
+                if (attempt < Retries && !halfDrawn) await Task.Delay(5000 * (attempt + 1), _token);
                 if (!await BackToTrackingDialogAsync())
                 {
                     order.LabelProblem = stop.Message;
@@ -780,7 +783,7 @@ internal sealed partial class ShopeeBatchRunner
                 }
                 // The last try with the dialog shut and opened again (user, 2026-12-14: Shopee's page
                 // may not have drawn it right; × and open it once more).
-                if (attempt == Retries - 1 && !await ReopenTrackingDialogAsync())
+                if ((halfDrawn || attempt == Retries - 1) && !await ReopenTrackingDialogAsync())
                 {
                     order.LabelProblem = stop.Message;
                     await LeaveToOrderPageAsync();
@@ -1863,14 +1866,17 @@ internal sealed partial class ShopeeBatchRunner
     }
 
     /// <summary>「列印寄件單」 sits at the dialog's bottom; when the zoom hides it, the dialog is scrolled.</summary>
+    private const string NoPrintButton = "找不到「列印寄件單」";
+
     private async Task ClickPrintLabelAsync(ShopeeBatchOrder order)
     {
         var clicks = 0;
         for (var attempt = 0; attempt < 8; attempt++)
         {
-            // The page text first; from the third try the screen itself (user, 2026-12-14: a 7-11
-            // dialog with the ibon steps showed 列印寄件單 on screen, the page text never had it).
-            using var screen = await ReadAsync(reuse: attempt == 0, ocr: attempt >= 2);
+            // The page text first, the screen itself only for the last tries: an ordinary dialog
+            // shows the button on the 3rd or 4th page text read, and OCR from the 3rd on cost every
+            // order 10 seconds (user LOGs 2026-12-15～28: 2.4 s became 13 s).
+            using var screen = await ReadAsync(reuse: attempt == 0, ocr: attempt >= 6);
             var title = ShopeeBatchScreens.TrackingDialogTitle(screen.Boxes) ?? throw new ShopeeBatchStop("「查看寄件編號」視窗不見了。", true);
             // Well inside the page, not at its foot (user LOG 2026-11-12～25: a button read at
             // y 1002–1014, by the bottom edge, took no click and the batch waited for the label).
@@ -1889,8 +1895,8 @@ internal sealed partial class ShopeeBatchRunner
             }
             // What the dialog shows when the button is not found (user LOG 2026-12-11／14: a 7-11 order
             // whose dialog has the ibon steps above 列印寄件單; the user's screenshot shows the button).
-            if (attempt is 1 or 7)
-                _log.Info("shopee-batch", $"dialog without 列印寄件單 ({(attempt >= 2 ? "OCR" : "page text")}): " +
+            if (attempt is 5 or 7)
+                _log.Info("shopee-batch", $"dialog without 列印寄件單 ({(attempt >= 6 ? "OCR" : "page text")}): " +
                     string.Join(" | ", screen.Boxes.Where(b => b.Left >= title.Left - 40 && b.Top >= title.Top - 10)
                         .OrderBy(b => b.Top).ThenBy(b => b.Left)
                         .Select(b => $"{ShopeeScreenshot.Compact(b.Text)}@{b.Left},{b.Top}").Where(t => t.Length <= 50).Take(150)));
@@ -1900,7 +1906,7 @@ internal sealed partial class ShopeeBatchRunner
             Wheel(point, -5);
             await Task.Delay(500, _token);
         }
-        throw new ShopeeBatchStop($"訂單 {order.OrderSn} 的「查看寄件編號」視窗裡找不到「列印寄件單」。", true);
+        throw new ShopeeBatchStop($"訂單 {order.OrderSn} 的「查看寄件編號」視窗裡{NoPrintButton}。", true);
     }
 
     /// <summary>The 查看寄件編號 dialog's × (user, 2026-10-12): the only ink right of the title, inside the dialog.</summary>

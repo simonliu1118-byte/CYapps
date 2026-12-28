@@ -42,6 +42,7 @@
     <Compile Include="..\..\CoupangScreens.cs" Link="Linked\CoupangScreens.cs" />
     <Compile Include="..\..\UpdateCheck.cs" Link="Linked\UpdateCheck.cs" />
     <Compile Include="..\..\LogRetention.cs" Link="Linked\LogRetention.cs" />
+    <Compile Include="..\..\ColumnMemory.cs" Link="Linked\ColumnMemory.cs" />
   </ItemGroup>
 
   <ItemGroup>

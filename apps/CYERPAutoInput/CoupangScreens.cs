@@ -44,6 +44,10 @@ internal static class CoupangScreens
     /// A 訂單狀態 card (訂單確認／配送準備／配送指示／正在配送／配送完成, user's screenshots
     /// 2026-10-19): its caption and the count shown large to its right; null when not read.
     /// </summary>
+    /// <summary>Wing's sign-in page (「賣家登入」 with 忘記帳號／忘記密碼).</summary>
+    public static bool IsSignIn(IReadOnlyList<OcrBox> boxes) =>
+        boxes.Any(b => ShopeeScreenshot.Compact(b.Text) == "賣家登入") && boxes.Any(b => ShopeeScreenshot.Compact(b.Text) is "忘記密碼" or "忘記帳號");
+
     public static (OcrBox Label, int Count)? StatusCard(IReadOnlyList<OcrBox> boxes, string name)
     {
         var label = boxes.Where(b => C(b).TrimEnd('?', '？', 'ⓘ') == name).OrderBy(b => b.Top).FirstOrDefault();

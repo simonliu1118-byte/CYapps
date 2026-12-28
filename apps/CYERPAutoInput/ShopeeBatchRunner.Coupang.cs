@@ -103,7 +103,10 @@ internal sealed partial class ShopeeBatchRunner
         {
             // User LOG 2026-11-12: the page stayed half drawn (11 lines) the whole 40 s; it is
             // reloaded once after 25 s and waited for again.
-            static object? Card(Screen s) => CoupangScreens.StatusCard(s.Boxes, "訂單確認") is { } c ? c : null;
+            // Not signed in is said at once (user LOG 2026-12-21: 65 s waited on the sign-in page).
+            static object? Card(Screen s) => CoupangScreens.IsSignIn(s.Boxes)
+                ? throw new ShopeeBatchStop("酷澎 Wing 沒有登入（畫面是賣家登入頁）；請在 Chrome 登入 Wing 後再執行。")
+                : CoupangScreens.StatusCard(s.Boxes, "訂單確認") is { } c ? c : null;
             var (early, earlyCard) = await WaitOrNullAsync(25, Card);
             Screen page;
             object card;
