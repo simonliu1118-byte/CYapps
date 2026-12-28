@@ -23,10 +23,10 @@
 
 - 驗收原機離線後由其他電腦同步帶動查明，以及維修項目的跨機顯示與清除（工作單 §7）。
 - 兩階段驗收通過後由審查者處理 V3.3.0 正式版。
+- Roadmap 原列 V3.3 項目已核對（2026-12-28）：跨機上傳問題、非折讓多機 OrderID 防撞已完成；一般 Work Item viewer 與「同步收斂」由 V3.2／V3.3 設計取代；業務 Audit 查閱經使用者決定不在 CYInvoice 做（見下）。
 
 ## 後續版本候選／保留需求
 
-- **業務 Audit 查閱**（需求待與使用者釐清，不在 V3.3）：補齊 Employee、SUPER_ADMIN transfer 與維運事件的必要摘要，並讓 Audit 區分 CYID 外部 actor 與 Built-in 歷史、不靠員編猜同人；現有 Device pairing／invitation／join／revoke audit 不重做。
 - **V4.0 多公司 Workspace（2026-10-23 使用者定案）**：同一 Workspace 支援多個正式開票統編／公司卡，明確排入 V4.0，不在任何 V3.x 版本實作；V3 只維持單一正式公司＋內建光貿測試環境。
   - 同一 Workspace 管理多個不同統編的正式公司／公司卡，先以共用現有人員與角色為基準；公司憑證、發票、折讓及待辦正確隔離。
   - 評估必要的 Company 識別、資料結構與舊資料相容，不在 V3 預先鋪設多公司架構；V3 單公司 Workspace 升級時自動建立第一個 Company。
@@ -40,6 +40,8 @@
 - **Cloud Employee offline cache 完整性簽章**：未來可評估 server-signed snapshot 或等效完整性保護；沒有實際竄改事件、威脅模型提高或稽核需求時長期擱置。
 
 ## 明確不做
+
+- CYInvoice 內的業務 Audit 查閱畫面：不做（使用者 2026-12-28）。單張發票／折讓的提出者、核准者與時間已在詳情「歷程」顯示；員工帳號異動與超級管理員轉移的稽核屬 CYID，由 CYWEB 頁面查閱（CYID／CYWEB 專案另行處理）。
 
 - 不另建第二套本機財務／稽核資料權威；原 SQLite 歷史與現有 log 診斷保留。
 - 本機備份／還原：不做；CYInvoice 是中介層，官方資料以光貿為準。

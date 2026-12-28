@@ -258,7 +258,7 @@ Cloud：
 | --- | --- | --- |
 | V3.0／V3.1 | CYID／公司卡／災難復原；V3.1 原定的跨機處理目標未達成（手動回報 Work Item 不符需求，已於 V3.2.0 Build 2 移除，正確做法暫排 V3.3）；真人延期驗收獨立追蹤 | 正式 V3.1.0 已發布，未驗的真人項在 POST_RELEASE_ACCEPTANCE |
 | **V3.2** | **完整折讓 A～H**：Local／CYID g0401、離線、g0501、官方同步、歷史／Audit、舊 UI 退役、真雙機驗收 | 依 V3_2_IMPLEMENTATION_PLAN 以 **4 個完整功能／驗收批次** 完成，禁止挪到 3.3 |
-| **V3.3** | 既定「其他未完成項目」：非折讓多機 OrderID、防撞與一般 Work Item／Audit viewer、同步收斂等舊待辦 | 保留原範圍；不把多公司／對外販售等長期選配自動拉成 V3.3 release gate。由 TODO 延續，在 V3.3 啟動時核對具體驗收 |
+| **V3.3** | 既定「其他未完成項目」：非折讓多機 OrderID、防撞與一般 Work Item／Audit viewer、同步收斂等舊待辦 | 2026-12-28 核對：跨機上傳問題與多機 OrderID 撞號已於 WO-3.3.0 完成（V3.2.10 已發行，Cloud 0.9.20／schema 25）；Work Item viewer 與同步收斂已被取代；Audit viewer 不在 CYInvoice 做，員工帳號異動與超管轉移稽核改由 CYID／CYWEB 頁面查閱。V3.3.0 只待雙機實機驗收 |
 | **後續大版本／延期** | 不同統編 Company／跨公司權限、對外相容／商業化與依需增強 | 原本延期或按需決策的目標不取消、不提前 |
 
 以下 Phase A～E 係歷史**概念分類與架構依賴**，包含 V3.0 早期描述；當前具體做事順序請以 V3.2 現行計畫與 TODO 為準，不依這些舊 Phase 名稱拆 PR。
