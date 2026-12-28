@@ -7,6 +7,7 @@ Copyright © 2026 C.C. Liu, Chihyuan Co. All Rights Reserved.
 
 ## 版本狀態
 
+- 工程版 **V3.3.1 Build 1**：酷澎匯入明細修正，未發行。
 - 最新正式版為 **V3.3.0**（2026-12-28 發行），配套 Cloud 0.9.20／schema 25（2026-12-15 已部署）。V3.3 原定範圍已完成：開立結果不明由 Cloud 查明並同號重開、維修問題跨機唯讀顯示、自動訂單編號撞號自動換號、手動「檢查更新」。單機模式由原機處理。詳見 [工作單](docs/work-orders/WO-3.3.0.md)、[正式 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v3.3.0) 與 [待辦](docs/TODO.md)。版本以 `VERSION`／`BUILD` 為準。
 - V3.2.0 移除 V3.1「回報跨機」（V3.1 原定的跨機處理目標未達成，該手動回報不符需求且從未使用）：桌面不再有按鈕與跨機待辦列，雲端 `/v1/work-items/*` 回 410 `WORK_ITEMS_RETIRED`，D1 表不動。**發票作廢已於本版跨機化**（雲端模式：任一台送出、所有電腦可見、任一台處理，與折讓雙向互斥；單機模式維持單機流程），其餘上傳問題的跨機處理已於 V3.3 完成。
 - 原Worker：**Cloud0.9.20／API1／schema與marker25／CYID_ONLY**，2026-12-15 依部署流程完成（暫停折讓 → 套用 migration 0025 → marker `24:25` → 重新開啟折讓），D1 25 筆 migration、最後為 0025，前後檢與外洩掃描通過。見 [MCP交接](docs/V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。

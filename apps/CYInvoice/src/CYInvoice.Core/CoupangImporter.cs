@@ -8,7 +8,8 @@ public sealed class CoupangOrder
     public List<InvoiceItem> Items { get; } = [];
     public long TotalAmount { get; set; }
     internal List<long> BuyerAmounts { get; } = [];
-    internal List<long> SalesAmounts { get; } = [];
+    internal List<long> Shipping { get; } = [];
+    internal List<long> CoupangShares { get; } = [];
 }
 
 public static class CoupangImporter
@@ -17,6 +18,7 @@ public static class CoupangImporter
     [
         "訂單編號", "顯示產品名稱", "數量", "訂購人姓名",
         "應開立予買家之發票金額", "應開立予酷澎之發票金額", "統一編號",
+        "銷售價格", "運費",
     ];
 
     public static IReadOnlyList<CoupangOrder> ParseRows(IReadOnlyList<IReadOnlyList<string>> rows)
@@ -108,32 +110,20 @@ public static class CoupangImporter
                 throw new InvalidDataException($"訂單 {orderId} 的買方資料在不同列不一致");
             }
 
-            // Coupang repeats the whole-order buyer invoice amount on every product row.
-            var saleText = columns.ContainsKey("銷售價格") ? Value(row, columns, "銷售價格") : string.Empty;
-            long salesAmount = -1;
-            if (saleText.Length > 0)
+            // 銷售價格 is already the row total (選項價格 × 數量), not a unit price.
+            var saleAmount = RowAmount(row, columns, "銷售價格", rowIndex);
+            if (saleAmount <= 0)
             {
-                try
-                {
-                    var unitSale = FixedDecimal.Parse(CleanNumber(saleText));
-                    if (unitSale.ScaledValue < 0) throw new FormatException();
-                    salesAmount = FixedDecimal.Multiply(unitSale, quantity).RoundInt64();
-                }
-                catch (Exception error) when (error is FormatException or OverflowException)
-                {
-                    throw new InvalidDataException($"第 {rowIndex + 1} 列銷售價格格式錯誤", error);
-                }
+                throw new InvalidDataException($"第 {rowIndex + 1} 列銷售價格格式錯誤");
             }
             var order = orders[orderIndex];
             order.BuyerAmounts.Add(amount);
-            order.SalesAmounts.Add(salesAmount);
-            order.Items.Add(new InvoiceItem
-            {
-                Description = description,
-                Quantity = double.Parse(quantity.ToString(), System.Globalization.CultureInfo.InvariantCulture),
-                QuantityDecimal = quantity.ToString(),
-                TaxType = "1",
-            });
+            order.Shipping.Add(RowAmount(row, columns, "運費", rowIndex));
+            var coupangShare = Value(row, columns, "應開立予酷澎之發票金額");
+            // N/A before shipment (when orders are normally invoiced); the discount then comes from the other columns.
+            if (coupangShare.Length != 0 && !coupangShare.Equals("N/A", StringComparison.OrdinalIgnoreCase))
+                order.CoupangShares.Add(RowAmount(row, columns, "應開立予酷澎之發票金額", rowIndex));
+            AddItem(order, description, quantity.ToString(), saleAmount);
         }
 
         if (orders.Count == 0)
@@ -142,38 +132,25 @@ public static class CoupangImporter
         }
         foreach (var order in orders)
         {
+            // Coupang repeats the whole-order buyer amount and shipping on every product row.
+            order.TotalAmount = order.BuyerAmounts[0];
+            var shipping = order.Shipping[0];
+            if (order.BuyerAmounts.Any(value => value != order.TotalAmount) || order.Shipping.Any(value => value != shipping))
+            {
+                throw new InvalidDataException($"訂單 {order.OrderId} 各列的買家發票金額或運費不一致，請人工核對");
+            }
+            // 銷售價格合計＋運費－酷澎負擔＝應開立予買家之發票金額
+            var discount = checked(order.Items.Sum(item => item.Amount) + shipping - order.TotalAmount);
+            var shares = order.CoupangShares;
+            if (discount < 0 || shares.Count != 0 && shares.Any(value => value != discount) && shares.Sum() != discount)
+            {
+                throw new InvalidDataException($"訂單 {order.OrderId} 的銷售價格、運費、折扣與買家發票金額對不上，請人工核對");
+            }
+            if (shipping != 0) AddItem(order, "運費", "1", shipping);
+            if (discount != 0) AddItem(order, "折扣", "1", -discount);
             if (order.Items.Count > InvoiceLimits.MaximumItems)
             {
                 throw new InvalidDataException($"訂單 {order.OrderId} 超過 {InvoiceLimits.MaximumItems} 筆商品");
-            }
-            if (order.Items.Count > 1)
-            {
-                var total = order.BuyerAmounts[0];
-                if (order.BuyerAmounts.Any(value => value != total))
-                {
-                    throw new InvalidDataException($"訂單 {order.OrderId} 多品項買家發票金額不一致，請人工核對");
-                }
-                if (order.SalesAmounts.Any(value => value < 0))
-                {
-                    throw new InvalidDataException($"訂單 {order.OrderId} 多品項缺少銷售價格，無法核對明細");
-                }
-                var remainder = total;
-                for (var index = 0; index < order.Items.Count; index++)
-                {
-                    var itemAmount = index == order.Items.Count - 1 ? remainder : order.SalesAmounts[index];
-                    if (itemAmount <= 0 || itemAmount > remainder)
-                    {
-                        throw new InvalidDataException($"訂單 {order.OrderId} 商品金額無法安全對齊買家發票總額");
-                    }
-                    SetItemAmount(order.Items[index], itemAmount);
-                    remainder = checked(remainder - itemAmount);
-                }
-                order.TotalAmount = total;
-            }
-            else
-            {
-                order.TotalAmount = order.BuyerAmounts[0];
-                SetItemAmount(order.Items[0], order.TotalAmount);
             }
             var company = order.BuyerBan.Length != 0;
             var draft = new InvoiceDraft
@@ -198,16 +175,36 @@ public static class CoupangImporter
         return orders;
     }
 
-    private static void SetItemAmount(InvoiceItem item, long amount)
+    private static void AddItem(CoupangOrder order, string description, string quantityText, long amount)
     {
-        var quantity = FixedDecimal.Parse(item.QuantityDecimal);
+        var quantity = FixedDecimal.Parse(quantityText);
         var value = FixedDecimal.FromInt64(amount);
         var unitPrice = FixedDecimal.Divide(value, quantity);
-        item.UnitPrice = unitPrice.RoundInt64();
-        item.UnitPriceDecimal = unitPrice.ToString();
-        item.Amount = amount;
-        item.AmountDecimal = value.ToString();
-        item.AllowSubtotalRounding = FixedDecimal.Multiply(quantity, unitPrice) != value;
+        order.Items.Add(new InvoiceItem
+        {
+            Description = description,
+            Quantity = double.Parse(quantityText, System.Globalization.CultureInfo.InvariantCulture),
+            QuantityDecimal = quantityText,
+            UnitPrice = unitPrice.RoundInt64(),
+            UnitPriceDecimal = unitPrice.ToString(),
+            Amount = amount,
+            AmountDecimal = value.ToString(),
+            AllowSubtotalRounding = FixedDecimal.Multiply(quantity, unitPrice) != value,
+            TaxType = "1",
+        });
+    }
+
+    private static long RowAmount(IReadOnlyList<string> row, IReadOnlyDictionary<string, int> columns, string name, int rowIndex)
+    {
+        try
+        {
+            var amount = ParseInteger(Value(row, columns, name));
+            return amount >= 0 ? amount : throw new FormatException();
+        }
+        catch (Exception error) when (error is FormatException or OverflowException)
+        {
+            throw new InvalidDataException($"第 {rowIndex + 1} 列{name}格式錯誤", error);
+        }
     }
 
     private static Dictionary<string, int> HeaderMap(IReadOnlyList<string> row)

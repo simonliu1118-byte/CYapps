@@ -25,7 +25,7 @@ Workspace：志遠
 
 都沒有排程，啟動 V4.0 時再決定要不要做。
 
-- **酷澎樣本補齊**：未出貨／不同狀態、公司統編訂單、多商品訂單、數量大於 1、折扣／負數調整；取得樣本後補 parser、金額、防重與測試案例。
+- **酷澎公司統編訂單樣本**：其餘樣本（未出貨、多商品、數量大於 1、折扣、運費）已於 2026-12-28 取得並核對，見 V3.3.1。只差有統編的訂單，取得後核對統編與買方名稱欄位。
 - **小型營運摘要**：今日／本月開票張數與金額、待處理工作數、同步異常數。
 - **對外相容／自架**：Cloud API 穩定後撰寫 CYInvoice Self-hosted／Cloud Integration User Manual，定義部署需求、endpoint、schema、Device auth、Employee authorization、錯誤碼、版本、idempotency／reconciliation 語意；不得要求 CY ID 才能完成基本部署。非現役 V3 模式。
 - **私有備份異機回復**：設計建議 age recipient encryption；待核准 recipient／獨立金鑰、備份位置、工具、RPO／RTO／retention 與真正異機 drill（現有 DPAPI 只證明原帳戶／機器本地回復）。人工維運回復：CYWEB／CYID／D1 故障先由各 owner 恢復服務，先保留目前 snapshot／新資料，核對 storage profile 與相容 Worker，遠端 restore 另以具體範圍批准；回復後舊 revoked Token／已用邀請不得倒退復活。設計見 [CLOUD_DISASTER_RECOVERY](CLOUD_DISASTER_RECOVERY.md)。
