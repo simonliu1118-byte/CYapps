@@ -7,8 +7,8 @@ Copyright © 2026 C.C. Liu, Chihyuan Co. All Rights Reserved.
 
 ## 版本狀態
 
-- 最新正式版為 **V3.2.10**（2026-12-16 發行），配套 Cloud 0.9.20／schema 25（2026-12-15 已部署）。雲端模式由 Cloud 查明開票結果，維修問題跨機唯讀顯示。LocalOnly 仍由原機處理。詳見 [工作單](docs/work-orders/WO-3.3.0.md)。以 `VERSION`／`BUILD` 為準。見 [正式 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v3.2.10) 與 [待辦](docs/TODO.md)。
-- V3.2.0 移除 V3.1「回報跨機」（V3.1 原定的跨機處理目標未達成，該手動回報不符需求且從未使用）：桌面不再有按鈕與跨機待辦列，雲端 `/v1/work-items/*` 回 410 `WORK_ITEMS_RETIRED`，D1 表不動。**發票作廢已於本版跨機化**（雲端模式：任一台送出、所有電腦可見、任一台處理，與折讓雙向互斥；單機模式維持單機流程），其餘光貿同步衍生問題等類別排 V3.3（見 [待辦](docs/TODO.md)）。
+- 最新正式版為 **V3.3.0**（2026-12-28 發行），配套 Cloud 0.9.20／schema 25（2026-12-15 已部署）。V3.3 原定範圍已完成：開立結果不明由 Cloud 查明並同號重開、維修問題跨機唯讀顯示、自動訂單編號撞號自動換號、手動「檢查更新」。單機模式由原機處理。詳見 [工作單](docs/work-orders/WO-3.3.0.md)、[正式 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v3.3.0) 與 [待辦](docs/TODO.md)。版本以 `VERSION`／`BUILD` 為準。
+- V3.2.0 移除 V3.1「回報跨機」（V3.1 原定的跨機處理目標未達成，該手動回報不符需求且從未使用）：桌面不再有按鈕與跨機待辦列，雲端 `/v1/work-items/*` 回 410 `WORK_ITEMS_RETIRED`，D1 表不動。**發票作廢已於本版跨機化**（雲端模式：任一台送出、所有電腦可見、任一台處理，與折讓雙向互斥；單機模式維持單機流程），其餘上傳問題的跨機處理已於 V3.3 完成。
 - 原Worker：**Cloud0.9.20／API1／schema與marker25／CYID_ONLY**，2026-12-15 依部署流程完成（暫停折讓 → 套用 migration 0025 → marker `24:25` → 重新開啟折讓），D1 25 筆 migration、最後為 0025，前後檢與外洩掃描通過。見 [MCP交接](docs/V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。
 - 正式 Release：[CYInvoice 最新版下載頁](https://github.com/simonliu1118-byte/CYapps/releases/latest)；V3.1.49 起內建自動更新；仍在 V3.1.48 以前的安裝須先手動下載一次。
 - 跨機未結案折讓沿既有 60 秒同步。開啟待辦／處理中或手動重新整理也會同步一次。雙 Windows 與本機模式真人驗收依現行計畫追蹤。V3.2.0 另含系統退回待管理員確認、本機模式同步修正，見 [CHANGELOG](CHANGELOG.md)。
@@ -25,7 +25,7 @@ Copyright © 2026 C.C. Liu, Chihyuan Co. All Rights Reserved.
 - 酷澎 DeliveryList 匯入。
 - 鼎新 SMART ERP 銷貨單 `.xlsx` 匯入。
 - 一般消費者固定含稅；公司統編可切換含稅／未稅。
-- 固定精度金額計算、防重複開票、結果不明禁止盲目重送。
+- 固定精度金額計算、防重複開票；結果不明先向光貿查明，查無且滿 120 秒才以同一訂單編號重送。
 - 測試環境使用 CYInvoice 專用 OrderID namespace，並依測試隱私規則去識別化。
 
 ### CYERPAutoInput 本機呼叫介面
@@ -50,7 +50,7 @@ Copyright © 2026 C.C. Liu, Chihyuan Co. All Rights Reserved.
 - 程式啟動、每 5 分鐘與手動重新整理共用最近 3 天同步核心。
 - 每日本機日第一次自動同步會額外校對目前兩月發票期別及上一期。
 - 雙擊任一發票前一律重新執行 `invoice_query`，不以舊 Cache 冒充最新資料。
-- 正式環境本機發票 Cache 保留目前及上一個兩月期別；測試環境保留當日。
+- 正式環境本機發票 Cache 保留目前及上一個兩月期別；測試環境保留今天與前兩天。
 
 ### 員工與權限
 
@@ -107,10 +107,10 @@ V2.6.11 將正常等待拆到「處理中」；「上傳問題」仍以單一表
 - 本版提供 Local／CYID Cloud；正式 role 為 SUPER_ADMIN / ADMIN / USER。歷史 Built-in／Self-hosted 原版本保留，新版不以舊帳號降級放行。
 - Online 權限操作取最新中央 authority；只有真正傳輸斷線／timeout 使用最後可信 protected offline cache。
 - 裝置管理支援 inventory／revoke，保留歷史與最後一台 active Device 防護；Cloud → Local 使用雙重確認及 crash-safe 本機重置。
-- 本版（V3.2.10）配套後端為 **Cloud0.9.20／API1／schema25**（已部署）；實際D1 migration與平台版本由原部署owner核對，健康檢查不再回報自填APP_ENV。詳見 [維護交接](docs/V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。
+- 本版（V3.3.0）配套後端為 **Cloud0.9.20／API1／schema25**（已部署）；實際D1 migration與平台版本由原部署owner核對，健康檢查不再回報自填APP_ENV。詳見 [維護交接](docs/V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。
 - 單一正式公司卡由CYInvoice超管管理；授權裝置沿原登入／重連／選卡／批次作業前版本檢查同步，憑證在雲端加密、本機DPAPI保存，不新增定期輪詢。
 - CYWEB 超管可重新驗證後簽發短效裝置復原邀請；新裝置接管原公司成功時，才撤銷所有其他舊裝置。Pending Token／scope 與遺失回覆讀回機制避免盲目重簽或重建裝置身分。
-- 本版採隔離／虛擬機軟體驗收，未將真實寄信或實際異機還原標為通過。跨機 Work Item／審核、正式折讓 API 與後續項目留待 3.1／3.2／3.3；不合併 PR #440。完整內容與限制見 [V3.0.0 發行摘要](release-notes/V3.0.0.txt)。
+- 本版採隔離／虛擬機軟體驗收，未將真實寄信或實際異機還原標為通過。正式折讓 API 與跨機處理已於 V3.2／V3.3 完成。完整內容與限制見 [V3.0.0 發行摘要](release-notes/V3.0.0.txt)。
 
 ### 問題診斷
 
@@ -185,14 +185,15 @@ apps/CYInvoice/
 
 ## 文件
 
-- [現行 V3.1 原始碼交接](docs/V3_1_HANDOFF.md)
+- [V3.3.0 工作單與審查紀錄](docs/work-orders/WO-3.3.0.md)
+- [V3.1 交接（歷史）](docs/V3_1_HANDOFF.md)
 - [Cloud 工程狀態](docs/CLOUD_ARCHITECTURE_STATUS.md)
 - [CY ID 整合差異](docs/CY_ID_INTEGRATION.md)
 - [功能基準](docs/REQUIREMENTS.md)
 - [CYInvoice 永久規則](PROJECT_RULES.md)
-- [待辦與後續規劃](docs/TODO.md)
+- [V4.0 後續規劃](docs/TODO.md)
+- [發行後待驗收](docs/POST_RELEASE_ACCEPTANCE.md)
 - [CYID 整合現況與歷史接入交接](docs/CY_ID_INTEGRATION.md)
-- [雲端版上線需求盤點](docs/CLOUD_ROADMAP.md)
 - [RC／實機測試](docs/RC_TEST.md)
 - [本機資料格式與安全規則](docs/DATA_FORMAT.md)
 - [V2 遷移紀錄](docs/MIGRATION_HISTORY.md)

@@ -1,9 +1,8 @@
 # CYInvoice 本機資料格式
 
-本文件記錄C#／WinForms本機資料格式與相容演進，更新2026-11-05。永久規則以PROJECT_RULES.md及根三層治理為準；本機SQLite schema_version=1與遠端D1 schema23是不同版本序列，不能互換。
+本文件記錄C#／WinForms本機資料格式與相容演進，更新2026-12-28。永久規則以PROJECT_RULES.md及根三層治理為準；本機SQLite schema_version=1與遠端D1 schema25是不同版本序列，不能互換。
 
-- 目前工程基準：**V3.1.46／BUILD0**。
-- 正式Release：**V3.1.0**；工程版與正式包分開。
+- 現行正式版 **V3.3.0**；版本狀態以 [README](../README.md#版本狀態) 為準。
 - 主要本機資料庫：`Data/CYInvoice.db`。
 - 安全設定：`Data/settings.json`。
 - 舊 `invoices.json`／`buyer_names.json` 只作首次 SQLite 遷移來源與保留備份，不再是主要寫入資料。
@@ -156,7 +155,7 @@ MO店+ 密碼不是首次設定必要條件；未設定時程式仍可啟動，�
 
 ## 6. V2.5／V2.6 作業 metadata
 
-目前人工流程使用 `invoices.extra_json` 保存少量本機狀態；光貿官方資料仍是最終權威來源。
+本節為 V2.5／V2.6 人工流程的欄位說明，供舊資料相容參考；現行折讓與作廢已走光貿 API。`invoices.extra_json` 另以 `pending_f0401` 保存結果不明的原開立請求，結案時移除。當時使用 `invoices.extra_json` 保存少量本機狀態；光貿官方資料仍是最終權威來源。
 
 ### 發票作廢
 
@@ -186,7 +185,7 @@ MO店+ 密碼不是首次設定必要條件；未設定時程式仍可啟動，�
 
 - `allowance_void_manual_review`
 
-目前折讓作廢不呼叫 `/json/g0501`；管理員在光貿網站人工操作後，本機只負責完成／取消該待辦。若待辦已超過本機保留兩期，也納入既有「管理員結案」規則：只清除本機追蹤狀態並解除待辦，不代表光貿已完成折讓作廢。
+V2.6 時期折讓作廢不呼叫 `/json/g0501`（V3.2 起已正式呼叫）；管理員在光貿網站人工操作後，本機只負責完成／取消該待辦。若待辦已超過本機保留兩期，也納入既有「管理員結案」規則：只清除本機追蹤狀態並解除待辦，不代表光貿已完成折讓作廢。
 
 ## 7. 官方折讓資料
 
@@ -241,7 +240,7 @@ V2.6.11 UI 以 InvoiceWorkQueue 唯讀投影分為「上傳問題／處理中」
 - 手動重新整理有 30 秒冷卻；同步重疊不排隊。
 - 每日本機日第一次正式環境同步校對目前兩月發票期別＋上一期。
 - 雙擊任一發票開詳細資訊前，一律再 `invoice_query`。
-- 正式環境發票 Cache 保留目前及上一期；測試環境保留當日。
+- 正式環境發票 Cache 保留目前及上一期；測試環境保留今天與前兩天。
 - 無法判定日期者不得靠猜測刪除。
 - 員工資料不屬於發票 retention。
 - 未完成且仍在追蹤的發票作廢、折讓、折讓作廢人工待辦／pending 不得被一般 retention 直接清除。
@@ -280,10 +279,10 @@ Cloud→Local destructive reset 的既有完整 Data replacement 也移除 CYID 
 
 ServiceConnectionState 僅為當次執行記憶體狀態；不新增持久化檔案、資料庫 schema、Token 或 Workspace 身分。光貿／雲端可用性不是 Employee 授權。已知 Device／綁定拒絕會由現行 stores 清身分快取；雙斷線不清發票、settings、pending 或 PDF。正式業務未知結果資料語意不變；恢復不 replay。連線矩陣及既有降級條件以 CY_ID_INTEGRATION §14.2 描述為準。
 
-## V3.1.46 現行資料owner與部署診斷
+## 現行資料owner與部署診斷
 
 - Local資料格式以 `SqliteBootstrapper.cs`、`SettingsModels.cs`、`InvoiceStore`、`IssueStore`及`sync_state`的現行實作為準；新增功能沿原owner與additive欄位，不另建第二套狀態庫。
-- Cloud折讓申請／Grant／Ledger／Claim／Audit在原業務D1，schema23包含加密取消退回決定與既有事件游標索引。原migration不可重寫；完整欄位見 `cloud/migrations/`，維護完成紀錄見 [MCP交接](V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。本機投影只供顯示，不取代Cloud授權或官方結果。
+- Cloud折讓申請／Grant／Ledger／Claim／Audit在原業務D1；schema 24 加入系統退回確認與發票作廢申請，schema 25 加入結果不明請求（加密、結案清除）與跨機維修清單。原migration不可重寫；完整欄位見 `cloud/migrations/`，維護完成紀錄見 [MCP交接](V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。本機投影只供顯示，不取代Cloud授權或官方結果。
 - `CloudHealthResult`讀取可選的platform deployment.versionId／createdAt，不再消費APP_ENV環境標籤。缺少metadata與網路／storage錯誤仍沿原相容性owner處理；查詢量不增加。
 - 問題日誌位於程式根目錄log，沿原IssueDiagnosticLog。真實帳密、Token、金鑰、姓名、買受人、商品、金額、原始請求／回覆與執行資料不進Public repository。
 - 本文件較舊V2.x欄位／Cache段落說明首次引入與舊資料相容；目前折讓流程與環境／公司卡行為只在 [唯一計畫](V3_2_IMPLEMENTATION_PLAN.md) 維護。

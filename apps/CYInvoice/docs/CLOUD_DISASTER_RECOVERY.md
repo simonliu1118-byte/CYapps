@@ -1,8 +1,8 @@
 # CYInvoice V3 多機協同與 CYWEB 裝置復原設計
 
-更新日期：2026-11-05（Asia/Taipei）。
+更新日期：2026-12-28（Asia/Taipei）。
 
-工程V3.1.46／BUILD0、原Worker Cloud0.9.14／API1／schema與marker23／CYID_ONLY；固定部署Source `fb381f5140f92e240f1c405f5ad38ad5a3a5efc9`。2026-11-05本機MCP完整前後查核、平台版本與線上程式SHA核對通過，原production CYID、業務資料及旗標保留。正式Release仍V3.1.0；本次沒有新Release或桌面安裝覆寫。 本文件保留裝置復原與可攜備份的設計／案例；本次只做程式更新，未簽發／兌換復原碼、撤銷裝置或遠端還原。真人災復與異機金鑰驗收仍按唯一延期清單追蹤。
+現行正式版為 V3.3.0，搭配 Cloud 0.9.20／schema 25；版本與部署狀態以 [README「版本狀態」](../README.md#版本狀態) 為準。 本文件保留裝置復原與可攜備份的設計／案例；尚未實際簽發／兌換復原碼、撤銷裝置或遠端還原。真人災復與異機金鑰驗收仍按唯一延期清單追蹤。
 
 **歷史：2026-10-18 V3.0狀態**：Windows V3.0.0 Build 0 已正式發布；使用者確認 3.0 原 Cloudflare 安全升級已由本機 MCP 完成，這一輪未從本機 MCP 重新 readback，**不得依本文重跑 0014／0015／CYID_ONLY 退役**。CYWEB #192 復原 Source 已合併，私有 Binding 的實際可用性尚未在本輪查驗；真 Email／雙 Windows／DR-01～13 尚待實測。3.1 只做非折讓跨機 Work Item，3.2 才做折讓，其餘在 3.3。現行待辦以 [TODO.md](TODO.md) 最新章節、3.1 工程以 [V3_1_HANDOFF.md](V3_1_HANDOFF.md)、延期真人驗收以 [POST_RELEASE_ACCEPTANCE.md](POST_RELEASE_ACCEPTANCE.md) 為準，RC_TEST僅列案例。
 

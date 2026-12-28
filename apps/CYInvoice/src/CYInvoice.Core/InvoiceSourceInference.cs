@@ -4,9 +4,6 @@ namespace CYInvoice.Core.Invoicing;
 
 public static class InvoiceSourceInference
 {
-    public const string SyncTag = "同步";
-    public const string UpdateTag = "更新";
-
     public static string FromOrderId(string orderId)
     {
         var value = StripLegacyRetrySuffix(orderId.Trim());
@@ -20,18 +17,6 @@ public static class InvoiceSourceInference
     {
         var source = record.Source.Trim();
         return source.Length == 0 ? FromOrderId(record.OrderId) : source;
-    }
-
-    public static string DisplayTag(InvoiceRecord record)
-    {
-        if (string.Equals(record.RecordOrigin, RecordOrigins.Sync, StringComparison.Ordinal))
-            return SyncTag;
-
-        var currentSource = Display(record);
-        var originalSource = FromOrderId(record.OriginalOrderId);
-        return string.Equals(currentSource, originalSource, StringComparison.Ordinal)
-            ? string.Empty
-            : UpdateTag;
     }
 
     private static bool IsDatedSequence(string value)

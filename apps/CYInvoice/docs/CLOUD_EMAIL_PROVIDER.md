@@ -35,7 +35,7 @@ CYInvoice裝置配對／邀請／復原的郵件沿原consumer owner；中央Emp
 - `BREVO_API_KEY`：Cloudflare Worker Secret。
 - `EMAIL_FROM`：已驗證 Sender；實際 Email 不寫入 Public repository。
 
-Employee Email／forgot-password／SUPER_ADMIN transfer 的端到端寄信與有效期／重寄仍需實機驗收，見 TODO.md；不得將 bootstrap 的寄達證據當作所有 OTP scope 已驗收。曾觀察到約 7 分鐘延遲，Worker 無刻意延後排程；必要時可做不含 Email／OTP／Token 的 provider timing telemetry。
+Employee Email／forgot-password／SUPER_ADMIN transfer 的端到端寄信與有效期／重寄仍需實機驗收，見 [發行後待驗收](POST_RELEASE_ACCEPTANCE.md)；不得將 bootstrap 的寄達證據當作所有 OTP scope 已驗收。曾觀察到約 7 分鐘延遲，Worker 無刻意延後排程；必要時可做不含 Email／OTP／Token 的 provider timing telemetry。
 
 ## 未來切回 Resend 的條件
 

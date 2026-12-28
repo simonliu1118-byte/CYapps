@@ -1,4 +1,3 @@
-using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using CYInvoice.Core;
@@ -44,7 +43,6 @@ internal sealed class RecordsControl : UserControl
     private readonly System.Windows.Forms.Timer refreshCooldownTimer = new() { Interval = 500 };
     private readonly List<InvoiceRecord> visible = [];
     private readonly Dictionary<string, string> sellerCompanyNames = new(StringComparer.Ordinal);
-    private readonly Font sourceTagFont;
     private RecordSortMode sortMode = RecordSortMode.TimeDescending;
     private bool fillingRows;
     private bool selectionClearQueued;
@@ -68,7 +66,6 @@ internal sealed class RecordsControl : UserControl
         this.syncCoordinator = syncCoordinator ?? throw new ArgumentNullException(nameof(syncCoordinator));
         detailRefreshService = new InvoiceDetailRefreshService(repository);
         this.shutdownToken = shutdownToken;
-        sourceTagFont = new Font(Records.Font.FontFamily, 7.5F, FontStyle.Bold);
         Dock = DockStyle.Fill;
         BackColor = Color.White;
         Padding = new Padding(18);
@@ -84,7 +81,7 @@ internal sealed class RecordsControl : UserControl
 
     private void BuildLayout()
     {
-        source.Items.AddRange(["全部", "光貿同步", InvoiceSources.Manual, InvoiceSources.Mo, InvoiceSources.Coupang, InvoiceSources.Digiwin]);
+        source.Items.AddRange(["全部", InvoiceSources.Manual, InvoiceSources.Mo, InvoiceSources.Coupang, InvoiceSources.Digiwin]);
         state.Items.AddRange(["全部", InvoiceStates.Opened, InvoiceStates.OpenedWaitingVoid, InvoiceStates.Unknown, InvoiceStates.Changing, InvoiceStates.Voided]);
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 144));
@@ -259,14 +256,8 @@ internal sealed class RecordsControl : UserControl
         if (dateTo.Checked && (date is null || date.Value.Date > dateTo.Value.Date)) return false;
         if (!Contains(record.InvoiceNumber, invoiceNumber.Text) || !Contains(record.OrderId, orderId.Text) ||
             !Contains(record.BuyerName, buyerName.Text) || !Contains(record.BuyerIdentifier, buyerBan.Text)) return false;
-        if (source.SelectedIndex > 0)
-        {
-            if (source.Text == "光貿同步")
-            {
-                if (!string.Equals(record.RecordOrigin, RecordOrigins.Sync, StringComparison.Ordinal)) return false;
-            }
-            else if (!string.Equals(InvoiceSourceInference.Display(record), source.Text, StringComparison.Ordinal)) return false;
-        }
+        if (source.SelectedIndex > 0 &&
+            !string.Equals(InvoiceSourceInference.Display(record), source.Text, StringComparison.Ordinal)) return false;
         return state.SelectedIndex <= 0 || record.InvoiceState == state.Text;
     }
 
@@ -595,11 +586,9 @@ internal sealed class RecordsControl : UserControl
         using (var brush = new SolidBrush(eventArgs.SubItem.BackColor))
             eventArgs.Graphics.FillRectangle(brush, eventArgs.Bounds);
 
-        if (eventArgs.Item.Tag is InvoiceRecord record && eventArgs.ColumnIndex == 2)
-            DrawSourceSubItem(eventArgs, record);
-        else if (eventArgs.Item.Tag is InvoiceRecord stateRecord &&
-                 eventArgs.ColumnIndex == 8 &&
-                 stateRecord.InvoiceState == InvoiceStates.Voided)
+        if (eventArgs.Item.Tag is InvoiceRecord stateRecord &&
+            eventArgs.ColumnIndex == 8 &&
+            stateRecord.InvoiceState == InvoiceStates.Voided)
             DrawVoidedStatusSubItem(eventArgs);
         else
             DrawRegularSubItem(eventArgs);
@@ -647,64 +636,6 @@ internal sealed class RecordsControl : UserControl
         var textBounds = new Rectangle(iconRect.Right + 5, bounds.Top, Math.Max(1, bounds.Right - iconRect.Right - 5), bounds.Height);
         TextRenderer.DrawText(eventArgs.Graphics, "已作廢", Records.Font, textBounds, SystemColors.ControlText,
             TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.Left);
-    }
-
-    private void DrawSourceSubItem(DrawListViewSubItemEventArgs eventArgs, InvoiceRecord record)
-    {
-        var bounds = Rectangle.Inflate(eventArgs.Bounds, -5, 0);
-        var text = eventArgs.SubItem!.Text;
-        var tag = InvoiceSourceInference.DisplayTag(record);
-        var textFont = eventArgs.SubItem.Font ?? Records.Font;
-        var textFlags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.Left;
-        if (tag.Length == 0)
-        {
-            TextRenderer.DrawText(eventArgs.Graphics, text, textFont, bounds, eventArgs.SubItem.ForeColor, textFlags);
-            return;
-        }
-
-        var tagTextSize = TextRenderer.MeasureText(eventArgs.Graphics, tag, sourceTagFont,
-            new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
-        var tagWidth = tagTextSize.Width + 12;
-        var sourceAvailable = Math.Max(24, bounds.Width - tagWidth - 6);
-        var sourceBounds = new Rectangle(bounds.Left, bounds.Top, sourceAvailable, bounds.Height);
-        TextRenderer.DrawText(eventArgs.Graphics, text, textFont, sourceBounds, eventArgs.SubItem.ForeColor, textFlags);
-
-        var tagHeight = Math.Min(18, Math.Max(15, bounds.Height - 4));
-        var tagRect = new Rectangle(bounds.Right - tagWidth, bounds.Top + (bounds.Height - tagHeight) / 2, tagWidth, tagHeight);
-        var isVoided = record.InvoiceState == InvoiceStates.Voided;
-        var isUpdate = string.Equals(tag, InvoiceSourceInference.UpdateTag, StringComparison.Ordinal);
-        var background = isVoided
-            ? Color.FromArgb(238, 238, 238)
-            : isUpdate ? Color.FromArgb(255, 246, 207) : Color.FromArgb(231, 240, 255);
-        var border = isVoided
-            ? Color.FromArgb(170, 170, 170)
-            : isUpdate ? Color.FromArgb(239, 184, 42) : Color.FromArgb(116, 155, 231);
-        var foreground = isVoided
-            ? Color.DimGray
-            : isUpdate ? Color.FromArgb(143, 91, 0) : Color.FromArgb(42, 88, 181);
-
-        var oldSmoothing = eventArgs.Graphics.SmoothingMode;
-        eventArgs.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        using (var path = RoundedRectangle(tagRect, 4))
-        {
-            using (var brush = new SolidBrush(background)) eventArgs.Graphics.FillPath(brush, path);
-            using (var pen = new Pen(border)) eventArgs.Graphics.DrawPath(pen, path);
-        }
-        eventArgs.Graphics.SmoothingMode = oldSmoothing;
-        TextRenderer.DrawText(eventArgs.Graphics, tag, sourceTagFont, tagRect, foreground,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
-    }
-
-    private static GraphicsPath RoundedRectangle(Rectangle bounds, int radius)
-    {
-        var diameter = radius * 2;
-        var path = new GraphicsPath();
-        path.AddArc(bounds.Left, bounds.Top, diameter, diameter, 180, 90);
-        path.AddArc(bounds.Right - diameter - 1, bounds.Top, diameter, diameter, 270, 90);
-        path.AddArc(bounds.Right - diameter - 1, bounds.Bottom - diameter - 1, diameter, diameter, 0, 90);
-        path.AddArc(bounds.Left, bounds.Bottom - diameter - 1, diameter, diameter, 90, 90);
-        path.CloseFigure();
-        return path;
     }
 
     private void ChangeSort(int column)
@@ -896,7 +827,6 @@ internal sealed class RecordsControl : UserControl
             copyFeedbackTimer.Dispose();
             refreshCooldownTimer.Dispose();
             copyHint.Font.Dispose();
-            sourceTagFont.Dispose();
         }
         base.Dispose(disposing);
     }
