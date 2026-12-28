@@ -249,6 +249,10 @@ internal static class NativeMethods
     [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode)]
     private static extern nint SendMessageTimeout(nint hWnd, uint msg, nint wParam, StringBuilder lParam, uint flags, uint timeoutMs, out nint result);
 
+    /// <summary>Whether the window's program answers now (not busy: a key sent would be taken at once, not queued).</summary>
+    internal static bool Answers(nint hwnd, uint timeoutMs = 200) =>
+        SendMessageTimeout(hwnd, 0 /* WM_NULL */, 0, 0, SMTO_ABORTIFHUNG, timeoutMs, out _) != 0;
+
     // GetWindowText does not return an edit control's content when the control
     // belongs to another process; WM_GETTEXT does. The timeout keeps CY responsive
     // if ERP is busy. Returns null when ERP did not answer in time.

@@ -33,6 +33,21 @@ internal sealed class ShopeeScreenshotForm : Form
 
     public ShopeeShotResult? Result { get; private set; }
 
+    /// <summary>Why the batch's order was not brought back (the batch notes it and goes on).</summary>
+    public string Problem { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// A message; inside 蝦皮全自動 nobody may be there to answer it (user LOG 2026-12-22: 33 minutes
+    /// waited on a question), so there the form closes with <see cref="Problem"/> instead.
+    /// </summary>
+    private void Say(string text, string title, MessageBoxButtons buttons, MessageBoxIcon icon)
+    {
+        if (_browser == 0) { MessageBox.Show(this, text, title, buttons, icon); return; }
+        Problem = text.Split("\n\n請")[0].Replace("\n\n", "\n").Trim();
+        _log.Warn("shopee-shot", $"batch order not brought back: {Problem.Replace('\n', ' ')}");
+        DialogResult = DialogResult.Cancel;
+    }
+
     /// <param name="autoStart">Shopee full auto (user, 2026-10-11): start the page scan on opening, without 開始.</param>
     /// <param name="session">Shopee full auto: keeps the mouse locked from the scan on (user, 2026-10-12).</param>
     /// <param name="browser">蝦皮全自動 (batch): its own Chrome window, instead of looking for one.</param>
@@ -212,7 +227,7 @@ internal sealed class ShopeeScreenshotForm : Form
         var browser = _browser != 0 ? _browser : ShopeePageScanner.FindBrowser();
         if (browser == 0)
         {
-            MessageBox.Show(this, "找不到開著蝦皮訂單頁的瀏覽器視窗。\n請先在瀏覽器開好訂單明細頁，再按「自動擷取」；也可以用「框選截圖」或 Ctrl+V 貼上。",
+            Say("找不到開著蝦皮訂單頁的瀏覽器視窗。\n請先在瀏覽器開好訂單明細頁，再按「自動擷取」；也可以用「框選截圖」或 Ctrl+V 貼上。",
                 Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
@@ -270,7 +285,7 @@ internal sealed class ShopeeScreenshotForm : Form
         {
             _log.Error("page-scan", ex);
             _session?.End();
-            MessageBox.Show(this, $"自動擷取失敗：{ex.Message}\n可以改用「框選截圖」或 Ctrl+V 貼上。", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            Say($"自動擷取失敗：{ex.Message}\n可以改用「框選截圖」或 Ctrl+V 貼上。", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally
         {
@@ -280,6 +295,7 @@ internal sealed class ShopeeScreenshotForm : Form
         if (stopped && !IsDisposed)
         {
             HideProgress();
+            if (_browser != 0) { DialogResult = DialogResult.Cancel; return; } // the batch ends itself
             MessageBox.Show(this, "已停止自動擷取。可以按「開始」重來，或用「框選截圖」補上缺的部分後按「帶入表單」。", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
@@ -292,10 +308,11 @@ internal sealed class ShopeeScreenshotForm : Form
         HideProgress();
         if (result.Cancelled) _session?.End(AutomationOutcome.Cancelled);
         else if (result.Problems.Count > 0) _session?.End();
-        if (result.Cancelled)
+        if (result.Cancelled && _browser != 0) DialogResult = DialogResult.Cancel; // the batch ends itself
+        else if (result.Cancelled)
             MessageBox.Show(this, "已停止自動擷取。可以按「開始」重來，或用「框選截圖」補上缺的部分後按「帶入表單」。", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
         else if (result.Problems.Count > 0)
-            MessageBox.Show(this, "自動擷取沒有完整讀到：\n\n" + string.Join("\n", result.Problems.Select(p => "・" + p)) +
+            Say("自動擷取沒有完整讀到：\n\n" + string.Join("\n", result.Problems.Select(p => "・" + p)) +
                 "\n\n請用「框選截圖」補上缺的部分（不要的圖按紅色 × 移除），完成後按「帶入表單」。", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         else
             // A clean scan is judged and brought back at once (user, 2026-10-11).
@@ -564,7 +581,7 @@ internal sealed class ShopeeScreenshotForm : Form
             _session?.End();
             if (automatic) missingParts.Add("（自動擷取的圖有問題，請用「框選截圖」補上，完成後按「帶入表單」）");
             var unknown = _shots.Count(s => s.Kind == ShopeeShotKind.Unknown);
-            MessageBox.Show(this,
+            Say(
                 "一張蝦皮訂單需要訂單資訊、商品明細、買家實付金額三種截圖，目前缺少：\n\n" +
                 string.Join("\n", missingParts.Select(p => "・" + p)) +
                 (unknown > 0 ? $"\n\n另有 {unknown} 張無法判斷種類，請確認截圖範圍（可按右上角「說明」）。" : string.Empty),
@@ -592,14 +609,14 @@ internal sealed class ShopeeScreenshotForm : Form
         if (result.Order is null)
         {
             _session?.End();
-            MessageBox.Show(this, "無法組成訂單：\n\n" + string.Join("\n", result.Problems.Select(p => "・" + p)), Text,
+            Say("無法組成訂單：\n\n" + string.Join("\n", result.Problems.Select(p => "・" + p)), Text,
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
         if (automatic && result.Problems.Count > 0)
         {
             _session?.End();
-            MessageBox.Show(this, "自動判讀發現問題，已暫停：\n\n" + string.Join("\n", result.Problems.Select(p => "・" + p)) +
+            Say("自動判讀發現問題，已暫停：\n\n" + string.Join("\n", result.Problems.Select(p => "・" + p)) +
                 "\n\n請核對截圖：有問題的圖按紅色 × 移除，用「框選截圖」補上，完成後按「帶入表單」。", Text,
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;

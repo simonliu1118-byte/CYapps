@@ -303,8 +303,9 @@ internal sealed partial class MainForm
     /// Nobody is typing into ERP or driving Chrome, and no run holds the mouse: a paper prompt may
     /// come now (it gives the mouse back, a person loads paper). Between a run's steps the session
     /// stays on, so the prompt never cuts a run in two.
+    /// 全自動印單 prompts at its own end only, never between two platforms.
     /// </summary>
-    private bool PaperMayPrompt => _paperHold == 0 && _automationCts is null && !_shopeeBatchRunning && _automationSession?.Active != true;
+    private bool PaperMayPrompt => _combined is null && _paperHold == 0 && _automationCts is null && !_shopeeBatchRunning && _automationSession?.Active != true;
 
     private async Task PaperTickAsync()
     {
@@ -314,7 +315,8 @@ internal sealed partial class MainForm
         {
             if (DateTime.Now >= _paperNextAsk && _paperJobs.Any(j => j.Pdf is null)) await AskPaperPdfsAsync();
             // During a 全自動 the ready ones wait in the 紙本發票待列印 box (user, 2026-10-27).
-            if (BatchRunning && _paperJobs.Any(j => j.Pdf is not null)) ShowPaperPanel();
+            // 全自動印單 prints them at its end with the other A4 documents (user, 2026-12-07).
+            if (BatchRunning && _combined is null && _paperJobs.Any(j => j.Pdf is not null)) ShowPaperPanel();
             else HidePaperPanel();
             if (PaperMayPrompt) await PrintReadyPaperAsync(null);
             if (PaperMayPrompt && _paperNotes.Count > 0 && _paperJobs.Count == 0)
@@ -679,7 +681,7 @@ internal sealed partial class MainForm
     {
         const string title = "酷澎全自動";
         if (Busy) return;
-        if (!ErpWindowReady()) return;
+        if (!ErpWindowReady() || !ErpFreeForFullAuto(title)) return;
         var missing = new[]
         {
             _settings.CoupangOrderType.Length == 0 ? "酷澎銷貨單別" : null,

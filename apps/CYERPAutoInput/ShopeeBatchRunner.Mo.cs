@@ -144,7 +144,7 @@ internal sealed partial class ShopeeBatchRunner
                 // User LOG 2026-12-04: the first page of the day gave Chrome no page text and the
                 // menu was not seen in 30 s; the page is reloaded once and waited for again.
                 static OcrBox? Menu(Screen s) => s.Boxes.Where(b => b.Text.Trim() == "訂單").OrderBy(b => b.Top).FirstOrDefault();
-                var (early, earlyTop) = await WaitOrNullAsync(25, Menu);
+                var (early, earlyTop) = await WaitOrNullAsync(25, Menu, settled: true);
                 Screen shown;
                 OcrBox menuTop;
                 if (early is not null && earlyTop is not null) (shown, menuTop) = (early, earlyTop);
@@ -244,14 +244,35 @@ internal sealed partial class ShopeeBatchRunner
             InputSender.Click(point);
         }
         var (picked, button2) = await WaitAsync($"勾選 {method.Count} 筆", 15, s => MoBatchScreens.Selected(s.Boxes) is { } sel && sel.Count > 0 ? MoBatchScreens.ShipSelectedButton(s.Boxes) : null, _shippedHint);
+        HashSet<string> before;
         using (picked)
         {
+            before = picked.Boxes.Select(b => ShopeeScreenshot.Compact(b.Text)).ToHashSet(StringComparer.Ordinal);
             var count = MoBatchScreens.Selected(picked.Boxes)!.Value.Count;
             if (count != method.Count) throw new ShopeeBatchStop($"「{method.Name}」勾選了 {count} 筆，不是 {method.Count} 筆，未出貨。", _shippedHint);
             Click(picked, button2, "批次出貨");
         }
 
-        var (ship, total) = await WaitAsync("批次出貨確認頁", 30, s => MoBatchScreens.ShipPageCount(s.Boxes) is { } n ? (object)n : null, _shippedHint);
+        // MO店+ can answer 批次出貨 with a message over the list instead of the page (user LOGs
+        // 2026-12-24／28: a few lines more, never the page, 30 s each time): what is new on the
+        // page is logged and told. Nothing new → the button is pressed once more (it only opens
+        // the page; nothing ships before 確認出貨).
+        static object? ShipPage(Screen s) => MoBatchScreens.ShipPageCount(s.Boxes) is { } n ? n : null;
+        var (ship, total) = await WaitOrNullAsync(10, ShipPage, settled: true);
+        if (ship is null || total is null)
+        {
+            string added;
+            using (var now = await ReadAsync())
+            {
+                added = string.Join(" ", now.Boxes.Select(b => ShopeeScreenshot.Compact(b.Text)).Where(t => t.Length > 0 && !before.Contains(t)).Distinct().Take(30));
+                _log.Info("mo-batch", $"no ship page after 批次出貨; new on the page: {(added.Length > 0 ? added : "nothing")}");
+                if (added.Length == 0 && MoBatchScreens.Selected(now.Boxes) is { } still && still.Count == method.Count && MoBatchScreens.ShipSelectedButton(now.Boxes) is { } again)
+                    Click(now, again, "批次出貨（再按一次）");
+            }
+            (ship, total) = await WaitOrNullAsync(20, ShipPage, settled: true);
+            if (ship is null || total is null)
+                throw new ShopeeBatchStop($"「{method.Name}」按「批次出貨」後沒有出現確認頁，未出貨。" + (added.Length > 0 ? $"MO店+ 頁面多了這些文字：{added}" : string.Empty), _shippedHint);
+        }
         using (ship)
         {
             var orders = MoBatchScreens.ShipPageOrders(ship.Boxes);

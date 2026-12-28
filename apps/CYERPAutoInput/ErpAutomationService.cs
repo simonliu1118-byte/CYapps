@@ -299,6 +299,7 @@ internal sealed class ErpAutomationService
     {
         var result = new AutomationRunResult();
         LastSalesOrderNumber = string.Empty;
+        OpenedNewDocument = false;
         _noBatchItemCodes = snapshot.NoBatchItemCodes;
         if (snapshot.Values.TryGetValue("order_type", out var orderType))
             result.SalesOrderType = orderType.Trim();
@@ -315,6 +316,7 @@ internal sealed class ErpAutomationService
 
         progress.Report("ERP：確認新增狀態…");
         var isNewDocument = await EnsureInputModeAsync(root, cancellationToken);
+        OpenedNewDocument = isNewDocument;
 
         progress.Report("ERP：輸入表頭…");
         await FillHeaderAsync(root, snapshot, result, cancellationToken);
@@ -862,6 +864,9 @@ internal sealed class ErpAutomationService
         }
     }
 
+    /// <summary>The last run worked on a document seen to be new and empty at its start (only that one may be abandoned).</summary>
+    public bool OpenedNewDocument { get; private set; }
+
     /// <summary>Sales order number of the document the last run worked on (empty before one is read).</summary>
     public string LastSalesOrderNumber { get; private set; } = string.Empty;
 
@@ -1029,6 +1034,8 @@ internal sealed class ErpAutomationService
     /// <summary>客戶代號 typed instead of pasted (the retry when ERP cleared the pasted one).</summary>
     private bool _typeCustomer;
 
+    internal const string NewDocumentNotOpened = "按了 F5 新增，等 25 秒 ERP 仍沒有進入可輸入狀態；請確認 COPI08 是否被其他視窗擋住或 ERP 沒有回應。";
+
     private async Task<bool> EnsureInputModeAsync(nint root, CancellationToken cancellationToken)
     {
         _createdByF5 = false;
@@ -1076,7 +1083,10 @@ internal sealed class ErpAutomationService
 
         var presses = 1;
         var pressedAt = Environment.TickCount64;
-        var deadline = Environment.TickCount64 + 6000;
+        // ERP busy (printing the last document) takes the F5 late: 2 s after a print it opened the
+        // new document only after 8 s, when the order had been given up (user LOGs 2026-12-16～23,
+        // 7 orders). Waited for 25 s, F5 now and then, only while still browsing.
+        var deadline = Environment.TickCount64 + 25000;
         var latest = deadline + 15000; // a print progress window waited for 15 s at most
         var checks = 0;
         while (Environment.TickCount64 < deadline)
@@ -1084,9 +1094,11 @@ internal sealed class ErpAutomationService
             cancellationToken.ThrowIfCancellationRequested();
             await Delay(120, cancellationToken);
             checks++;
-            if (presses < 3 && Environment.TickCount64 - pressedAt > 1500 && DetectMode(root) == ErpMode.Browse &&
+            if (presses < 6 && Environment.TickCount64 - pressedAt > (presses < 3 ? 1500 : 5000) && DetectMode(root) == ErpMode.Browse &&
                 Win32Automation.FindVisibleProcessPeerWindows(root).Count == 0)
             {
+                // ERP busy has the F5 waiting in its queue: another would come in on top of it later.
+                if (!NativeMethods.Answers(root)) continue;
                 var front = NativeMethods.GetForegroundWindow();
                 _log.Warn("state", $"F5 did not open a new document; again press={presses + 1} foreground_is_copi08={front == root} foreground_class={NativeMethods.ClassName(front)}");
                 // F5 goes only to COPI08 (elsewhere it would reload the browser page).
@@ -1114,13 +1126,19 @@ internal sealed class ErpAutomationService
             mode = DetectMode(root);
             if (mode != ErpMode.Input) continue;
 
+            // Still busy, ERP does not answer what the fields hold: read again for up to 3 s.
             var owner = ReadOwnerFields(root);
+            for (var again = 0; again < 12 && owner != ErpOwnerFields.BothEmpty; again++)
+            {
+                await Delay(250, cancellationToken);
+                owner = ReadOwnerFields(root);
+            }
             _log.Info("state", $"ERP entered input mode after_checks={checks} elapsed_ms={checks * 120} presses={presses} owner_fields={owner}");
             if (owner != ErpOwnerFields.BothEmpty)
                 throw new InvalidOperationException("按 F5 後 ERP 進入輸入狀態，但部門代號／業務人員不是空白，無法確認是新單據；已停止，請人工確認。");
             return true;
         }
-        throw new InvalidOperationException("已按 F5 新增 3 次，但 ERP 仍沒有進入可輸入狀態；請確認 COPI08 是否被其他視窗擋住或 ERP 沒有回應。");
+        throw new InvalidOperationException(NewDocumentNotOpened);
     }
 
     private async Task FillHeaderAsync(nint root, FormSnapshot snapshot, AutomationRunResult result, CancellationToken cancellationToken)
@@ -1428,10 +1446,13 @@ internal sealed class ErpAutomationService
             if (focusAttempt > 1)
             {
                 await Delay(250 * focusAttempt, cancellationToken);
+                // ERP's own 客戶代號 lookup (TfrmF2Win) comes up after the code and goes by itself
+                // (user LOGs 2026-12-17／18／22: taken for a message, three orders given up).
+                await WaitUntilAsync(() => Win32Automation.FindVisibleProcessPeerWindows(root).All(p => NativeMethods.ClassName(p) != "TfrmF2Win"), 5000, cancellationToken);
                 if (Win32Automation.FindVisibleProcessPeerWindows(root).Count > 0 &&
-                    !await AcknowledgeStockWarningIfShownAsync(root, 0, new DetailRow { ItemCode = "?" }, null, cancellationToken))
+                    !await AcknowledgeStockWarningIfShownAsync(root, 0, new DetailRow { ItemCode = "?" }, null, cancellationToken) &&
+                    Win32Automation.FindVisibleProcessPeerWindows(root).FirstOrDefault() is var peer && peer != 0)
                 {
-                    var peer = Win32Automation.FindVisibleProcessPeerWindows(root).First();
                     var text = await PeerTextAsync(peer, cancellationToken);
                     _log.Warn("field", $"ERP window in the way key={field.Key} text={_log.Value(text)}");
                     throw new InvalidOperationException($"輸入「{field.Label}」時 ERP 跳出訊息「{text}」；程式未代為處理，請人工確認。");
@@ -1877,6 +1898,12 @@ internal sealed class ErpAutomationService
                 if (++closedWarnings > 3) throw new InvalidOperationException("ERP 一直跳庫存不足提示，無法進入明細欄位；已停止避免錯位，請人工處理。");
                 continue;
             }
+            if (editor == 0 && column == 0 && await CloseBlankItemMessageAsync(root, cancellationToken))
+            {
+                // 「[品號]欄位不可空白」: the row is there and empty; its cell is clicked again.
+                Win32Automation.PrepareForeground(root, _log);
+                continue;
+            }
             if (editor == 0)
             {
                 var focus = NativeMethods.FocusedControlOfForeground(root);
@@ -1891,6 +1918,16 @@ internal sealed class ErpAutomationService
                     _log.Info("detail", $"another cell still in edit text={_log.Value((NativeMethods.ControlText(focus) ?? string.Empty).Trim())}; Tab");
                     InputSender.Press(NativeMethods.VK_TAB);
                     await Delay(250, cancellationToken);
+                }
+                // Down pressed while ERP still took the last cell in made no new row (user LOG
+                // 2026-12-18: a sixth row never there, three clicks on nothing): asked for again. Not at
+                // the first miss: ERP was then only slow, and the next click took (30 times in 13 days).
+                else if (attempt >= 2 && column == 0 && visibleRow > 0 && Win32Automation.FindVisibleProcessPeerWindows(root).Count == 0 &&
+                         !await DetailRowExistsAsync(grid, geometry, visibleRow + 1, "cell-not-opened", cancellationToken))
+                {
+                    _log.Info("detail", $"row {visibleRow + 1} is not there; Down again");
+                    if (Win32Automation.PrepareForeground(root, _log)) InputSender.Press(NativeMethods.VK_DOWN);
+                    await Delay(300, cancellationToken);
                 }
                 continue;
             }
@@ -2196,6 +2233,15 @@ internal sealed class ErpAutomationService
         DetailRow completedRow,
         CancellationToken cancellationToken)
     {
+        if (await CloseBlankItemMessageAsync(root, cancellationToken))
+        {
+            // The last Enter had already made the next row, and Down then tried to leave it empty
+            // (user LOG 2026-12-17): the message closed, the cursor is in that row.
+            Win32Automation.PrepareForeground(root, _log);
+            await Delay(200, cancellationToken);
+            if (await DetailRowExistsAsync(grid, geometry, completedDetailRow + 1, "after-blank-item-message", cancellationToken)) return;
+            throw new InvalidOperationException(RowChangeUnexpected);
+        }
         if (!await AcknowledgeStockWarningIfShownAsync(root, completedDetailRow, completedRow, RowChangeUnexpected, cancellationToken)) return;
         AddStockWarning(result, completedDetailRow, completedRow);
 
@@ -2221,6 +2267,20 @@ internal sealed class ErpAutomationService
             if (await AcknowledgeStockWarningIfShownAsync(root, completedDetailRow, completedRow, RowChangeUnexpected, cancellationToken))
                 _log.Info("document", $"stock warning shown again detail_row={completedDetailRow} attempt={attempt}");
         }
+    }
+
+    /// <summary>Closes ERP's 「[品號]欄位不可空白!」 with its only button; false when that is not what shows.</summary>
+    private async Task<bool> CloseBlankItemMessageAsync(nint root, CancellationToken cancellationToken)
+    {
+        var message = Win32Automation.FindVisibleProcessPeerWindows(root)
+            .FirstOrDefault(p => NativeMethods.ClassName(p).Equals("TMessageForm", StringComparison.Ordinal));
+        if (message == 0) return false;
+        var text = await PeerTextAsync(message, cancellationToken);
+        if (!text.Contains("品號", StringComparison.Ordinal) || !text.Contains("空白", StringComparison.Ordinal)) return false;
+        _log.Info("document", $"ERP message closed: {_log.Value(text)}");
+        if (!Win32Automation.PrepareForeground(message, _log)) return false;
+        InputSender.Press(NativeMethods.VK_ESCAPE);
+        return await WaitWindowClosedAsync(message, 1500, cancellationToken);
     }
 
     private const string RowChangeUnexpected = "切換商品明細下一列時 ERP 出現未預期視窗；為避免資料填入錯誤欄位已立即停止目前單據。";
@@ -2311,6 +2371,13 @@ internal sealed class ErpAutomationService
         return exists;
     }
 
+    /// <summary>The columns' places in the widest reading of the 單身 header so far (<see cref="ColumnMemory"/>).</summary>
+    private readonly ColumnMemory _columns = new();
+
+    private void RememberColumns(GridGeometry geometry) => _columns.Remember(geometry.ColumnX);
+
+    private int? RememberedColumn(GridGeometry geometry, int column) => _columns.Find(geometry.ColumnX, column);
+
     private async Task<GridGeometry> EnsureDetailColumnVisibleAsync(
         nint root,
         WindowControl grid,
@@ -2319,7 +2386,13 @@ internal sealed class ErpAutomationService
         int column,
         CancellationToken cancellationToken)
     {
-        if (geometry.ColumnX.ContainsKey(column)) return geometry;
+        if (geometry.ColumnX.ContainsKey(column)) { RememberColumns(geometry); return geometry; }
+        if (RememberedColumn(geometry, column) is { } knownX)
+        {
+            geometry.ColumnX[column] = knownX;
+            _log.Info("detail", $"column {column} placed where it was read before x={knownX}");
+            return geometry;
+        }
         if (!GridVisionService.TryGetLogicalOrder(column, out var targetOrder))
             throw new InvalidOperationException($"明細欄位 column={column} 沒有可用的語意順序。");
 
@@ -2329,6 +2402,7 @@ internal sealed class ErpAutomationService
         var full = await _gridVision.AnalyzeDetailGridFullAsync(grid.Handle, cancellationToken);
         if (full.ColumnX.ContainsKey(column))
         {
+            RememberColumns(full);
             _log.Info("detail", $"column {column} found by the full analysis");
             return full;
         }

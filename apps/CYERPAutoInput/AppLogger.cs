@@ -60,12 +60,17 @@ internal sealed class AppLogger : IDisposable
             // Left open past midnight: a new day's file (as CYERPAutoQuery), and old logs cleared.
             if (now.Date != _day)
             {
-                _writer.Dispose();
                 _day = now.Date;
-                LogPath = PathFor(_day);
-                _writer = Open(LogPath);
-                _writer.WriteLine($"{now:yyyy-MM-dd HH:mm:ss.fff} [INFO] app: {AppVersionInfo.Display} new day's log");
-                newDay = true;
+                try
+                {
+                    var next = Open(PathFor(_day));
+                    _writer.Dispose();
+                    _writer = next;
+                    LogPath = PathFor(_day);
+                    _writer.WriteLine($"{now:yyyy-MM-dd HH:mm:ss.fff} [INFO] app: {AppVersionInfo.Display} new day's log");
+                    newDay = true;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // yesterday's file goes on
             }
             _writer.WriteLine($"{now:yyyy-MM-dd HH:mm:ss.fff} [{level}] {area}: {safe}");
         }

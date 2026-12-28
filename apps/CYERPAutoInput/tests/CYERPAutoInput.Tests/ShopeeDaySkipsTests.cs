@@ -65,7 +65,7 @@ public sealed class ShopeeDaySkipsTests
     public void Skips_last_for_the_day()
     {
         var today = new DateTime(2026, 10, 26);
-        var json = ShopeeDaySkips.With(null, today, "261023DCFDQ7V7", "買家門市關轉");
+        var json = ShopeeDaySkips.With(null, today, "261023AB34CD56", "買家門市關轉");
         json = ShopeeDaySkips.With(json, today, "261023AAAAAAAA", "買家門市關轉");
         Assert.Equal(2, ShopeeDaySkips.Today(json, today).Count);
         Assert.Empty(ShopeeDaySkips.Today(json, today.AddDays(1)));
@@ -78,9 +78,9 @@ public sealed class ShopeeDaySkipsTests
     public void Hi_life_is_read()
     {
         Assert.Equal(ShopeeBatchCarrier.HiLife, ShopeeBatchScreens.CarrierKind("萊爾富"));
-        Assert.Equal("6QTF47389302", ShopeeBatchScreens.DialogTracking(
-            [B("查看寄件編號", 54, 40, 130), B("6QT F47 389 302", 262, 92, 155), B("寄件編號將於 2026/10/31 23:59 失效", 262, 118, 250), B("02302475981", 64, 618, 110)]));
-        Assert.True(ShopeeBatchScreens.IsHiLifeLabelPage([B("Hi-Life 寄取貨單", 670, 75, 170), B("訂單編號:261029UHE4NWQ4", 623, 225, 150), B("寄件代碼:6QTF47389302", 623, 241, 130)]));
+        Assert.Equal("6QTF00000001", ShopeeBatchScreens.DialogTracking(
+            [B("查看寄件編號", 54, 40, 130), B("6QT F00 000 001", 262, 92, 155), B("寄件編號將於 2026/10/31 23:59 失效", 262, 118, 250), B("02300000001", 64, 618, 110)]));
+        Assert.True(ShopeeBatchScreens.IsHiLifeLabelPage([B("Hi-Life 寄取貨單", 670, 75, 170), B("訂單編號:261029AB12CD34", 623, 225, 150), B("寄件代碼:6QTF00000001", 623, 241, 130)]));
         Assert.False(ShopeeBatchScreens.IsHiLifeLabelPage([B("FamilyMart寄取貨單", 300, 40, 150)]));
     }
 }

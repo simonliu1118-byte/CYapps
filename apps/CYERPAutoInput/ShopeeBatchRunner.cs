@@ -8,6 +8,9 @@ namespace CYERPAutoInput;
 internal sealed class ShopeeBatchStop(string message, bool shipped = false) : Exception(message)
 {
     public bool Shipped { get; } = shipped;
+
+    /// <summary>A label that may be out already, or that a person refused: never tried again by itself.</summary>
+    public bool NoRetry { get; init; }
 }
 
 /// <summary>
@@ -180,7 +183,7 @@ internal sealed partial class ShopeeBatchRunner
             var note = await enterErp(order);
             _inputs++; // the page scan and ERP moved and clicked
             if (order.LabelProblem is { } label)
-                Notes.Add(new ShopeeBatchNote(order.OrderSn, $"寄件單試了 3 次都沒印出（{label}）；請到蝦皮訂單頁重新列印寄件單。"));
+                Notes.Add(new ShopeeBatchNote(order.OrderSn, $"寄件單沒有確認印出（{label}）；請看印表機，沒有的話到蝦皮訂單頁重新列印寄件單。"));
             if (note is not null) Notes.Add(new ShopeeBatchNote(order.OrderSn, note));
             Done.Add(order.OrderSn);
             Current = null;
@@ -508,7 +511,7 @@ internal sealed partial class ShopeeBatchRunner
         async Task<Screen> WaitListAsync()
         {
             static Screen? Probe(Screen s) => ShopeeBatchScreens.IsOrderList(s.Boxes) && Settled(s.Boxes) ? s : null;
-            var (early, _) = await WaitOrNullAsync(12, Probe);
+            var (early, _) = await WaitOrNullAsync(12, Probe, settled: true);
             if (early is not null) return early;
             var seen = await ReadAsync(ocr: true);
             _log.Info("shopee-batch", $"list not settled in page text; screen read: {string.Join(" | ", seen.Boxes.Where(b => b.Left > 240).Select(b => ShopeeScreenshot.Compact(b.Text)).Where(t => t.Length is > 0 and <= 30).Take(60))}");
@@ -516,7 +519,7 @@ internal sealed partial class ShopeeBatchRunner
             seen.Dispose();
             Keys("F5", NativeMethods.VK_F5);
             await Task.Delay(1500, _token);
-            var (late, _) = await WaitOrNullAsync(20, Probe);
+            var (late, _) = await WaitOrNullAsync(20, Probe, settled: true);
             if (late is not null) return late;
             var again = await ReadAsync(ocr: true);
             if (Probe(again) is not null) return again;
@@ -756,16 +759,20 @@ internal sealed partial class ShopeeBatchRunner
                     case ShopeeBatchCarrier.HiLife: await PrintHiLifeSlipAsync(order); break;
                     default: await PrintShopeeLabelAsync(order); break;
                 }
-                var (printed, _) = await WaitAsync("列印視窗關閉", 30, s => ShopeeBatchScreens.IsPrintDialog(s.Boxes) ? null : s, shipped: true);
-                printed.Dispose();
+                // 列印 was pressed: whatever comes now, the label may be out, so it is not printed twice.
+                try { (await WaitAsync("列印視窗關閉", 30, s => ShopeeBatchScreens.IsPrintDialog(s.Boxes) ? null : s, shipped: true)).Screen.Dispose(); }
+                catch (ShopeeBatchStop stop) when (!_token.IsCancellationRequested) { throw new ShopeeBatchStop("已按列印，但列印視窗沒有關閉，可能已印出", true) { NoRetry = stop.Shipped }; }
                 _log.Info("shopee-batch", "label printed");
                 break;
             }
             catch (ShopeeBatchStop stop) when (!_token.IsCancellationRequested)
             {
                 _log.Warn("shopee-batch", $"label attempt {attempt + 1} failed: {stop.Message}");
+                // The dialog drawn without its button stays so however long it is read; shut and
+                // opened again it had it at once (user LOG 2026-12-25), so that comes first.
+                var halfDrawn = stop.Message.Contains(NoPrintButton, StringComparison.Ordinal);
                 // Shopee may still be making the label (a 寄件編號 just applied for): longer each time.
-                if (attempt < Retries) await Task.Delay(5000 * (attempt + 1), _token);
+                if (attempt < Retries && !halfDrawn && !stop.NoRetry) await Task.Delay(5000 * (attempt + 1), _token);
                 if (!await BackToTrackingDialogAsync())
                 {
                     order.LabelProblem = stop.Message;
@@ -773,14 +780,14 @@ internal sealed partial class ShopeeBatchRunner
                     await LeaveToOrderPageAsync();
                     return;
                 }
-                if (attempt >= Retries)
+                if (attempt >= Retries || stop.NoRetry)
                 {
                     order.LabelProblem = stop.Message;
                     break;
                 }
                 // The last try with the dialog shut and opened again (user, 2026-12-14: Shopee's page
                 // may not have drawn it right; × and open it once more).
-                if (attempt == Retries - 1 && !await ReopenTrackingDialogAsync())
+                if ((halfDrawn || attempt == Retries - 1) && !await ReopenTrackingDialogAsync())
                 {
                     order.LabelProblem = stop.Message;
                     await LeaveToOrderPageAsync();
@@ -813,7 +820,8 @@ internal sealed partial class ShopeeBatchRunner
                 continue;
             }
             if (ShopeeBatchScreens.TrackingDialogTitle(screen.Boxes) is not null) return true;
-            if (ShopeeBatchScreens.IsOrderDetail(screen.Boxes)) return false;
+            // The list in front: the order's tab is gone; the list's own is never closed.
+            if (ShopeeBatchScreens.IsOrderDetail(screen.Boxes) || ShopeeBatchScreens.IsOrderList(screen.Boxes)) return false;
             // The label's tab (預覽列印, 下載文件失敗, a blank page): closed.
             Keys("Ctrl+W (寄件單)", NativeMethods.VK_CONTROL, 0x57 /* W */);
             await Task.Delay(700, _token);
@@ -830,10 +838,21 @@ internal sealed partial class ShopeeBatchRunner
     /// </summary>
     private async Task<bool> ReopenTrackingDialogAsync()
     {
+        // The order is shipped: what goes wrong here only leaves its label to a person, it does not stop the batch.
+        try { return await ReopenTrackingDialogOnceAsync(); }
+        catch (ShopeeBatchStop stop) when (!_token.IsCancellationRequested)
+        {
+            _log.Warn("shopee-batch", $"查看寄件編號 not opened again: {stop.Message}");
+            return false;
+        }
+    }
+
+    private async Task<bool> ReopenTrackingDialogOnceAsync()
+    {
         await CloseTrackingDialogAsync();
         Keys("F5 (訂單明細)", NativeMethods.VK_F5);
         await Task.Delay(1500, _token);
-        var (page, _) = await WaitOrNullAsync(20, s => ShopeeBatchScreens.IsOrderDetail(s.Boxes) ? s : null);
+        var (page, _) = await WaitOrNullAsync(20, s => ShopeeBatchScreens.IsOrderDetail(s.Boxes) ? s : null, settled: true);
         if (page is null) return false;
         page.Dispose();
         for (var read = 0; read < 2; read++)
@@ -882,6 +901,7 @@ internal sealed partial class ShopeeBatchRunner
             using var screen = await ReadAsync();
             if (ShopeeBatchScreens.TrackingDialogTitle(screen.Boxes) is not null) { await CloseTrackingDialogAsync(); return; }
             if (ShopeeBatchScreens.IsOrderDetail(screen.Boxes)) return;
+            if (ShopeeBatchScreens.IsOrderList(screen.Boxes)) break;
             Keys("Ctrl+W", NativeMethods.VK_CONTROL, 0x57 /* W */);
             await Task.Delay(700, _token);
         }
@@ -1007,15 +1027,24 @@ internal sealed partial class ShopeeBatchRunner
     }
 
     /// <summary>Like <see cref="WaitAsync"/>, but null instead of stopping the batch when it does not come.</summary>
-    private async Task<(Screen? Screen, T? Value)> WaitOrNullAsync<T>(int seconds, Func<Screen, T?> probe) where T : class
+    /// <param name="settled">
+    /// As <see cref="WaitAsync"/> does: two reads in a row the same and nothing loading. For anything
+    /// counted or decided on (a half drawn page gives 0 orders, or fewer than there are).
+    /// </param>
+    private async Task<(Screen? Screen, T? Value)> WaitOrNullAsync<T>(int seconds, Func<Screen, T?> probe, bool settled = false) where T : class
     {
         var watch = Stopwatch.StartNew();
+        string? previous = null;
         while (watch.Elapsed.TotalSeconds < seconds)
         {
             var screen = await ReadAsync();
-            if (probe(screen) is { } value) return (screen, value);
+            var value = probe(screen);
+            var signature = string.Join("\n", screen.Boxes.Select(b => b.Text));
+            var loading = screen.Boxes.Any(b => b.Text.Contains("Loading", StringComparison.OrdinalIgnoreCase) || b.Text.Contains("載入中", StringComparison.Ordinal));
+            if (value is not null && (!settled || !loading && signature == previous)) return (screen, value);
+            previous = loading ? null : signature;
             screen.Dispose();
-            await Task.Delay(400, _token);
+            await Task.Delay(value is not null ? 250 : 400, _token);
         }
         return (null, null);
     }
@@ -1329,7 +1358,7 @@ internal sealed partial class ShopeeBatchRunner
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _log.Warn("shopee-batch", $"family cut print failed: {ex.GetType().Name}: {ex.Message}");
-            throw new ShopeeBatchStop($"全家寄取貨單送印表機 {printer} 時出錯（{ex.Message}），請確認是否已印出，未印出請手動列印。", true);
+            throw new ShopeeBatchStop($"全家寄取貨單送印表機 {printer} 時出錯（{ex.Message}），請確認是否已印出，未印出請手動列印。", true) { NoRetry = true };
         }
     }
 
@@ -1862,15 +1891,18 @@ internal sealed partial class ShopeeBatchRunner
         await Task.Delay(1000, _token);
     }
 
+    private const string NoPrintButton = "找不到「列印寄件單」";
+
     /// <summary>「列印寄件單」 sits at the dialog's bottom; when the zoom hides it, the dialog is scrolled.</summary>
     private async Task ClickPrintLabelAsync(ShopeeBatchOrder order)
     {
         var clicks = 0;
         for (var attempt = 0; attempt < 8; attempt++)
         {
-            // The page text first; from the third try the screen itself (user, 2026-12-14: a 7-11
-            // dialog with the ibon steps showed 列印寄件單 on screen, the page text never had it).
-            using var screen = await ReadAsync(reuse: attempt == 0, ocr: attempt >= 2);
+            // The page text first, the screen itself only for the last tries: an ordinary dialog
+            // shows the button on the 3rd or 4th page text read, and OCR from the 3rd on cost every
+            // order 10 seconds (user LOGs 2026-12-15～28: 2.4 s became 13 s).
+            using var screen = await ReadAsync(reuse: attempt == 0, ocr: attempt >= 6);
             var title = ShopeeBatchScreens.TrackingDialogTitle(screen.Boxes) ?? throw new ShopeeBatchStop("「查看寄件編號」視窗不見了。", true);
             // Well inside the page, not at its foot (user LOG 2026-11-12～25: a button read at
             // y 1002–1014, by the bottom edge, took no click and the batch waited for the label).
@@ -1889,8 +1921,8 @@ internal sealed partial class ShopeeBatchRunner
             }
             // What the dialog shows when the button is not found (user LOG 2026-12-11／14: a 7-11 order
             // whose dialog has the ibon steps above 列印寄件單; the user's screenshot shows the button).
-            if (attempt is 1 or 7)
-                _log.Info("shopee-batch", $"dialog without 列印寄件單 ({(attempt >= 2 ? "OCR" : "page text")}): " +
+            if (attempt is 5 or 7)
+                _log.Info("shopee-batch", $"dialog without 列印寄件單 ({(attempt >= 6 ? "OCR" : "page text")}): " +
                     string.Join(" | ", screen.Boxes.Where(b => b.Left >= title.Left - 40 && b.Top >= title.Top - 10)
                         .OrderBy(b => b.Top).ThenBy(b => b.Left)
                         .Select(b => $"{ShopeeScreenshot.Compact(b.Text)}@{b.Left},{b.Top}").Where(t => t.Length <= 50).Take(150)));
@@ -1900,7 +1932,7 @@ internal sealed partial class ShopeeBatchRunner
             Wheel(point, -5);
             await Task.Delay(500, _token);
         }
-        throw new ShopeeBatchStop($"訂單 {order.OrderSn} 的「查看寄件編號」視窗裡找不到「列印寄件單」。", true);
+        throw new ShopeeBatchStop($"訂單 {order.OrderSn} 的「查看寄件編號」視窗裡{NoPrintButton}。", true);
     }
 
     /// <summary>The 查看寄件編號 dialog's × (user, 2026-10-12): the only ink right of the title, inside the dialog.</summary>

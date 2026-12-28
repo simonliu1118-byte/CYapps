@@ -4,7 +4,7 @@ SMART ERP 自動輸入工具，以鼎新 SMART ERP `COPI08` 銷貨單建立作�
 
 ## 版本
 
-目前版本見 `VERSION`／`BUILD`（最新正式 Release 為 `V1.2.23`，tag `cyerp-auto-input-v1.2.23`）。C# 重寫線於 2026-10-11 由 PR #104 合併進 `main`、取代舊 Go 線。正式版從 GitHub Release 下載 `CYERPAutoInput_V1.2.23.zip`（V0.3.1 起已安裝的會自動更新），解壓縮後執行 `CYERPAutoInput/CYERPAutoInput.exe`；開發中的測試包為 PR 的 CI Artifact。逐版變更見 `CHANGELOG.md`，目前狀態與待辦見 `WORK_HANDOFF.md`。
+目前版本見 `VERSION`／`BUILD`（最新正式 Release 為 `V1.2.25`，tag `cyerp-auto-input-v1.2.25`）。C# 重寫線於 2026-10-11 由 PR #104 合併進 `main`、取代舊 Go 線。正式版從 GitHub Release 下載 `CYERPAutoInput_V1.2.25.zip`（V0.3.1 起已安裝的會自動更新），解壓縮後執行 `CYERPAutoInput/CYERPAutoInput.exe`；開發中的測試包為 PR 的 CI Artifact。逐版變更見 `CHANGELOG.md`，目前狀態與待辦見 `WORK_HANDOFF.md`。
 
 ## 主要流程
 
@@ -235,7 +235,7 @@ CYInvoice.exe --autoinput-pdf   <request.json> --result <result.json>   只取�
 - 需人工處理清單：結束時有需要人工處理的訂單（或中途停止），除了結果清單，也在桌面存 `需人工處理_來源_日期-時間.txt`，每次一個新檔；庫存不足提示不寫進 txt（V1.2.20 起，畫面清單照常顯示）。
 - 撿貨總表（V1.2.18 起以平台讀到的訂單為準）：ERP 沒打進去的單也算並標「ERP 未輸入」，「來源」欄列出蝦皮／MO店+／酷澎各幾個。「全自動印單 › 今日撿貨總表」隨時列出當天全部訂單，隔天自動從零開始；設定 › 一般可選是否包含人工輸入的單（F8、匯入、開始輸入；預設包含）。
 - 全自動結束順序：紙本發票（先處理完，最多等 2 分鐘）→ 理貨表（全熱感紙列印時，A4）→ 撿貨總表視窗（V1.2.4 起一律顯示，按「列印（A4）」才印、取消不印）→ 結果清單。
-- 紙本發票待列印小視窗：全自動途中有紙本發票可印時，在中央提示下方顯示小框與「A4 白紙放好了，開始列印」，只嗶聲提醒、全自動照跑，滑鼠只在小框內可用。
+- 紙本發票待列印小視窗：全自動途中有紙本發票可印時，在中央提示下方顯示小框與「A4 白紙放好了，開始列印」，只嗶聲提醒、全自動照跑，滑鼠只在小框內可用。全自動印單不顯示小框，紙本發票留到最後一起印（V1.2.25 起）。
 - 列印後檢查 Windows 列印佇列：缺紙、卡紙、離線、錯誤或工作卡住沒印時提醒（全自動途中先嗶聲，結束時列出）。
 
 ## 光學定位 / OCR

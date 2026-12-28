@@ -224,4 +224,12 @@ public class CoupangScreensTests
         Assert.Equal(["16300000000"], trackings);
         Assert.Equal((1224, 1118), (print.Left, close.Left));
     }
+
+    [Fact]
+    public void The_sign_in_page_is_known()
+    {
+        static OcrBox T(string text) => new(text, 10, 10, 60, 18);
+        Assert.True(CoupangScreens.IsSignIn([T("coupang"), T("賣家登入"), T("登入"), T("忘記帳號"), T("忘記密碼")]));
+        Assert.False(CoupangScreens.IsSignIn([T("我的訂單"), T("訂單確認"), T("0")]));
+    }
 }
