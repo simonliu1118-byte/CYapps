@@ -243,8 +243,9 @@ var tests = new (string Name, Action Run)[]
     ("Excel display artifacts fall back to stable raw values", TestSpreadsheetCellValues),
     ("Coupang import uses headers and groups order items", TestCoupangGrouping),
     ("Coupang import keeps seven-place fractional unit price", TestCoupangFractionalUnitPrice),
-    ("Coupang repeated whole-order amount is not doubled", TestCoupangWholeOrderTotal),
-    ("Coupang inconsistent multi-item amounts fail closed", TestCoupangInconsistentTotals),
+    ("Coupang sale price is a row total, not a unit price", TestCoupangRowTotals),
+    ("Coupang shipping and discount are separate lines", TestCoupangShippingAndDiscount),
+    ("Coupang amounts that do not reconcile stop the import", TestCoupangInconsistentTotals),
     ("Digiwin tax-exclusive consumer uses inclusive details", TestDigiwinTaxExcludedConsumer),
     ("Digiwin tax-exclusive company retains untaxed details", TestDigiwinTaxExcludedCompany),
     ("Digiwin tax-exclusive mismatched tax fails closed", TestDigiwinTaxExcludedMismatch),
@@ -1310,58 +1311,61 @@ static void TestXlsxNamedWorksheet()
     Equal("DETAIL", XlsxRows.ReadWorksheet(path, "單身資料")[0][0]);
 }
 
+static IReadOnlyList<CoupangOrder> CoupangOrders(params string[][] rows) => CoupangImporter.ParseRows(
+    [["銷售價格", "統一編號", "應開立予酷澎之發票金額", "運費", "訂購人姓名", "數量", "顯示產品名稱", "應開立予買家之發票金額", "訂單編號"], .. rows]);
+
+static string CoupangLines(CoupangOrder order) => string.Join("|",
+    order.Items.Select(item => $"{item.Description}:{item.QuantityDecimal}x{item.UnitPriceDecimal}={item.AmountDecimal}"));
+
 static void TestCoupangGrouping()
 {
-    IReadOnlyList<IReadOnlyList<string>> rows =
-    [
-        ["統一編號", "應開立予酷澎之發票金額", "訂購人姓名", "數量", "顯示產品名稱", "應開立予買家之發票金額", "訂單編號"],
-        ["", "0", "買家", "1", "商品甲", "100", "ORDER-1"],
-        ["", "0", "買家", "2", "商品乙", "100", "ORDER-2"],
-    ];
-    var orders = CoupangImporter.ParseRows(rows);
+    var orders = CoupangOrders(
+        ["599", "", "0.0", "0", "買家", "1", "商品甲", "979", "ORDER-1"],
+        ["380", "", "0.0", "0", "買家", "1", "商品乙", "979", "ORDER-1"],
+        ["500", "", "N/A", "0", "買家", "1", "商品丙", "500", "ORDER-2"]); // Not shipped yet.
     Equal(2, orders.Count);
-    Equal(1, orders[0].Items.Count);
-    Equal(100L, orders[0].TotalAmount);
-    Equal(100L, orders[1].TotalAmount);
-    Equal(50L, orders[1].Items[0].UnitPrice);
+    Equal(979L, orders[0].TotalAmount);
+    Equal("商品甲:1x599=599|商品乙:1x380=380", CoupangLines(orders[0]));
+    Equal("商品丙:1x500=500", CoupangLines(orders[1]));
 }
 
 static void TestCoupangFractionalUnitPrice()
 {
-    IReadOnlyList<IReadOnlyList<string>> rows =
-    [
-        ["訂單編號", "顯示產品名稱", "數量", "訂購人姓名", "應開立予買家之發票金額", "應開立予酷澎之發票金額", "統一編號"],
-        ["ORDER-1", "商品", "3", "買家", "100", "0", ""],
-    ];
-    var item = CoupangImporter.ParseRows(rows)[0].Items[0];
+    var item = CoupangOrders(["100", "", "0", "0", "買家", "3", "商品", "100", "ORDER-1"])[0].Items[0];
     Equal("33.3333333", item.UnitPriceDecimal);
     Equal("100", item.AmountDecimal);
     Equal(true, item.AllowSubtotalRounding);
 }
 
-static void TestCoupangWholeOrderTotal()
+static void TestCoupangRowTotals()
 {
-    IReadOnlyList<IReadOnlyList<string>> rows =
-    [
-        ["訂單編號", "顯示產品名稱", "數量", "訂購人姓名", "應開立予買家之發票金額", "應開立予酷澎之發票金額", "統一編號", "銷售價格"],
-        ["ORDER-240", "商品甲", "1", "買家", "240", "0", "", "120"],
-        ["ORDER-240", "商品乙", "1", "買家", "240", "0", "", "120"],
-    ];
-    var order = CoupangImporter.ParseRows(rows).Single();
-    Equal(240L, order.TotalAmount);
-    Equal(120L, order.Items[0].Amount);
-    Equal(120L, order.Items[1].Amount);
+    // 銷售價格 is the row total: two at 80 is 160, never 320.
+    var order = CoupangOrders(
+        ["160", "", "0.0", "0", "買家", "2", "商品甲", "540", "ORDER-1"],
+        ["380", "", "0.0", "0", "買家", "1", "商品乙", "540", "ORDER-1"]).Single();
+    Equal(540L, order.TotalAmount);
+    Equal("商品甲:2x80=160|商品乙:1x380=380", CoupangLines(order));
+}
+
+static void TestCoupangShippingAndDiscount()
+{
+    var orders = CoupangOrders(
+        ["150", "", "0.0", "67", "買家", "1", "商品", "217", "SHIPPING"],
+        ["660", "", "50.0", "0", "買家", "2", "商品", "610", "DISCOUNT"],
+        ["600", "", "N/A", "0", "買家", "1", "商品", "500", "NOT-SHIPPED"]);
+    Equal("商品:1x150=150|運費:1x67=67", CoupangLines(orders[0]));
+    Equal("商品:2x330=660|折扣:1x-50=-50", CoupangLines(orders[1]));
+    Equal("商品:1x600=600|折扣:1x-100=-100", CoupangLines(orders[2]));
+    Equal("217,610,500", string.Join(",", orders.Select(order => order.TotalAmount)));
 }
 
 static void TestCoupangInconsistentTotals()
 {
-    IReadOnlyList<IReadOnlyList<string>> rows =
-    [
-        ["訂單編號", "顯示產品名稱", "數量", "訂購人姓名", "應開立予買家之發票金額", "應開立予酷澎之發票金額", "統一編號", "銷售價格"],
-        ["ORDER-X", "商品甲", "1", "買家", "120", "0", "", "120"],
-        ["ORDER-X", "商品乙", "1", "買家", "240", "0", "", "120"],
-    ];
-    Throws<InvalidDataException>(() => CoupangImporter.ParseRows(rows));
+    Throws<InvalidDataException>(() => CoupangOrders(
+        ["120", "", "0", "0", "買家", "1", "商品甲", "120", "ORDER-X"],
+        ["120", "", "0", "0", "買家", "1", "商品乙", "240", "ORDER-X"]));
+    Throws<InvalidDataException>(() => CoupangOrders(["600", "", "50", "0", "買家", "1", "商品", "500", "ORDER-X"]));
+    Throws<InvalidDataException>(() => CoupangOrders(["100", "", "N/A", "0", "買家", "1", "商品", "120", "ORDER-X"]));
 }
 
 static (IReadOnlyList<IReadOnlyList<string>> Head, IReadOnlyList<IReadOnlyList<string>> Detail)
