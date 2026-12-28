@@ -5,7 +5,7 @@
 ## 帳號紀錄（CYID 0.7.0）— 2026-12-28
 
 - Source **0.7.0 Build 0／consumer contract 1.7.0**（minimum 1.0.0，**BACKWARD_COMPATIBLE**）：`GET /v1/admin/identity/account-log`、migration `0011_account_audit_log.sql`；恢復新增／刪除帳號 Audit。
-- [ ] PR CI、合併、部署 CYID 0.7.0；CY Web 同步 canonical 鏡像後上線「異動紀錄／帳號紀錄」頁籤。
+- [ ] #749 CI、合併、部署 CYID 0.7.0；CY Web 同步 canonical 鏡像後上線「異動紀錄／帳號紀錄」頁籤。
 - 已驗證帳號仍可刪除（`allowVerifiedDeletion=true`）是另一項待恢復設定，見下方「測試期帳號刪除」。
 
 ## 共用左邊目錄元件（CYID 0.6.0）— 2026-12-27
