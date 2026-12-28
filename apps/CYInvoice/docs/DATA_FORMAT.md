@@ -2,7 +2,7 @@
 
 本文件記錄C#／WinForms本機資料格式與相容演進，更新2026-12-28。永久規則以PROJECT_RULES.md及根三層治理為準；本機SQLite schema_version=1與遠端D1 schema25是不同版本序列，不能互換。
 
-- 現行正式版 **V3.3.0**；版本狀態以 [README](../README.md#版本狀態) 為準。
+- 現行正式版 **V3.3.1**；版本狀態以 [README](../README.md#版本狀態) 為準。
 - 主要本機資料庫：`Data/CYInvoice.db`。
 - 安全設定：`Data/settings.json`。
 - 舊 `invoices.json`／`buyer_names.json` 只作首次 SQLite 遷移來源與保留備份，不再是主要寫入資料。

@@ -1,6 +1,6 @@
 # CYInvoice V4.0 規劃
 
-更新日期：2026-12-28（Asia/Taipei）。正式版 **V3.3.0**（2026-12-28 發行，[正式 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v3.3.0)）；原 Worker **Cloud 0.9.20**，正式 D1 schema 25（migration 0001～0025 已全部套用）。V3.0 起只支援 Local／CYID Cloud；本公司已使用 CYID，舊帳號已退役。版本歷史見 [CHANGELOG](../CHANGELOG.md)，部署與維護證據見 [MCP 交接](V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)，流程契約見 [V3.2 計畫](V3_2_IMPLEMENTATION_PLAN.md) 與 [WO-3.3.0](work-orders/WO-3.3.0.md)。
+更新日期：2026-12-28（Asia/Taipei）。正式版 **V3.3.1**（2026-12-28 發行，[正式 Release](https://github.com/simonliu1118-byte/CYapps/releases/tag/cyinvoice-v3.3.1)）；原 Worker **Cloud 0.9.20**，正式 D1 schema 25（migration 0001～0025 已全部套用）。V3.0 起只支援 Local／CYID Cloud；本公司已使用 CYID，舊帳號已退役。版本歷史見 [CHANGELOG](../CHANGELOG.md)，部署與維護證據見 [MCP 交接](V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)，流程契約見 [V3.2 計畫](V3_2_IMPLEMENTATION_PLAN.md) 與 [WO-3.3.0](work-orders/WO-3.3.0.md)。
 
 V3.0～V3.3 原定範圍已全部完成並發行，沒有進行中或已排定的工程。本檔只保留 V4.0 內容，等未來有需求再啟動（使用者 2026-12-28）；原 `CLOUD_ROADMAP.md` 已併入本檔。真人驗收只在 [發行後待驗收](POST_RELEASE_ACCEPTANCE.md) 追蹤。
 

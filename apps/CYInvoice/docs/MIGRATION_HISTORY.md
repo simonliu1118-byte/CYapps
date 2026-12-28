@@ -1,6 +1,6 @@
 # CYInvoice V2 遷移紀錄
 
-更新：2026-12-28。現行正式版為 V3.3.0，搭配 Cloud 0.9.20／schema 25；版本與部署狀態以 [README「版本狀態」](../README.md#版本狀態) 為準。
+更新：2026-12-28。現行正式版為 V3.3.1，搭配 Cloud 0.9.20／schema 25；版本與部署狀態以 [README「版本狀態」](../README.md#版本狀態) 為準。
 
 工程待辦以 [TODO](TODO.md) 為唯一看板；V3.2流程以 [實作計畫](V3_2_IMPLEMENTATION_PLAN.md) 為準；本機維護證據與停點見 [MCP交接](V3_2_C_CLOUDFLARE_MCP_HANDOFF.md)。V3.0／V3.1延期真人驗收只在 [發行後待驗收](POST_RELEASE_ACCEPTANCE.md) 追蹤，RC_TEST只保留案例。
 

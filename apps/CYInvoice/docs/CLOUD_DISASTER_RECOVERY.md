@@ -2,7 +2,7 @@
 
 更新日期：2026-12-28（Asia/Taipei）。
 
-現行正式版為 V3.3.0，搭配 Cloud 0.9.20／schema 25；版本與部署狀態以 [README「版本狀態」](../README.md#版本狀態) 為準。 本文件保留裝置復原與可攜備份的設計／案例；尚未實際簽發／兌換復原碼、撤銷裝置或遠端還原。真人災復與異機金鑰驗收仍按唯一延期清單追蹤。
+現行正式版為 V3.3.1，搭配 Cloud 0.9.20／schema 25；版本與部署狀態以 [README「版本狀態」](../README.md#版本狀態) 為準。 本文件保留裝置復原與可攜備份的設計／案例；尚未實際簽發／兌換復原碼、撤銷裝置或遠端還原。真人災復與異機金鑰驗收仍按唯一延期清單追蹤。
 
 **歷史：2026-10-18 V3.0狀態**：Windows V3.0.0 Build 0 已正式發布；使用者確認 3.0 原 Cloudflare 安全升級已由本機 MCP 完成，這一輪未從本機 MCP 重新 readback，**不得依本文重跑 0014／0015／CYID_ONLY 退役**。CYWEB #192 復原 Source 已合併，私有 Binding 的實際可用性尚未在本輪查驗；真 Email／雙 Windows／DR-01～13 尚待實測。3.1 只做非折讓跨機 Work Item，3.2 才做折讓，其餘在 3.3。現行待辦以 [TODO.md](TODO.md) 最新章節、3.1 工程以 [V3_1_HANDOFF.md](V3_1_HANDOFF.md)、延期真人驗收以 [POST_RELEASE_ACCEPTANCE.md](POST_RELEASE_ACCEPTANCE.md) 為準，RC_TEST僅列案例。
 
