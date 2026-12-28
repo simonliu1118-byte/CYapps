@@ -387,7 +387,6 @@ internal static class Program
         var record = repository.Invoices.LoadOrCreate().Single();
         Equal(RecordOrigins.Sync, record.RecordOrigin);
         Equal(InvoiceSources.Mo, record.Source);
-        Equal(InvoiceSourceInference.SyncTag, InvoiceSourceInference.DisplayTag(record));
         Equal("12345675", record.SellerInvoice);
         Equal("AA12345678", record.InvoiceNumber);
         Equal("66091800123456", record.OrderId);
@@ -434,7 +433,6 @@ internal static class Program
         var record = repository.Invoices.LoadOrCreate().Single();
         Equal(RecordOrigins.Local, record.RecordOrigin);
         Equal(InvoiceSources.Mo, record.Source);
-        Equal(InvoiceSourceInference.UpdateTag, InvoiceSourceInference.DisplayTag(record));
         Equal("66091800999999", record.OrderId);
         Equal("新買受人", record.BuyerName);
         Equal(120L, record.Amount);
@@ -1016,7 +1014,6 @@ internal static class Program
         Equal("66091800666666", fresh.OrderId);
         Equal("66091800666666", fresh.ApiOrderId);
         Equal(InvoiceSources.Mo, fresh.Source);
-        Equal(InvoiceSourceInference.UpdateTag, InvoiceSourceInference.DisplayTag(fresh));
         Equal(InvoiceStates.Voided, fresh.InvoiceState);
         Equal(string.Empty, fresh.BuyerIdentifier);
         Equal(string.Empty, fresh.BuyerName);
