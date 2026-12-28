@@ -16,7 +16,11 @@ public class CoupangOrderImportTests
 
     private static string[] Row(string orderSn, string code, string invoice, string price, string shipping, string qty = "1",
         string carrier = "新竹物流", string taxId = "") =>
-        ["1", "B1", orderSn, "CH", carrier, "T100", code, "測試商品", invoice, "0.0", price, "已付費", shipping, qty, price, "按電鈴", taxId];
+        ["1", "B1", orderSn, "CH", carrier, "T100", code, "測試商品", invoice, "0.0", Subtotal(price, qty), "已付費", shipping, qty, price, "按電鈴", taxId];
+
+    // 銷售價格 is the row's subtotal: 選項價格 × 數量 (user's export 2026-12-28).
+    private static string Subtotal(string price, string qty) =>
+        decimal.TryParse(price, out var p) && decimal.TryParse(qty, out var q) ? (p * q).ToString(System.Globalization.CultureInfo.InvariantCulture) : price;
 
     [Fact]
     public void Maps_a_single_item_order_with_shipping()
@@ -119,5 +123,29 @@ public class CoupangOrderImportTests
         var result = CoupangOrderImport.Parse([["order_sn", "product_info"]]);
         Assert.Empty(result.Orders);
         Assert.Contains("酷澎", Assert.Single(result.Errors));
+    }
+
+    [Fact]
+    public void Quantity_two_takes_the_option_price_as_unit_price()
+    {
+        // The user's samples 2026-12-28 (amounts only): 數量 2, 選項價格 80, 銷售價格 160, 發票 160;
+        // 數量 2, 選項價格 330, 銷售價格 660, 發票 610 (酷澎 bore 50).
+        var result = CoupangOrderImport.Parse([Header,
+            ["1", "B1", "90000000000101", "CH", "新竹物流", "T101", "X00001", "測試商品", "160", "0", "160", "免運", "0", "2", "80", "", ""],
+            ["1", "B2", "90000000000102", "CH", "新竹物流", "T102", "X00002", "測試商品", "610", "50", "660", "免運", "0", "2", "330", "", ""]]);
+        Assert.Empty(result.Errors);
+        var first = CoupangOrderImport.ToImported(result.Orders[0], Mapping);
+        Assert.Equal([new ImportedItem("X00001", "2", "80")], first.Items);
+        var second = CoupangOrderImport.ToImported(result.Orders[1], Mapping);
+        Assert.Equal([new ImportedItem("X00002", "2", "330"), new ImportedItem("D901", "1", "-50")], second.Items);
+    }
+
+    [Fact]
+    public void Option_price_that_does_not_fit_the_subtotal_is_reported()
+    {
+        var result = CoupangOrderImport.Parse([Header,
+            ["1", "B1", "90000000000103", "CH", "新竹物流", "T103", "X00001", "測試商品", "150", "0", "150", "免運", "0", "2", "80", "", ""]]);
+        Assert.Empty(result.Orders);
+        Assert.Contains(result.Errors, e => e.Contains("選項價格", StringComparison.Ordinal));
     }
 }
