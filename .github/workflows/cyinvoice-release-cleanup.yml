@@ -1,0 +1,37 @@
+name: CYInvoice Release Cleanup
+
+# Removes superseded CYInvoice Releases (with their downloads) when the user asks for it
+# (user, 2026-12-28). Started by hand from main only, only for this project's own tags,
+# and never for the current latest Release. Git tags are kept.
+on:
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: "Release tags to delete, separated by spaces (cyinvoice-vX.Y.Z)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  delete-releases:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete the releases and keep their tags
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAGS: ${{ inputs.tags }}
+        run: |
+          set -euo pipefail
+          set -f
+          if [ "$GITHUB_REF_NAME" != "main" ]; then echo "Run from main only; got $GITHUB_REF_NAME"; exit 1; fi
+          current="cyinvoice-v$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[].tag_name' |
+            sed -nE 's/^cyinvoice-v([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' | sort -V | tail -1)"
+          for tag in $TAGS; do
+            if ! [[ "$tag" =~ ^cyinvoice-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "Not a CYInvoice release tag: $tag"; exit 1; fi
+            if [ "$tag" = "$current" ]; then echo "Refusing to delete the current release: $tag"; exit 1; fi
+          done
+          for tag in $TAGS; do
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes
+            echo "Deleted release $tag; Git tag kept."
+          done

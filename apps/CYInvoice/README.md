@@ -164,6 +164,8 @@ V2.6.11 將正常等待拆到「處理中」；「上傳問題」仍以單一表
 
 正式 Release 只有在使用者當次工作明確要求 `release` 後才執行。
 
+使用者要求刪除舊版 Release 時，從 `main` 手動執行 `cyinvoice-release-cleanup.yml` 並填入要刪的 tag；只刪 Release 與安裝檔、保留 Git tag，並拒絕刪除目前最新版。
+
 ## 目錄
 
 ```text
