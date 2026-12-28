@@ -19,7 +19,7 @@ V3.2.9 Build 3 已完成工程實作，本批未接觸正式資源。
 5. `deploy`＋`allowance_activation=enable`：重新開啟折讓，checkpoint 17:45:13Z。
 6. 後檢：migration 25 筆、最後 0025；`unknown_issue_requests`、`invoice_repair_issues` 皆 0 筆；裝置 5、折讓申請 4、發票作廢 0 不變。三次部署 log 掃描 D1／Worker 識別碼與 workers.dev 皆 0 筆。
 
-剩餘：雙機真人驗收（工作單 §7）；通過後由審查者處理 V3.3.0 正式版。
+桌面 V3.3.0 已於 2026-12-28 發行，沿用本次部署。剩餘：雙機真人驗收（工作單 §7）。
 
 ## 原部署計畫（已於 2026-12-15 執行，保留作為流程參考）：Cloud 0.9.20＋schema 25
 
@@ -75,7 +75,7 @@ V3.2.1 依光貿官方文件修正雲端兩處：發票作廢判斷補 B2B `A050
 
 2026-12-06 唯讀查核確認原 Worker 仍由該版本承接 100% 流量，健康檢查回報 storage 正常及 schema 23。部署 marker 為 23，兩個身分綁定指向正式 CYID，原 D1 綁定及折讓旗標仍與部署紀錄一致。本次查核範圍為 Worker 部署設定及健康回應。
 
-#602 的主要功能已由 #616 發行。剩餘兩項桌面行為已在 #657 合併為 V3.1.52 Build 1，原 #602 已關閉。雲端摘要沿用本機投影並逐欄處理缺值，Local 退回成功後沿用本機刷新。GitHub Windows Build（含啟動與封裝檢查）、Cloud Check 及 Governance Check 均通過。工程包搭配既有 Cloud 0.9.15，最新正式版為 V3.1.52。真人、DPI 與跨機驗收仍依原清單追蹤。見 [#657](https://github.com/simonliu1118-byte/CYapps/pull/657)、[Windows CI 與工程包](https://github.com/simonliu1118-byte/CYapps/actions/runs/47547373988) 與 [TODO](TODO.md#現行待辦)。
+#602 的主要功能已由 #616 發行。剩餘兩項桌面行為已在 #657 合併為 V3.1.52 Build 1，原 #602 已關閉。雲端摘要沿用本機投影並逐欄處理缺值，Local 退回成功後沿用本機刷新。GitHub Windows Build（含啟動與封裝檢查）、Cloud Check 及 Governance Check 均通過。工程包搭配既有 Cloud 0.9.15，最新正式版為 V3.1.52。真人、DPI 與跨機驗收仍依原清單追蹤。見 [#657](https://github.com/simonliu1118-byte/CYapps/pull/657)、[Windows CI 與工程包](https://github.com/simonliu1118-byte/CYapps/actions/runs/47547373988) 與 [TODO](TODO.md)。
 
 - 沿原canonical deployment-preflight完成before→deploy→after，原Worker Cloud0.9.14→0.9.15、單一不可變版本100%流量；線上bundle與固定Source一致，health平台版本吻合，storage=ok、CYID_ONLY、schema／marker23、migration history及FK核對通過。
 - 原Workspace、5台Device、配對／邀請、雜湊與安全稽核連續性通過。正式CYID的兩個service binding、scope、Secrets繼承、Routes及全部設定保留；三個正常折讓旗標維持true，舊人工旗標維持關閉或未設定。
