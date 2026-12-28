@@ -252,12 +252,12 @@ export async function handleDeleteEmployee(
     emailVerificationScope(actor.workspaceId, employee.employee_id), employee.employee_id)];
   if (ACCOUNT_LIFECYCLE_TESTING.recordCreateDeleteAudit) statements.push(env.DB.prepare(
     `INSERT INTO identity_audit_events(event_id, workspace_id, actor_employee_id,
-      event_type, detail_json, created_at)
-     SELECT ?1, ?2, ?3, 'employee_pending_activation_deleted', ?4, ?5
+      event_type, detail_json, created_at, target_employee_no, target_name)
+     SELECT ?1, ?2, ?3, 'employee_pending_activation_deleted', ?4, ?5, ?7, ?8
      WHERE NOT EXISTS (SELECT 1 FROM employees WHERE employee_id = ?6)`
   ).bind(`audit_${crypto.randomUUID()}`, actor.workspaceId, actor.employeeId,
-    JSON.stringify({ employeeId: employee.employee_id, employeeNo: employee.employee_no }),
-    new Date().toISOString(), employee.employee_id));
+    JSON.stringify({ employeeId: employee.employee_id, employeeNo: employee.employee_no, roleKey: employee.role_key }),
+    new Date().toISOString(), employee.employee_id, employee.employee_no, employee.name));
   const results = await env.DB.batch(statements);
   const deleted = results[0].results?.[0] as { employee_id: string; employee_no: string } | undefined;
   if (!deleted) return json(env, requestId, 409, {
@@ -443,12 +443,19 @@ export async function handleUpdateEmployee(
       ).bind(activationScope(actor.workspaceId, existing.employee_id)),
     );
   }
+  // [before, after] of what really changed; the Email address itself is never recorded.
+  const changes: Record<string, JsonValue> = {};
+  if (row.employee_no !== existing.employee_no) changes.employeeNo = [existing.employee_no, row.employee_no];
+  if (row.name !== existing.name) changes.displayName = [existing.name, row.name];
+  if (roleChanged) changes.roleKey = [existing.role_key, row.role_key];
+  if (row.enabled !== existing.enabled) changes.enabled = [existing.enabled === 1, row.enabled === 1];
+  const onlyStatus = Object.keys(changes).join() === "enabled" && !emailChanged;
   statements.push(
     env.DB.prepare(
       `INSERT INTO identity_audit_events(
          event_id, workspace_id, actor_employee_id, target_employee_id,
          event_type, detail_json, created_at
-       ) VALUES(?1, ?2, ?3, ?4, 'employee_updated', ?5, ?6)`
+       ) VALUES(?1, ?2, ?3, ?4, ?7, ?5, ?6)`
     ).bind(
       `audit_${crypto.randomUUID()}`,
       actor.workspaceId,
@@ -459,9 +466,11 @@ export async function handleUpdateEmployee(
         enabled: row.enabled === 1,
         roleKey: row.role_key,
         emailChanged,
+        changes,
         revision: row.revision,
       }),
       now,
+      onlyStatus ? "employee_status_updated" : "employee_updated",
     ),
   );
   await env.DB.batch(statements);
@@ -566,7 +575,7 @@ export async function handleSetEmployeeIdentityAdmin(
       actor.workspaceId,
       actor.employeeId,
       target.employee_id,
-      JSON.stringify({ enabled, revision: updated.revision }),
+      JSON.stringify({ enabled, previousEnabled: target.identity_admin === 1, revision: updated.revision }),
       now,
     ),
   ]);

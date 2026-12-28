@@ -7,6 +7,7 @@ import { canonicalSsoReturnUrl } from "./sso-return-url";
 import type { Env, JsonValue } from "./types";
 
 type AccessTargetRow = {
+  access_enabled: number | null;
   employee_id: string;
   role_key: StoredEmployeeRole;
   identity_admin: number;
@@ -342,13 +343,15 @@ export async function handlePutDirectApplicationAccess(
   }
 
   const target = await env.DB.prepare(
-    `SELECT e.employee_id, e.role_key, e.identity_admin, w.super_admin_employee_id
+    `SELECT e.employee_id, e.role_key, e.identity_admin, w.super_admin_employee_id,
+            (SELECT enabled FROM employee_application_access x
+              WHERE x.workspace_id = ?1 AND x.employee_id = ?2 AND x.application_id = ?3) AS access_enabled
        FROM employees e
        JOIN workspaces w ON w.workspace_id = e.workspace_id
       WHERE e.workspace_id = ?1
         AND e.employee_id = ?2
       LIMIT 1`
-  ).bind(actor.workspaceId, employeeId).first<AccessTargetRow>();
+  ).bind(actor.workspaceId, employeeId, applicationId).first<AccessTargetRow>();
   if (!target) {
     return json(env, requestId, 404, {
       error: { code: "EMPLOYEE_NOT_FOUND", message: "Employee was not found." },
@@ -401,7 +404,7 @@ export async function handlePutDirectApplicationAccess(
     targetEmployeeId: target.employee_id,
     applicationId,
     eventType: "employee_application_access_updated",
-    detail: { enabled },
+    detail: { enabled, previousEnabled: target.access_enabled === 1 },
   });
 
   return json(env, requestId, 200, {
