@@ -2,7 +2,12 @@ using System.Globalization;
 
 namespace CYERPAutoInput;
 
-internal sealed record CoupangOrderLine(string ItemCode, decimal Quantity, decimal Price, decimal InvoiceAmount, string Name);
+/// <summary>
+/// One product row. <see cref="Price"/> is the unit price (選項價格) and <see cref="Amount"/> the row's
+/// 銷售價格, which is the row's subtotal: 選項價格 × 數量 (user's export 2026-12-28: 數量 2, 選項價格 80,
+/// 銷售價格 160).
+/// </summary>
+internal sealed record CoupangOrderLine(string ItemCode, decimal Quantity, decimal Price, decimal InvoiceAmount, string Name, decimal Amount);
 
 internal sealed record CoupangOrder(
     int SourceRow,
@@ -17,8 +22,8 @@ internal sealed record CoupangOrder(
     /// <summary>應開立予買家之發票金額 summed over the rows (includes the shipping).</summary>
     public decimal InvoiceTotal => Lines.Sum(l => l.InvoiceAmount);
 
-    /// <summary>折價券＝Σ(銷售價格×數量)＋運費−買家發票金額 (zero in the known samples).</summary>
-    public decimal Discount => Lines.Sum(l => l.Price * l.Quantity) + Shipping - InvoiceTotal;
+    /// <summary>折價券＝Σ銷售價格（each row's subtotal）＋運費−買家發票金額.</summary>
+    public decimal Discount => Lines.Sum(l => l.Amount) + Shipping - InvoiceTotal;
 }
 
 internal sealed record CoupangImportResult(IReadOnlyList<CoupangOrder> Orders, IReadOnlyList<string> Errors);
@@ -34,7 +39,9 @@ internal sealed record CoupangMapping(
     string PromotionItemCode = "");
 
 /// <summary>
-/// Parses the 酷澎 DeliveryList export (.xlsx). Rules (user, 2026-10-11): 單價＝銷售價格; 運費
+/// Parses the 酷澎 DeliveryList export (.xlsx). Rules (user, 2026-10-11; 2026-12-28: 單價＝選項價格,
+/// 銷售價格 is the row's subtotal 選項價格 × 數量 — before, 銷售價格 was taken as the unit price and
+/// an item bought twice or more came out at twice its price with a 折價券 taking it back); 運費
 /// as exported (0 when free); 應開立予酷澎之發票金額, 配送訊息 and 捆綁配送編號 are ignored; a
 /// blank 統一編號 means no buyer tax ID. Only single-item orders have been seen so far; rows
 /// with the same 訂單編號 are grouped and an order whose amounts do not reconcile is left out.
@@ -97,12 +104,22 @@ internal static class CoupangOrderImport
                 var number = i + 1;
                 if (!TryAmount(Cell(row, "數量"), out var quantity) || quantity <= 0 || quantity != decimal.Truncate(quantity))
                 { problems.Add($"第 {number} 個商品的數量「{Cell(row, "數量")}」不是正整數。"); continue; }
-                if (!TryAmount(Cell(row, "銷售價格"), out var price) || price < 0)
+                if (!TryAmount(Cell(row, "銷售價格"), out var amount) || amount < 0)
                 { problems.Add($"第 {number} 個商品的銷售價格「{Cell(row, "銷售價格")}」無法辨識。"); continue; }
+                // The unit price is 選項價格; an export without it gives 銷售價格 ÷ 數量.
+                decimal price;
+                if (columns.ContainsKey("選項價格") && Cell(row, "選項價格").Length > 0)
+                {
+                    if (!TryAmount(Cell(row, "選項價格"), out price) || price < 0)
+                    { problems.Add($"第 {number} 個商品的選項價格「{Cell(row, "選項價格")}」無法辨識。"); continue; }
+                    if (price * quantity != amount)
+                    { problems.Add($"第 {number} 個商品的選項價格 {Number(price)} × 數量 {Number(quantity)} 不等於銷售價格 {Number(amount)}。"); continue; }
+                }
+                else price = Math.Round(amount / quantity, 4, MidpointRounding.AwayFromZero);
                 if (!TryAmount(Cell(row, InvoiceHeader), out var invoice) || invoice < 0)
                 { problems.Add($"第 {number} 個商品的買家發票金額「{Cell(row, InvoiceHeader)}」無法辨識。"); continue; }
                 var name = Cell(row, "顯示產品名稱") is { Length: > 0 } shown ? shown : Cell(row, "註冊商品名稱");
-                lines.Add(new CoupangOrderLine(Cell(row, "公司商品代碼"), quantity, price, invoice, name));
+                lines.Add(new CoupangOrderLine(Cell(row, "公司商品代碼"), quantity, price, invoice, name, amount));
             }
 
             // Multi-item layout is not known yet: shipping is taken once, from the first row
@@ -118,11 +135,11 @@ internal static class CoupangOrderImport
             if (problems.Count == 0 && lines.Count > 1 && lines.Select(l => l.InvoiceAmount).Distinct().Count() == 1)
             {
                 var whole = lines[0].InvoiceAmount;
-                var listed = lines.Sum(l => l.Price * l.Quantity) + shipping;
+                var listed = lines.Sum(l => l.Amount) + shipping;
                 if (whole <= listed && whole * lines.Count > listed)
                 {
                     repeated = true;
-                    var split = lines.Select(l => l with { InvoiceAmount = l.Price * l.Quantity }).ToList();
+                    var split = lines.Select(l => l with { InvoiceAmount = l.Amount }).ToList();
                     var rest = whole - split.Take(split.Count - 1).Sum(l => l.InvoiceAmount);
                     split[^1] = split[^1] with { InvoiceAmount = rest };
                     lines = split;
