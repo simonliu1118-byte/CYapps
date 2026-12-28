@@ -1,6 +1,6 @@
 # CYCloud Identity Consumer Integration Standard
 
-> **Contract version:** `1.6.0`
+> **Contract version:** `1.7.0`
 >
 > **Minimum compatible consumer version:** `1.0.0`
 >
@@ -432,13 +432,36 @@ Consumer-owned business history/member projections are retained and must never
 be rebound by employee number or email. Recreating the same number/email receives
 a fresh employeeId, no inherited Session or App/Module Access.
 
-For this testing exception only, new-account creation (including its initial
-Email delivery result) and account deletion do not append Identity audit events.
-Existing audit history and other events, including password/verification, resend,
-role/access changes and application registration, remain intact. The source-owned
-`ACCOUNT_LIFECYCLE_TESTING` defaults must be restored to verified deletion=false
-and create/delete audit=true before the first business release. Root project TODO
-tracks restoration and actual acceptance; this is not a permanent rules change.
+Account creation (including its initial Email delivery result) and account
+deletion append Identity audit events again since contract 1.7.0; they were
+suppressed from 2026-10-15 to 2026-12-28. The remaining source-owned
+`ACCOUNT_LIFECYCLE_TESTING` default, verified deletion=true, must be restored to
+false before the first business release. Root project TODO tracks restoration and
+actual acceptance; this is not a permanent rules change.
+
+### 17.3 Account log — 1.7.0
+
+`GET /v1/admin/identity/account-log` lets the current Super Admin, through the core
+account application Session only, read who changed which account and when. It is
+optional and read-only; every other caller receives `403 CORE_SUPER_ADMIN_REQUIRED`.
+
+- Query (all optional): `scope` (`account` default, or `all` to add password,
+  verification, security-policy and application-registration events), `actions`
+  (comma list of `created`, `updated`, `status`, `deleted`, `application_access`,
+  `identity_admin`, `super_admin`; overrides `scope`), `from` (inclusive) and `to`
+  (exclusive) ISO instants, `q` (employee number or name of either person, at most
+  100 characters), `limit` (1-100, default 50), `cursor`. Anything else is
+  `400 INVALID_ACCOUNT_LOG_QUERY`.
+- Result: `{events, nextCursor}`, newest first. Each event has `eventId`,
+  `eventType`, `occurredAt`, `actor` and `target` (`{employeeNo, displayName}` as
+  they were at that moment, or `null`), `application`
+  (`{displayName, displayNameZh}` or `null`) and `detail`.
+- `detail` only ever holds `changes` (`employeeNo`, `displayName`, `roleKey`,
+  `enabled`, each `[before, after]`), `emailChanged`, `enabled`, `previousEnabled`
+  and `roleKey`. Events older than 1.7.0 may lack before-values. No password,
+  Email address, code, token or internal employee ID is returned.
+- Single sign-on handoffs are never listed. Consumers must show an unknown
+  `eventType` generically instead of failing.
 
 ## 18. Consumer adoption and update procedure
 

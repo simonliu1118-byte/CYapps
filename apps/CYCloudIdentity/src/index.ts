@@ -1,3 +1,4 @@
+import { handleAccountLog } from "./account-log";
 import {
   handleChangeOwnPassword,
   handleConfirmOwnEmailChange,
@@ -128,6 +129,9 @@ export default {
 
       if (request.method === "GET" && url.pathname === "/v1/admin/identity/snapshot") {
         return await handleRoleAccessSnapshot(request, env, requestId);
+      }
+      if (request.method === "GET" && url.pathname === "/v1/admin/identity/account-log") {
+        return await handleAccountLog(request, env, requestId);
       }
       if (request.method === "POST" && url.pathname === "/v1/admin/identity/applications") {
         return await handleRegisterWorkspaceApplication(request, env, requestId);
