@@ -45,6 +45,10 @@ Implementation review evidence: `docs/COMPATIBILITY_REVIEW.md` records obsolete 
 
 架構以可用免費額度為預設，不自動啟用付費方案。實際 quota、deployment state 與 rollout gate 只記錄在 `TODO.md`／deployment docs。
 
+### 0.7.0 帳號紀錄
+
+新增 `GET /v1/admin/identity/account-log`：超級管理員由 CY Web 查看帳號的新增、修改、停用／啟用、刪除、App 權限、帳號管理員與超級管理員轉移，含操作人、對象與改前改後。恢復記錄新增／刪除帳號；紀錄保存當時的員工編號與姓名（migration `0011`）。不記錄密碼與 Email 內容。介面見 `docs/CONSUMER_INTEGRATION_STANDARD.md` §17.3。
+
 ### 0.6.0 共用左邊目錄元件
 
 新增公開、免登入的 `GET /ui/side-nav/v1.js`：Web Component `<cy-side-nav>`（左邊目錄，手機為滑出選單）與 `<cy-nav-toggle>`（手機上方列的 ≡ 按鈕），以及 `GET /ui/theme-switch/v1.js`：`<cy-theme-switch>`（系統／淺色／深色切換，預設放在帳號選單旁，見 `docs/SHARED_THEME_SWITCH.md`）。所有網站共用，以 CY Web 為標準。目錄項目、路由與權限屬各 App；API 見 `docs/SHARED_SIDE_NAV.md`；consumer contract 1.6.0（向下相容，最低 1.0.0）。無 migration。

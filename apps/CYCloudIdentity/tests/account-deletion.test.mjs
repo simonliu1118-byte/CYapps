@@ -37,8 +37,10 @@ test("verified deletion cascades authentication material, retains history and al
     for (const table of ["employees", "employee_credentials", "employee_initial_credentials", "identity_sessions", "employee_application_access"])
       assert.equal(exists(f, table), 0, table);
     assert.equal(exists(f,"email_otp_challenges","challenge_id","challenge-target"),0);
-    assert.equal(f.db.prepare("SELECT count(*) AS n FROM identity_audit_events").get().n,1);
-    assert.equal(f.db.prepare("SELECT target_employee_id FROM identity_audit_events").get().target_employee_id,null);
+    // History survives, unlinked but still naming the person; the deletion itself is recorded.
+    assert.deepEqual(f.db.prepare("SELECT event_type,target_employee_id,target_employee_no,target_name FROM identity_audit_events ORDER BY created_at").all().map(row=>({...row})),[
+      {event_type:"employee_password_changed",target_employee_id:null,target_employee_no:"0002",target_name:"Synthetic Target"},
+      {event_type:"employee_pending_activation_deleted",target_employee_id:null,target_employee_no:"0002",target_name:"Synthetic Target"}]);
     const response = await worker.fetch(req("employees", "POST", {employeeNo:"0002",displayName:"New Synthetic",email:"target@example.test"}),f.env);
     const body = await response.json();
     assert.equal(response.status,201);
@@ -46,7 +48,7 @@ test("verified deletion cascades authentication material, retains history and al
     assert.equal(body.employee.emailVerified,false);
     assert.equal(body.emailVerificationDelivery.sent,false);
     assert.equal(exists(f,"employee_application_access","employee_id",body.employee.employeeId),0);
-    assert.equal(f.db.prepare("SELECT count(*) AS n FROM identity_audit_events").get().n,1);
+    assert.equal(f.db.prepare("SELECT count(*) AS n FROM identity_audit_events WHERE event_type IN ('employee_created_pending_activation','employee_activation_email_failed') AND target_name='New Synthetic'").get().n,2);
   } finally { f.db.close(); }
 });
 test("protected and foreign Workspace accounts cannot be deleted",async()=>{
@@ -73,10 +75,9 @@ test("non-core Session and restored defaults retain verified protection; pending
     f.db.exec("UPDATE identity_sessions SET application_id='CORE_TEST' WHERE employee_id='employee-one'");
     assert.equal((await remove(f)).status,409);
     f.db.exec("DELETE FROM employee_credentials WHERE employee_id='employee-target'; UPDATE employees SET activated_at=NULL,email_verified_at=NULL WHERE employee_id='employee-target'");
-    testing.recordCreateDeleteAudit=true;
     assert.equal((await remove(f)).status,200);
     assert.equal(f.db.prepare("SELECT count(*) AS n FROM identity_audit_events WHERE event_type='employee_pending_activation_deleted'").get().n,1);
-  }finally{testing.allowVerifiedDeletion=true;testing.recordCreateDeleteAudit=false;f.db.close();}
+  }finally{testing.allowVerifiedDeletion=true;f.db.close();}
 });
 test("snapshot capability and HTML/text Email links come from the actual new-account pipeline",async()=>{
   const f=setup();const original=globalThis.fetch;let mail;
@@ -87,7 +88,7 @@ test("snapshot capability and HTML/text Email links come from the actual new-acc
     const response=await worker.fetch(req("employees","POST",{employeeNo:"0019",displayName:"Synthetic Mail",email:"mail@example.test"}),f.env);
     assert.equal(response.status,201);assert.equal((await response.json()).emailVerificationDelivery.sent,true);
     assert.match(mail.textContent,/https:\/\/portal\.example\.test\//);assert.match(mail.htmlContent,/<a href="https:\/\/portal\.example\.test\/">/);
-    assert.equal(f.db.prepare("SELECT count(*) AS n FROM identity_audit_events WHERE event_type IN ('employee_created_pending_activation','employee_activation_email_sent','employee_activation_email_failed')").get().n,0);
+    assert.equal(f.db.prepare("SELECT count(*) AS n FROM identity_audit_events WHERE event_type IN ('employee_created_pending_activation','employee_activation_email_sent','employee_activation_email_failed')").get().n,2);
     f.db.exec("UPDATE employee_initial_credentials SET sent_at='2026-01-01' WHERE employee_id=(SELECT employee_id FROM employees WHERE employee_no='0019')");
     const id=f.db.prepare("SELECT employee_id FROM employees WHERE employee_no='0019'").get().employee_id;
     const resend=await worker.fetch(req(`employees/${id}/email-verification/resend-initial`,"POST",{}),f.env);

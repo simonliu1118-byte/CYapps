@@ -2,6 +2,12 @@
 
 > 本文件只記錄 **current implementation status 與下一步**；不是永久規則來源。永久規則讀 `PROJECT_RULES.md`，產品/API/UI contract 讀 `README.md` 所列 active documents。
 
+## 帳號紀錄（CYID 0.7.0）— 2026-12-28
+
+- Source **0.7.0 Build 0／consumer contract 1.7.0**（minimum 1.0.0，**BACKWARD_COMPATIBLE**）：`GET /v1/admin/identity/account-log`、migration `0011_account_audit_log.sql`；恢復新增／刪除帳號 Audit。
+- [ ] PR CI、合併、部署 CYID 0.7.0；CY Web 同步 canonical 鏡像後上線「異動紀錄／帳號紀錄」頁籤。
+- 已驗證帳號仍可刪除（`allowVerifiedDeletion=true`）是另一項待恢復設定，見下方「測試期帳號刪除」。
+
 ## 共用左邊目錄元件（CYID 0.6.0）— 2026-12-27
 
 - Source **0.6.0 Build 0／consumer contract 1.6.0**（minimum 1.0.0，**BACKWARD_COMPATIBLE**）：`/ui/side-nav/v1.js`（`<cy-side-nav>`、`<cy-nav-toggle>`）、`/ui/theme-switch/v1.js`（`<cy-theme-switch>`），無 migration。
@@ -46,7 +52,7 @@
 - [x] Local TypeScript／95項Node回歸與實際本機Worker/D1新增→拒絕一般ADMIN刪已驗證→SA刪除→舊Session/密碼拒絕→同編號/Email重建→無繼承App Access／FK檢查通過；新增/刪除Audit為零、其他Audit保留，HTML/text初寄與重寄實際adapter pipeline通過（Email transport為stub）。
 - [ ] exact-head CI／正式既有provider部署；不重播authority、不建test Worker。
 - [ ] 受控真人新增→實際收信連結→驗證→新密碼登入→刪除→同編號／Email重建驗收；未操作真人帳號。
-- [ ] **第一版業務上線前恢復**：`src/account-lifecycle-testing.ts` 的 allowVerifiedDeletion=false、recordCreateDeleteAudit=true，更新consumer契約／Web mirror並部署，驗收已驗證帳號不可刪、pending刪除及新增／刪除Audit正常；完成後收斂本暫時例外。
+- [ ] **第一版業務上線前恢復**：`src/account-lifecycle-testing.ts` 的 allowVerifiedDeletion=false（recordCreateDeleteAudit 已於 0.7.0 恢復），更新consumer契約／Web mirror並部署，驗收已驗證帳號不可刪、pending刪除及新增／刪除Audit正常；完成後收斂本暫時例外。
 
 ## Verification Email clickable CY Web link — 2026-10-13
 

@@ -453,13 +453,15 @@ for path in pathlib.Path(os.environ['STATE_DIR']).rglob('*.sqlite'):
     for table in ['employees','employee_credentials','employee_initial_credentials','identity_sessions','employee_application_access']:
         assert db.execute(f"SELECT count(*) FROM {table} WHERE employee_id='employee-test-user'").fetchone()[0]==0,table
     assert db.execute("SELECT count(*) FROM employee_application_access WHERE employee_id=?",(p['employee']['employeeId'],)).fetchone()[0]==0
-    assert db.execute("SELECT count(*) FROM identity_audit_events WHERE event_type IN ('employee_created_pending_activation','employee_pending_activation_deleted','employee_activation_email_sent','employee_activation_email_failed')").fetchone()[0]==0
+    # Create/delete are recorded again, and the deleted person stays readable by number and name.
+    assert db.execute("SELECT count(*) FROM identity_audit_events WHERE event_type='employee_pending_activation_deleted' AND target_employee_id IS NULL AND target_employee_no='0002' AND target_name IS NOT NULL").fetchone()[0]>=1
+    assert db.execute("SELECT count(*) FROM identity_audit_events WHERE event_type='employee_created_pending_activation' AND target_name='Synthetic Recreated'").fetchone()[0]==1
     assert db.execute('SELECT count(*) FROM identity_audit_events').fetchone()[0]>0
     assert not db.execute('PRAGMA foreign_key_check').fetchall()
     db.close()
 assert found
 PYTEST
-echo 'PASS verified-account deletion, credential/Session invalidation, fresh re-create, scoped audit suppression and foreign keys'
+echo 'PASS verified-account deletion, credential/Session invalidation, fresh re-create, create/delete audit and foreign keys'
 
 echo 'PASS Workspace USER/ADMIN/SUPER_ADMIN principal projection'
 echo 'PASS Identity Admin capability projection'

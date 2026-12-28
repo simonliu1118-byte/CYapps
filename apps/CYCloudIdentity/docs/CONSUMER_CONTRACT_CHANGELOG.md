@@ -2,6 +2,10 @@
 
 This changelog tracks consumer-visible CYCloud Identity contract revisions. It is a technical compatibility record, not a fourth permanent-rule layer.
 
+## 1.7.0 — 2026-12-28
+
+CYID Consumer Impact: **BACKWARD_COMPATIBLE**. 新增唯讀「帳號紀錄」`GET /v1/admin/identity/account-log`（consumer standard §17.3）：只限目前超級管理員透過 core account portal 讀取誰在何時對哪個帳號做了什麼；可依動作、期間、員工編號／姓名篩選並分頁。恢復記錄新增／刪除帳號（自 1.0.5 起暫停），員工資料、App 權限與帳號管理員的異動記下改前改後，只改啟用狀態時事件類型為 `employee_status_updated`；紀錄保存當時的員工編號與姓名，帳號刪除後仍可辨識。不記錄也不回傳密碼、Email 內容、交換碼或 token。Provider 0.7.0，migration `0011_account_audit_log.sql`（新增可空欄位、觸發器與索引）。既有欄位與接口不變；未採用的 consumer 不需變更；最低相容版本維持 1.0.0。CY Web 須同步 canonical 鏡像；provider 部署 0.7.0 之前，此接口回 404。
+
 ## 1.6.0 — 2026-12-27
 
 CYID Consumer Impact: **BACKWARD_COMPATIBLE**. 新增共用左邊目錄 Web Component `<cy-side-nav>` 與手機 ≡ 按鈕 `<cy-nav-toggle>`，由 CYID 以公開、免登入的 `GET /ui/side-nav/v1.js` 提供（標頭、版本與同源轉送規則同 §22）。有左邊目錄的網頁 App 應改用此元件（consumer standard §23；API 見 CYID `docs/SHARED_SIDE_NAV.md`）。目錄項目、路由與權限屬各 App。新增共用深淺色切換 `<cy-theme-switch>`（`GET /ui/theme-switch/v1.js`，standard §24），預設放在 `<cy-account-menu>` 的 `appearance` slot；帳號選單因此在電腦版把它顯示在按鈕左邊，原本放其他元素的 consumer 行為不變。Provider 0.6.0，無 migration。既有欄位與接口不變；未採用的 consumer 不需變更；最低相容版本維持 1.0.0。CY Web 須同步 canonical 鏡像。
