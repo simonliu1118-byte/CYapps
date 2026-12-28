@@ -144,7 +144,7 @@ internal sealed partial class ShopeeBatchRunner
                 // User LOG 2026-12-04: the first page of the day gave Chrome no page text and the
                 // menu was not seen in 30 s; the page is reloaded once and waited for again.
                 static OcrBox? Menu(Screen s) => s.Boxes.Where(b => b.Text.Trim() == "訂單").OrderBy(b => b.Top).FirstOrDefault();
-                var (early, earlyTop) = await WaitOrNullAsync(25, Menu);
+                var (early, earlyTop) = await WaitOrNullAsync(25, Menu, settled: true);
                 Screen shown;
                 OcrBox menuTop;
                 if (early is not null && earlyTop is not null) (shown, menuTop) = (early, earlyTop);
@@ -258,7 +258,7 @@ internal sealed partial class ShopeeBatchRunner
         // page is logged and told. Nothing new → the button is pressed once more (it only opens
         // the page; nothing ships before 確認出貨).
         static object? ShipPage(Screen s) => MoBatchScreens.ShipPageCount(s.Boxes) is { } n ? n : null;
-        var (ship, total) = await WaitOrNullAsync(10, ShipPage);
+        var (ship, total) = await WaitOrNullAsync(10, ShipPage, settled: true);
         if (ship is null || total is null)
         {
             string added;
@@ -269,7 +269,7 @@ internal sealed partial class ShopeeBatchRunner
                 if (added.Length == 0 && MoBatchScreens.Selected(now.Boxes) is { } still && still.Count == method.Count && MoBatchScreens.ShipSelectedButton(now.Boxes) is { } again)
                     Click(now, again, "批次出貨（再按一次）");
             }
-            (ship, total) = await WaitOrNullAsync(20, ShipPage);
+            (ship, total) = await WaitOrNullAsync(20, ShipPage, settled: true);
             if (ship is null || total is null)
                 throw new ShopeeBatchStop($"「{method.Name}」按「批次出貨」後沒有出現確認頁，未出貨。" + (added.Length > 0 ? $"MO店+ 頁面多了這些文字：{added}" : string.Empty), _shippedHint);
         }

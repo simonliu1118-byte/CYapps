@@ -299,6 +299,7 @@ internal sealed class ErpAutomationService
     {
         var result = new AutomationRunResult();
         LastSalesOrderNumber = string.Empty;
+        OpenedNewDocument = false;
         _noBatchItemCodes = snapshot.NoBatchItemCodes;
         if (snapshot.Values.TryGetValue("order_type", out var orderType))
             result.SalesOrderType = orderType.Trim();
@@ -315,6 +316,7 @@ internal sealed class ErpAutomationService
 
         progress.Report("ERP：確認新增狀態…");
         var isNewDocument = await EnsureInputModeAsync(root, cancellationToken);
+        OpenedNewDocument = isNewDocument;
 
         progress.Report("ERP：輸入表頭…");
         await FillHeaderAsync(root, snapshot, result, cancellationToken);
@@ -862,6 +864,9 @@ internal sealed class ErpAutomationService
         }
     }
 
+    /// <summary>The last run worked on a document seen to be new and empty at its start (only that one may be abandoned).</summary>
+    public bool OpenedNewDocument { get; private set; }
+
     /// <summary>Sales order number of the document the last run worked on (empty before one is read).</summary>
     public string LastSalesOrderNumber { get; private set; } = string.Empty;
 
@@ -1092,6 +1097,8 @@ internal sealed class ErpAutomationService
             if (presses < 6 && Environment.TickCount64 - pressedAt > (presses < 3 ? 1500 : 5000) && DetectMode(root) == ErpMode.Browse &&
                 Win32Automation.FindVisibleProcessPeerWindows(root).Count == 0)
             {
+                // ERP busy has the F5 waiting in its queue: another would come in on top of it later.
+                if (!NativeMethods.Answers(root)) continue;
                 var front = NativeMethods.GetForegroundWindow();
                 _log.Warn("state", $"F5 did not open a new document; again press={presses + 1} foreground_is_copi08={front == root} foreground_class={NativeMethods.ClassName(front)}");
                 // F5 goes only to COPI08 (elsewhere it would reload the browser page).
@@ -1119,7 +1126,13 @@ internal sealed class ErpAutomationService
             mode = DetectMode(root);
             if (mode != ErpMode.Input) continue;
 
+            // Still busy, ERP does not answer what the fields hold: read again for up to 3 s.
             var owner = ReadOwnerFields(root);
+            for (var again = 0; again < 12 && owner != ErpOwnerFields.BothEmpty; again++)
+            {
+                await Delay(250, cancellationToken);
+                owner = ReadOwnerFields(root);
+            }
             _log.Info("state", $"ERP entered input mode after_checks={checks} elapsed_ms={checks * 120} presses={presses} owner_fields={owner}");
             if (owner != ErpOwnerFields.BothEmpty)
                 throw new InvalidOperationException("按 F5 後 ERP 進入輸入狀態，但部門代號／業務人員不是空白，無法確認是新單據；已停止，請人工確認。");
@@ -1885,6 +1898,12 @@ internal sealed class ErpAutomationService
                 if (++closedWarnings > 3) throw new InvalidOperationException("ERP 一直跳庫存不足提示，無法進入明細欄位；已停止避免錯位，請人工處理。");
                 continue;
             }
+            if (editor == 0 && column == 0 && await CloseBlankItemMessageAsync(root, cancellationToken))
+            {
+                // 「[品號]欄位不可空白」: the row is there and empty; its cell is clicked again.
+                Win32Automation.PrepareForeground(root, _log);
+                continue;
+            }
             if (editor == 0)
             {
                 var focus = NativeMethods.FocusedControlOfForeground(root);
@@ -1901,8 +1920,9 @@ internal sealed class ErpAutomationService
                     await Delay(250, cancellationToken);
                 }
                 // Down pressed while ERP still took the last cell in made no new row (user LOG
-                // 2026-12-18: a sixth row never there, three clicks on nothing): asked for again.
-                else if (column == 0 && visibleRow > 0 && Win32Automation.FindVisibleProcessPeerWindows(root).Count == 0 &&
+                // 2026-12-18: a sixth row never there, three clicks on nothing): asked for again. Not at
+                // the first miss: ERP was then only slow, and the next click took (30 times in 13 days).
+                else if (attempt >= 2 && column == 0 && visibleRow > 0 && Win32Automation.FindVisibleProcessPeerWindows(root).Count == 0 &&
                          !await DetailRowExistsAsync(grid, geometry, visibleRow + 1, "cell-not-opened", cancellationToken))
                 {
                     _log.Info("detail", $"row {visibleRow + 1} is not there; Down again");

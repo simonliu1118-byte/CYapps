@@ -107,7 +107,7 @@ internal sealed partial class ShopeeBatchRunner
             static object? Card(Screen s) => CoupangScreens.IsSignIn(s.Boxes)
                 ? throw new ShopeeBatchStop("酷澎 Wing 沒有登入（畫面是賣家登入頁）；請在 Chrome 登入 Wing 後再執行。")
                 : CoupangScreens.StatusCard(s.Boxes, "訂單確認") is { } c ? c : null;
-            var (early, earlyCard) = await WaitOrNullAsync(25, Card);
+            var (early, earlyCard) = await WaitOrNullAsync(25, Card, settled: true);
             Screen page;
             object card;
             if (early is not null && earlyCard is not null) (page, card) = (early, earlyCard);

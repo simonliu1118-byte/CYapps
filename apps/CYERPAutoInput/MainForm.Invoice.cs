@@ -303,8 +303,9 @@ internal sealed partial class MainForm
     /// Nobody is typing into ERP or driving Chrome, and no run holds the mouse: a paper prompt may
     /// come now (it gives the mouse back, a person loads paper). Between a run's steps the session
     /// stays on, so the prompt never cuts a run in two.
+    /// 全自動印單 prompts at its own end only, never between two platforms.
     /// </summary>
-    private bool PaperMayPrompt => _paperHold == 0 && _automationCts is null && !_shopeeBatchRunning && _automationSession?.Active != true;
+    private bool PaperMayPrompt => _combined is null && _paperHold == 0 && _automationCts is null && !_shopeeBatchRunning && _automationSession?.Active != true;
 
     private async Task PaperTickAsync()
     {
@@ -680,7 +681,7 @@ internal sealed partial class MainForm
     {
         const string title = "酷澎全自動";
         if (Busy) return;
-        if (!ErpWindowReady() || _combined is null && !ErpFreeForFullAuto(title)) return;
+        if (!ErpWindowReady() || !ErpFreeForFullAuto(title)) return;
         var missing = new[]
         {
             _settings.CoupangOrderType.Length == 0 ? "酷澎銷貨單別" : null,

@@ -920,8 +920,9 @@ internal sealed partial class MainForm : Form
         RefreshErpState();
         if (_shownState is not (ErpDocumentState.New or ErpDocumentState.Modify or ErpDocumentState.InputUnconfirmed)) return true;
         _log.Info("automation", $"full auto refused: erp state {_shownState}");
-        MessageBox.Show(this, $"ERP 目前在「{BusyWord(_shownState)}」狀態，有一張還沒儲存的單據。\n\n請先在 ERP 儲存或放棄這張單、回到檢視，再開始全自動。",
-            title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        // Inside 全自動印單 the platform is left out before anything is shipped, and listed.
+        Tell(title, $"ERP 目前在「{BusyWord(_shownState)}」狀態，有一張還沒儲存的單據{(_combined is null ? string.Empty : $"，{title}沒有執行")}。\n\n請先在 ERP 儲存或放棄這張單、回到檢視，再開始全自動。",
+            MessageBoxIcon.Warning);
         return false;
     }
 
@@ -1622,7 +1623,7 @@ internal sealed partial class MainForm : Form
     private async Task RunShopeeBatchAsync(bool resume = false)
     {
         if (Busy) return;
-        if (!ErpWindowReady() || _combined is null && !ErpFreeForFullAuto(ShopeeBatchTitle)) return;
+        if (!ErpWindowReady() || !ErpFreeForFullAuto(ShopeeBatchTitle)) return;
         var missing = new[]
         {
             _settings.ShopeeOrderType.Length == 0 ? "蝦皮銷貨單別" : null,
@@ -1818,7 +1819,7 @@ internal sealed partial class MainForm : Form
             go = prompt.ShowDialog(this) == DialogResult.OK;
         token.ThrowIfCancellationRequested();
         Session.Begin(AutomationSession.BatchTitle);
-        if (!go) throw new ShopeeBatchStop($"黑貓寄件單按了取消，沒有列印（PDF 在 {folder}）。", true);
+        if (!go) throw new ShopeeBatchStop($"黑貓寄件單按了取消，沒有列印（PDF 在 {folder}）。", true) { NoRetry = true };
         try
         {
             await Task.Run(() => SlipPrinter.PrintAt(printer, label, drawn.LeftMm, drawn.TopMm, "黑貓寄件單 " + order.OrderSn), token);
@@ -1826,7 +1827,7 @@ internal sealed partial class MainForm : Form
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _log.Warn("shopee-batch", $"black cat print failed: {ex.GetType().Name}: {ex.Message}");
-            throw new ShopeeBatchStop($"黑貓寄件單送 {printer} 時出錯（{ex.Message}），PDF 在 {folder}。", true);
+            throw new ShopeeBatchStop($"黑貓寄件單送 {printer} 時出錯（{ex.Message}），PDF 在 {folder}。", true) { NoRetry = true };
         }
         _log.Info("shopee-batch", "black cat label printed on A4");
     }
@@ -1883,8 +1884,16 @@ internal sealed partial class MainForm : Form
         if (failure?.Message == ErpAutomationService.NewDocumentNotOpened)
         {
             for (var i = 0; i < 20 && _automation.ProbeStatus().Mode != ErpMode.Input; i++) await Task.Delay(500, token);
-            // Only a new document may be this program's (PROJECT_RULES §1); anything else is left alone.
+        }
+        // Only a new document may be this program's (PROJECT_RULES §1); anything else is left alone.
+        if (_automation.ProbeStatus().Mode == ErpMode.Input && !_automation.OpenedNewDocument)
+        {
             RefreshErpState();
+            for (var i = 0; i < 6 && _shownState != ErpDocumentState.New && _automation.ProbeStatus().Mode == ErpMode.Input; i++)
+            {
+                await Task.Delay(500, token); // ERP still busy: the state cannot be read yet
+                RefreshErpState();
+            }
             if (_automation.ProbeStatus().Mode == ErpMode.Input && _shownState != ErpDocumentState.New)
             {
                 _lastAbandonError = "ERP 上的單據不是新增狀態，無法確認是本程式建立的";
@@ -2045,7 +2054,7 @@ internal sealed partial class MainForm : Form
     {
         const string title = "MO店+ 全自動";
         if (Busy) return;
-        if (!ErpWindowReady() || _combined is null && !ErpFreeForFullAuto(title)) return;
+        if (!ErpWindowReady() || !ErpFreeForFullAuto(title)) return;
         var missing = new[]
         {
             _settings.MoOrderType.Length == 0 ? "MO店+ 銷貨單別" : null,
@@ -2675,7 +2684,9 @@ internal sealed partial class MainForm : Form
         if (!ConfirmRestartIfErpBusy(out var abandonFirst, _combined is null ? null : why => refusal = why))
         {
             if (_combined is null) return false;
-            Collect([new BatchSummarySection($"失敗 {orders.Count} 張：", orders.Select(o => $"{o.OrderSn}：{refusal}，未輸入 ERP").ToList())], null);
+            var left = orders.Where(o => ledger.Find(o.LedgerKey) is not { Status: LedgerStatus.Saved }).Select(o => $"{o.OrderSn}：{refusal}，未輸入 ERP")
+                .Concat(skippedInvalid.Select(i => i + "（資料不完整，未輸入 ERP）")).ToList();
+            Collect([new BatchSummarySection($"失敗 {left.Count} 張：", left), new BatchSummarySection("其他事項：", notes ?? [])], null);
             return true;
         }
 
@@ -2690,6 +2701,7 @@ internal sealed partial class MainForm : Form
         string? stoppedAt = null;
         var next = 0;
 
+        _lastRunError = null;
         await RunGuardedAsync(async token =>
         {
             if (abandonFirst) await AbandonCurrentErpDocumentAsync(token);
@@ -2763,7 +2775,11 @@ internal sealed partial class MainForm : Form
                 review.AddRange(result.Warnings.Select(w => $"{order.OrderSn}（{DocumentKeyText(result)}）第 {w.DetailRow} 列 {w.ItemCode}：{w.Message}"));
                 _log.Info("import", $"batch order saved index={next + 1}/{orders.Count} document={_log.Value(DocumentKeyText(result))}");
             }
-        });
+        }, quiet: true);
+        // Ended between two orders, or while a failed one was being abandoned: said, with the rest
+        // listed (an Esc there was not noticed, and 全自動印單 went on to the next platform).
+        if (stoppedAt is null && next < orders.Count)
+            stoppedAt = $"訂單 {orders[next].OrderSn}：" + (_lastRunError is { } fault ? $"{fault.Message}" : "已按 Esc 停止") + "；這張沒有儲存，請在 ERP 確認";
 
         string? stopped = null;
         if (stoppedAt is not null)
