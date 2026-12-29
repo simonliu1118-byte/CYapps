@@ -1,5 +1,9 @@
 # CYApps Governance Changelog
 
+## 2.3.82 — 2026/12/30
+
+- CYERPAutoQuery `PROJECT_RULES.md` §2：依使用者 2026-12-30 要求加入應付帳款查詢（ACPR12 未結案應付明細表）：流程同 ACRR18，只查全部廠商、不填條件，直接按「即時報表」；「選擇廠商代號」須為空；應付憑單張數與未付合計須等於報表合計列。只讀，不增加任何 ERP 寫入。不改其他 App 規則。
+
 ## 2.3.81 — 2026/12/27
 
 - CYERPAutoQuery `PROJECT_RULES.md` §2：新增供應廠商主檔同步 `SUPPLIER_SYNC`。使用者 2026-12-27 同意 CY Web 叫貨模組新增「供應商」頁，資料由 ERP 同步，因此 PURI01 進階設定除原本的名稱條件外，另允許程式固定產生、只讀的廠商代號條件（`PURMA.MA001` 範圍 >=／<=，或最多 100 個代號以 OR 連接的 =），從資料瀏覽「轉出全部」，比照客戶主檔同步（CUSTOMER_SYNC）。匯款帳號依使用者指示同步。不增加任何 ERP 寫入。程式為 V1.4.9。CYID Consumer Impact: NONE。
