@@ -1,6 +1,6 @@
 # CYCloud Identity Consumer Integration Standard
 
-> **Contract version:** `1.7.0`
+> **Contract version:** `1.8.0`
 >
 > **Minimum compatible consumer version:** `1.0.0`
 >
@@ -609,6 +609,7 @@ Contract 1.1.0 新增選用的單一登入：只有 CY Web（core account portal
 - 目錄項目（`groups`）、路由與誰看得到哪一項屬於各 App；元件顯示不是授權來源。
 - 尺寸、間距、字級、顏色鎖定在元件內；App 只能選主色（`accent`：`blue`／`rose`／`petrol`）與 `theme`。
 - 元件子元素必須放一組可用的純連結，元件載入失敗時仍能換頁。
+- **自行排序（1.8.0，選用）：** 分組設 `sortable: true` 時，標題右邊多一顆小按鈕，按下才進入排序；✓ 發出 `cy-nav-reorder`（`detail.group`、`detail.keys`）。只有 CY Web 的「業務模組」使用，其他網站不提供。順序由 App 自己儲存，元件不存也不發請求；順序只影響顯示，不是授權來源。沒設 `sortable` 時外觀與行為不變。
 
 ## 24. 共用深淺色切換（1.6.0）
 

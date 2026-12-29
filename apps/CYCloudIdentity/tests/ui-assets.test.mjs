@@ -91,3 +91,11 @@ test("theme switch v1 is served the same way and touches only its own preference
   for (const forbidden of [/localStorage/, /sessionStorage/, /\bfetch\s*\(/, /XMLHttpRequest/, /sendBeacon/, /\beval\s*\(/, /innerHTML/, /import\s*\(/, /var\(--cy-/]) assert.doesNotMatch(themeSwitch, forbidden, String(forbidden));
   assert.match(source, /cy-theme-switch\[slot="appearance"\]/);   // the account menu places it beside the button on desktop
 });
+
+test("side nav sorting is opt-in per group and only reports the order to the host", () => {
+  assert.match(sideNav, /CY_SIDE_NAV_VERSION = "1\.1\.0"/);
+  assert.match(sideNav, /sortable: group\?\.sortable === true/);
+  assert.match(sideNav, /_emit\("cy-nav-reorder", \{ group: key, keys \}\)/);
+  assert.match(sideNav, /prefers-reduced-motion: reduce\)[^\n]*\.group\.sorting \.item \{ animation: none; \}/);
+  assert.doesNotMatch(sideNav, /localStorage|sessionStorage|fetch\(/);
+});

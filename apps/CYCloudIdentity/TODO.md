@@ -2,10 +2,15 @@
 
 > 本文件只記錄 **current implementation status 與下一步**；不是永久規則來源。永久規則讀 `PROJECT_RULES.md`，產品/API/UI contract 讀 `README.md` 所列 active documents。
 
+## 左邊目錄可自行排序（CYID 0.8.0）— 2026-12-30
+
+- `<cy-side-nav>` 1.1.0：分組可選 `sortable`，發出 `cy-nav-reorder`；consumer contract 1.8.0，向下相容（選用，沒設的網站外觀與行為相同）。只有 CY Web「業務模組」使用。
+- [ ] #753：使用者 2026-12-30 同意合併部署；部署後上線 CY Web V0.35.13 並同步 canonical 鏡像。
+
 ## 帳號紀錄（CYID 0.7.0）— 2026-12-28
 
 - Source **0.7.0 Build 0／consumer contract 1.7.0**（minimum 1.0.0，**BACKWARD_COMPATIBLE**）：`GET /v1/admin/identity/account-log`、migration `0011_account_audit_log.sql`；恢復新增／刪除帳號 Audit。
-- [ ] #749 CI、合併、部署 CYID 0.7.0；CY Web 同步 canonical 鏡像後上線「異動紀錄／帳號紀錄」頁籤。
+- [x] #749 CYID 0.7.0 已部署；CY Web 同步 canonical 鏡像後上線「異動紀錄／帳號紀錄」頁籤。
 - 已驗證帳號仍可刪除（`allowVerifiedDeletion=true`）是另一項待恢復設定，見下方「測試期帳號刪除」。
 
 ## 共用左邊目錄元件（CYID 0.6.0）— 2026-12-27

@@ -49,7 +49,7 @@ cy-side-nav:not(:defined) > * { display: block; animation: cy-nav-fallback 0s 1.
 | `theme` | `light`／`dark`；未指定時跟隨系統 |
 | `open` | 手機選單是否開啟（由元件維護） |
 
-`groups` property：`[{ label?, items: [{ key, label, href?, icon?, iconSrc?, badge?, external?, disabled?, title? }] }]`。`icon` 是 24×24 線條圖示的 SVG path `d` 陣列；`iconSrc` 是圖片網址；`badge` 是大於 0 的數字才顯示；沒有 `href` 的項目是按鈕。方法：`show()`、`close()`。
+`groups` property：`[{ key?, label?, sortable?, items: [{ key, label, href?, icon?, iconSrc?, badge?, external?, disabled?, title? }] }]`。`icon` 是 24×24 線條圖示的 SVG path `d` 陣列；`iconSrc` 是圖片網址；`badge` 是大於 0 的數字才顯示；沒有 `href` 的項目是按鈕。方法：`show()`、`close()`。
 
 ## 事件（bubbles、composed）
 
@@ -58,6 +58,14 @@ cy-side-nav:not(:defined) > * { display: block; animation: cy-nav-fallback 0s 1.
 | `cy-nav-select` | `detail.key`。`preventDefault()` 可取消連結，由 App 自己換頁。按 Ctrl／⌘／中鍵開新分頁時不發出 |
 | `cy-nav-home` | 點品牌區，可 `preventDefault()` |
 | `cy-nav-toggle` | `detail.open`，手機選單開關 |
+| `cy-nav-reorder` | `detail.group`、`detail.keys`：按 ✓ 後的新順序。App 負責儲存；存不成就把 `groups` 設回原順序 |
+
+## 自行排序（1.1.0，選用；使用者 2026-12-30）
+
+- 分組設 `sortable: true`（要有 `key`、`label`，至少兩項）時，分組名稱右邊多一顆小按鈕。**只有 CY Web 的「業務模組」使用，其他網站不提供。**
+- 按下後才進入排序：按鈕變成 ✓／✕，該組每一列微微晃動，按住任意位置就能拖動，點了不會換頁，其他分組暫時不能點。鍵盤用上下鍵移動。
+- ✓ 發出 `cy-nav-reorder`（順序有變才發），✕、Esc、收起手機選單都回到原順序。系統設定「減少動態效果」時不晃動。
+- 元件不儲存順序，也不發網路請求。
 
 ## 開發
 

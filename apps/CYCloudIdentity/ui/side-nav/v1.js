@@ -9,14 +9,17 @@
  * <cy-side-nav> attributes: app-name, brand (suite = CY Web only: app-name above, subtitle below; otherwise
  *   「志遠 ChihYuan」 above, app-name below), subtitle (suite only), icon (same-origin image, default /icon.svg),
  *   home-href, active (item key), accent (blue|rose|petrol), theme (light|dark|system), open (reflects the drawer).
- * Property: groups = [{ key?, label?, items: [{ key, label, href?, icon?: [svg path d], iconSrc?, badge?, external?, disabled?, title? }] }]
+ * Property: groups = [{ key?, label?, sortable?, items: [{ key, label, href?, icon?: [svg path d], iconSrc?, badge?, external?, disabled?, title? }] }]
  * Methods:  show(), close()
  * Events (bubble, composed): cy-nav-select {detail:{key}} and cy-nav-home, both cancelable (preventDefault stops the
- *   link; only plain clicks are reported, so 「在新分頁開啟」 keeps working); cy-nav-toggle {detail:{open}}.
+ *   link; only plain clicks are reported, so 「在新分頁開啟」 keeps working); cy-nav-toggle {detail:{open}};
+ *   cy-nav-reorder {detail:{group, keys}} when the person confirms a new order of a `sortable` group.
+ * Sorting: a sortable group (needs key and label) has a small button beside its label. While sorting, its rows wiggle and
+ *   can be dragged from anywhere (or moved with ↑／↓), nothing navigates, ✓ reports the order and ✕／Esc puts it back.
  * Theming: colours, sizes and spacing are locked to CY Web's values; only accent and theme can be chosen.
  *   Docs: docs/SHARED_SIDE_NAV.md
  */
-export const CY_SIDE_NAV_VERSION = "1.0.0";
+export const CY_SIDE_NAV_VERSION = "1.1.0";
 const NAV_TAG = "cy-side-nav";
 const TOGGLE_TAG = "cy-nav-toggle";
 const COMPACT_QUERY = "(max-width: 820px)";
@@ -73,9 +76,13 @@ const NAV_STYLE = `${THEME}${BASE}
 .name { display: block; font-size: 16px; font-weight: 700; line-height: 1.42; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .subtitle { display: block; margin-top: 1px; font-size: 12px; line-height: 16.2px; color: var(--text-muted); }
 :host([brand="suite"]) .mark { width: 34px; height: 34px; margin: 0; border-radius: 8px; }
-.groups { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+.groups { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
 .group { display: grid; gap: 2px; }
 .label { padding: 4px 10px 2px; font-size: 12px; font-weight: 600; color: var(--text-subtle); }
+.label-row { display: flex; align-items: center; gap: 2px; padding-right: 4px; }
+.label-row > .label { flex: 1 1 auto; }
+.label-row > .icon-button { flex: 0 0 24px; width: 24px; height: 22px; border-radius: 6px; }
+.label-row > .icon-button.save { color: var(--accent); }
 .item {
   display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 6px 10px; border-radius: 8px;
   color: var(--text-muted); font-size: 14px; font-weight: 500; text-align: left; text-decoration: none;
@@ -86,6 +93,15 @@ const NAV_STYLE = `${THEME}${BASE}
 .item:hover { background: var(--surface-muted); color: var(--text); }
 .item[aria-current="page"], .item[aria-current="page"]:hover { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .item[aria-disabled="true"] { cursor: default; opacity: .42; pointer-events: none; }
+/* 排序中：整列都能拖，微微晃動；其他目錄暫時不能點（使用者 2026-12-30）。 */
+.groups.sorting .group:not(.sorting) { opacity: .42; }
+.group.sorting .item, .group.sorting .item:hover {
+  background: var(--surface-muted); color: var(--text); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  animation: cy-nav-wiggle .26s ease-in-out infinite alternate;
+}
+.group.sorting .item:nth-child(odd) { animation-delay: -.13s; }
+.group.sorting .item.dragging { position: relative; z-index: 1; animation: none; cursor: grabbing; background: var(--surface); box-shadow: 0 4px 14px rgba(15, 18, 30, .22); }
+@keyframes cy-nav-wiggle { from { transform: rotate(-.5deg); } to { transform: rotate(.5deg); } }
 .groups :focus-visible { outline-offset: -2px; }
 .badge { margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--danger); color: var(--on-danger); font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; }
 .external { flex: 0 0 13px; }
@@ -103,8 +119,9 @@ const NAV_STYLE = `${THEME}${BASE}
   .head { padding: 2px 2px 10px 8px; }
   .close { display: grid; width: 40px; height: 40px; flex: 0 0 40px; }
   .item { min-height: 44px; }
+  .label-row > .icon-button { flex-basis: 40px; width: 40px; height: 36px; margin: -4px 0; }
 }
-@media (prefers-reduced-motion: reduce) { .backdrop, .panel, :host([open]) .panel { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .backdrop, .panel, :host([open]) .panel { transition: none; } .group.sorting .item { animation: none; } }
 @media (forced-colors: active) { .panel { border-color: CanvasText; } .item[aria-current="page"] { outline: 1px solid Highlight; outline-offset: -1px; } }
 `;
 
@@ -155,7 +172,7 @@ const safeUrl = (value) => (text(value) && !/^[\s\u0000-\u001f]*(javascript|data
 function normalizeGroups(value) {
   if (!Array.isArray(value)) return [];
   return value.map((group) => ({
-    label: text(group?.label),
+    key: text(group?.key), label: text(group?.label), sortable: group?.sortable === true && Boolean(text(group.key) && text(group.label)),
     items: (Array.isArray(group?.items) ? group.items : [])
       .filter((item) => item && text(item.key) && text(item.label))
       .map((item) => ({
@@ -177,9 +194,13 @@ export class CySideNav extends HTMLElement {
     this._signature = "[]";
     this._returnFocus = null;
     this._overflow = null;
+    this._sorting = null;   // { group, keys, drag }
     this._media = null;
     this._onMedia = () => { if (!this._media.matches) this.close(); this._syncMode(); };
-    this._onKey = (event) => { if (event.key === "Escape" && this.open && !event.defaultPrevented) { event.stopPropagation(); this.close(); } };
+    this._onKey = (event) => {
+      if (event.key === "Escape" && this._sorting && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); this._endSort(false); return; }
+      if (event.key === "Escape" && this.open && !event.defaultPrevented) { event.stopPropagation(); this.close(); }
+    };
     this.attachShadow({ mode: "open" });
     this._built = false;
   }
@@ -191,6 +212,7 @@ export class CySideNav extends HTMLElement {
     if (signature === this._signature) return;
     this._groups = next;
     this._signature = signature;
+    this._sorting = null;   // what may be sorted has changed
     if (this._built) this._renderGroups();
   }
 
@@ -261,12 +283,137 @@ export class CySideNav extends HTMLElement {
 
   _renderGroups() {
     const focused = this.shadowRoot.activeElement?.dataset?.key;
-    this._list.replaceChildren(...this._groups.map((group) => el("div", { class: "group", role: group.label ? "group" : null, "aria-label": group.label }, [
-      group.label && el("div", { class: "label", "aria-hidden": "true", text: group.label }),
-      ...group.items.map((item) => this._item(item)),
-    ])));
+    this._list.classList.toggle("sorting", this._sorting !== null);
+    this._list.replaceChildren(...this._groups.map((group) => {
+      const sorting = this._sorting !== null && this._sorting.group === group.key;
+      const items = sorting ? this._sorting.keys.map((key) => group.items.find((item) => item.key === key)) : group.items;
+      const node = el("div", { class: sorting ? "group sorting" : "group", role: group.label ? "group" : null, "aria-label": group.label }, [
+        this._label(group, sorting),
+        ...items.map((item) => (sorting ? this._sortItem(item) : this._item(item))),
+      ]);
+      if (this._sorting && !sorting) node.inert = true;
+      return node;
+    }));
     this._markActive();
     if (focused) this._itemNode(focused)?.focus({ preventScroll: true });
+  }
+
+  _label(group, sorting) {
+    if (!group.label) return null;
+    const label = el("div", { class: "label", "aria-hidden": "true", text: group.label });
+    if (!group.sortable || group.items.length < 2) return label;
+    const button = (name, title, path, act) => {
+      const node = el("button", { type: "button", class: `icon-button ${name}`, "aria-label": title, title }, [line(path, { size: 15, width: 1.9 })]);
+      node.addEventListener("click", act);
+      return node;
+    };
+    return el("div", { class: "label-row" }, [label, ...(sorting
+      ? [button("save", "儲存順序", ["m5 12.5 4.5 4.5L19 7.5"], () => this._endSort(true)), button("cancel", "取消排序", ["M6 6l12 12M18 6 6 18"], () => this._endSort(false))]
+      : [button("sort", `調整${group.label}順序`, ["M8 5v14M8 5 5 8M8 5l3 3", "M16 19V5M16 19l-3-3M16 19l3-3"], () => this._startSort(group))])]);
+  }
+
+  _startSort(group) {
+    this._sorting = { group: group.key, keys: group.items.map((item) => item.key), drag: null };
+    this._renderGroups();
+    this._list.querySelector(".group.sorting .save")?.focus({ preventScroll: true });
+  }
+
+  /** ✓ keeps the new order at once and reports it; the host stores it (and sets `groups` back if that fails). */
+  _endSort(save) {
+    const { group: key, keys } = this._sorting;
+    const group = this._groups.find((candidate) => candidate.key === key);
+    const changed = save && keys.some((item, index) => group.items[index].key !== item);
+    this._sorting = null;
+    if (changed) {
+      group.items = keys.map((item) => group.items.find((candidate) => candidate.key === item));
+      this._signature = JSON.stringify(this._groups);
+    }
+    this._renderGroups();
+    Array.from(this._list.querySelectorAll(".group")).find((node) => node.getAttribute("aria-label") === group.label)?.querySelector(".sort")?.focus({ preventScroll: true });
+    if (changed) this._emit("cy-nav-reorder", { group: key, keys });
+  }
+
+  /** A row while sorting: not a link, dragged from anywhere, or moved with ↑／↓. */
+  _sortItem(item) {
+    const node = el("div", { class: "item", "data-key": item.key, tabindex: "0", role: "button", "aria-label": `${item.label}，按上下鍵移動` }, [this._icon(item), el("span", { class: "text", text: item.label })]);
+    node.addEventListener("keydown", (event) => {
+      const step = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+      if (!step) return;
+      event.preventDefault();
+      const rows = this._sortRows(), at = rows.indexOf(node), other = rows[at + step];
+      if (!other) return;
+      if (step < 0) other.before(node); else other.after(node);
+      this._readOrder();
+      node.focus({ preventScroll: true });
+      node.scrollIntoView({ block: "nearest" });
+    });
+    node.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || !event.isPrimary || !this._sorting || this._sorting.drag) return;
+      event.preventDefault();
+      node.focus({ preventScroll: true });
+      node.setPointerCapture(event.pointerId);
+      node.classList.add("dragging");
+      this._sorting.drag = { node, pointer: event.pointerId, y: event.clientY, grab: event.clientY - node.getBoundingClientRect().top, frame: 0 };
+    });
+    node.addEventListener("pointermove", (event) => {
+      const drag = this._sorting?.drag;
+      if (drag?.node !== node || event.pointerId !== drag.pointer) return;
+      drag.y = event.clientY;
+      this._dragTo(drag);
+      if (!drag.frame) this._edgeScroll(drag);
+    });
+    const drop = (event) => {
+      const drag = this._sorting?.drag;
+      if (drag?.node !== node || event.pointerId !== drag.pointer) return;
+      cancelAnimationFrame(drag.frame);
+      this._sorting.drag = null;
+      node.classList.remove("dragging");
+      node.style.transform = "";
+      this._readOrder();
+    };
+    node.addEventListener("pointerup", drop);
+    node.addEventListener("pointercancel", drop);
+    return node;
+  }
+
+  _sortRows() { return Array.from(this._list.querySelectorAll(".group.sorting .item")); }
+  _readOrder() { if (this._sorting) this._sorting.keys = this._sortRows().map((node) => node.dataset.key); }
+
+  /** The row follows the finger; a neighbour changes sides once it is more than half covered. The dragged row itself never
+   *  leaves its place in the DOM, because that would drop the pointer capture. */
+  _dragTo(drag) {
+    const { node } = drag, step = node.offsetHeight + 2;
+    const offset = () => drag.y - drag.grab - (node.offsetParent.getBoundingClientRect().top + node.offsetTop - node.offsetParent.scrollTop);
+    const swap = (other, place) => {
+      const before = other.offsetTop;
+      place();
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) other.animate([{ transform: `translateY(${before - other.offsetTop}px)` }, { transform: "none" }], { duration: 140, easing: "ease-out" });
+    };
+    node.style.transform = "";
+    for (let left = this._sortRows().length; left > 0; left -= 1) {
+      const rows = this._sortRows(), at = rows.indexOf(node), by = offset();
+      if (by > step / 2 && rows[at + 1]) swap(rows[at + 1], () => node.before(rows[at + 1]));
+      else if (by < -step / 2 && rows[at - 1]) swap(rows[at - 1], () => node.after(rows[at - 1]));
+      else break;
+    }
+    const rows = this._sortRows(), at = rows.indexOf(node);
+    node.style.transform = `translateY(${Math.min((rows.length - 1 - at) * step, Math.max(-at * step, offset()))}px)`;
+  }
+
+  /** A long list scrolls while the row is held near its top or bottom edge. */
+  _edgeScroll(drag) {
+    const box = this._list.getBoundingClientRect(), edge = 36;
+    const by = drag.y < box.top + edge ? -6 : drag.y > box.bottom - edge ? 6 : 0;
+    const before = this._list.scrollTop;
+    if (by) this._list.scrollTop += by;
+    if (this._list.scrollTop === before) { drag.frame = 0; return; }
+    this._dragTo(drag);
+    drag.frame = requestAnimationFrame(() => this._edgeScroll(drag));
+  }
+
+  _icon(item) {
+    return item.iconSrc ? el("img", { class: "icon", src: item.iconSrc, width: 18, height: 18, alt: "", draggable: "false" })
+      : line(item.icon, { size: 18, width: 1.7, name: "icon line" });
   }
 
   _item(item) {
@@ -277,8 +424,7 @@ export class CySideNav extends HTMLElement {
         : { type: "button", disabled: item.disabled }),
       "aria-label": item.external ? `${item.label}（另開新分頁）` : item.badge ? `${item.label}，${item.badge} 筆` : null,
     }, [
-      item.iconSrc ? el("img", { class: "icon", src: item.iconSrc, width: 18, height: 18, alt: "" })
-        : line(item.icon, { size: 18, width: 1.7, name: "icon line" }),
+      this._icon(item),
       el("span", { class: "text", text: item.label }),
       item.badge ? el("span", { class: "badge", text: item.badge > 99 ? "99+" : String(item.badge) }) : null,
       item.external ? line(["M14 3h7v7M10 14 21 3M21 13v7H3V3h8"], { size: 13, width: 1.8, name: "external line" }) : null,
@@ -312,6 +458,7 @@ export class CySideNav extends HTMLElement {
 
   _onOpenChange() {
     const open = this.open;
+    if (!open && this._sorting) this._endSort(false);   // a closed drawer never keeps an unsaved order
     this._syncMode();
     if (open) {
       this._returnFocus = deepActive();
@@ -328,7 +475,7 @@ export class CySideNav extends HTMLElement {
     this._emit("cy-nav-toggle", { open });
   }
 
-  _focusable() { return Array.from(this._panel.querySelectorAll("a[href], button")).filter((n) => !n.disabled && n.getAttribute("aria-disabled") !== "true"); }
+  _focusable() { return Array.from(this._panel.querySelectorAll('a[href], button, [tabindex="0"]')).filter((n) => !n.disabled && !n.closest("[inert]") && n.getAttribute("aria-disabled") !== "true"); }
 
   _trapTab(event) {
     if (event.key !== "Tab" || !this.open) return;
