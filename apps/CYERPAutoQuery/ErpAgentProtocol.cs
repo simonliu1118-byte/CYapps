@@ -63,20 +63,22 @@ internal sealed record ErpAgentJob(string Id, string ItemNo, bool IncludeHistory
     public const string CustomerSyncType = "CUSTOMER_SYNC";
     /// <summary>供應廠商主檔同步 (CY Web, user 2026-12-27): many suppliers from PURI01 資料瀏覽 轉出全部, every column.</summary>
     public const string SupplierSyncType = "SUPPLIER_SYNC";
+    /// <summary>應付帳款 (CY Web, user 2026-12-30): every supplier's 應付憑單 from ACPR12; the job has no parameters.</summary>
+    public const string PayableQueryType = "PAYABLE";
     /// <summary>官方檔案代下載 (user 2026-12-12): 健保署 answers Taiwan IP addresses only; no ERP involved.</summary>
     public const string OfficialDownloadType = "OFFICIAL_DOWNLOAD";
     public const string StocktakeSyncType = "STOCKTAKE_SYNC";
     public const string StocktakeWriteType = "STOCKTAKE_WRITE";
     /// <summary>Every query type this Agent runs; sent with each claim so CY Web only hands those out.</summary>
     public static readonly IReadOnlyList<string> SupportedTypes =
-        [ItemQuery, NameSearch, CustomerQuery, CustomerSearch, SupplierQuery, SupplierSearch, PurchaseQueryType, SalesQueryType, ReceivableQueryType, OrderQueryType, RestockQueryType, StocktakeSyncType, StocktakeWriteType, ItemSyncType, OfficialDownloadType, CustomerSyncType, SupplierSyncType];
+        [ItemQuery, NameSearch, CustomerQuery, CustomerSearch, SupplierQuery, SupplierSearch, PurchaseQueryType, SalesQueryType, ReceivableQueryType, OrderQueryType, RestockQueryType, StocktakeSyncType, StocktakeWriteType, ItemSyncType, OfficialDownloadType, CustomerSyncType, SupplierSyncType, PayableQueryType];
 
     public string QueryType { get; init; } = ItemQuery;
     public string? Keyword { get; init; }
     public bool IsNameSearch => QueryType == NameSearch;
     /// <summary>A customer, supplier, 銷貨銷退 or 未收款 job (not the item queries).</summary>
     public bool IsBusiness => QueryType is CustomerQuery or CustomerSearch or SupplierQuery or SupplierSearch
-        or PurchaseQueryType or SalesQueryType or ReceivableQueryType or OrderQueryType or RestockQueryType or ItemSyncType or CustomerSyncType or SupplierSyncType;
+        or PurchaseQueryType or SalesQueryType or ReceivableQueryType or OrderQueryType or RestockQueryType or ItemSyncType or CustomerSyncType or SupplierSyncType or PayableQueryType;
 
     /// <summary>CUSTOMER_*／SUPPLIER_*: whose form is queried.</summary>
     public ErpParty Party => QueryType is SupplierQuery or SupplierSearch ? ErpParty.Supplier : ErpParty.Customer;
@@ -122,6 +124,7 @@ internal sealed record ErpAgentJob(string Id, string ItemNo, bool IncludeHistory
         PurchaseQueryType => $"廠商 {SupplierCode} 進貨退貨單（{DateFrom}～{DateTo}）",
         SalesQueryType => $"客戶 {CustomerCode} 銷貨銷退單（{DateFrom}～{DateTo}）",
         ReceivableQueryType => Scope == "ALL" ? "全部未收款" : $"{(Scope == "CUSTOMER" ? "客戶" : "業務員")} {Code} 未收款",
+        PayableQueryType => "全部應付帳款",
         OrderQueryType => $"單號 {OrderNo}",
         RestockQueryType => $"進貨輔助（{DateFrom}～{DateTo}）",
         OfficialDownloadType => $"官方檔案下載（{Purpose}）",
@@ -266,6 +269,8 @@ internal static partial class ErpAgentProtocol
                 };
             case ErpAgentJob.ReceivableQueryType:
                 return new ErpAgentJob(id!, string.Empty) { QueryType = type, Scope = Required("scope"), Code = OptionalString(job["code"]) };
+            case ErpAgentJob.PayableQueryType:
+                return string.IsNullOrEmpty(id) ? throw new InvalidDataException("CY Web claim 回應缺少 id。") : new ErpAgentJob(id, string.Empty) { QueryType = type };
             case ErpAgentJob.OrderQueryType:
                 return new ErpAgentJob(id!, string.Empty) { QueryType = type, OrderNo = Required("orderNo") };
             case ErpAgentJob.StocktakeSyncType:
@@ -606,6 +611,25 @@ internal static partial class ErpAgentProtocol
         body["scope"] = job.Scope;
         body["code"] = job.Scope == "ALL" ? null : job.Code;
         body["bills"] = new JsonArray(bills);
+        body["total"] = result.Bills.Count;
+        body["truncated"] = result.Bills.Count > MaxBills;
+        return body.ToJsonString(JsonOptions);
+    }
+
+    /// <summary>
+    /// PAYABLE: the 應付憑單 in ERP's order (at most <see cref="MaxBills"/>). Amounts are numbers and a 憑證 is
+    /// [number, date, 未稅, 稅額], so the whole report stays small.
+    /// </summary>
+    public static string PayableBody(PayableResult result, string agentVersion)
+    {
+        var body = CompleteObject(result.Found ? "FOUND" : "NOT_FOUND", [], [], null, (long)result.Elapsed.TotalMilliseconds, agentVersion);
+        body["payables"] = new JsonArray(result.Bills.Take(MaxBills).Select(b => (JsonNode)new JsonObject
+        {
+            ["supplierNo"] = b.SupplierCode, ["supplierName"] = b.SupplierName, ["date"] = Iso(b.Date), ["payableNo"] = b.PayableNo,
+            ["invoiceNo"] = b.InvoiceNo, ["tax"] = b.Tax, ["unpaid"] = b.Unpaid,
+            ["vouchers"] = new JsonArray(b.Vouchers.Take(MaxVouchers).Select(v =>
+                (JsonNode)new JsonArray(v.VoucherNo, v.Date is { } d ? Iso(d) : string.Empty, v.Amount, v.Tax)).ToArray())
+        }).ToArray());
         body["total"] = result.Bills.Count;
         body["truncated"] = result.Bills.Count > MaxBills;
         return body.ToJsonString(JsonOptions);

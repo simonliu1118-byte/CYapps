@@ -145,13 +145,13 @@ internal static class ReceivableExport
             Number(h["原幣應收帳款"]), Number(h["原幣應收稅額"]), unpaid, vouchers);
     }
 
-    private static string Normalize(string title) => new(title.Where(c => !char.IsWhiteSpace(c)).ToArray());
+    internal static string Normalize(string title) => new(title.Where(c => !char.IsWhiteSpace(c)).ToArray());
 
     private static bool IsSubtotal(string[] values) => values.Any(v => v.Trim().StartsWith("小計", StringComparison.Ordinal));
 
     private static bool IsTotal(string[] values) => values.Any(v => v.Trim() == "合計");
 
-    private static DateOnly? TryDate(string text) =>
+    internal static DateOnly? TryDate(string text) =>
         DateOnly.TryParseExact(text.Trim(), ["yyyy/MM/dd", "yyyy/M/d", "yyyy-MM-dd", "yyyyMMdd"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
 
     private static decimal Number(string text) =>
