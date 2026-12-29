@@ -45,6 +45,10 @@ Implementation review evidence: `docs/COMPATIBILITY_REVIEW.md` records obsolete 
 
 架構以可用免費額度為預設，不自動啟用付費方案。實際 quota、deployment state 與 rollout gate 只記錄在 `TODO.md`／deployment docs。
 
+### 0.8.0 左邊目錄可自行排序
+
+`<cy-side-nav>` 的分組可選 `sortable`：標題右邊多一顆小按鈕，按下後整列都能拖動，✓ 以 `cy-nav-reorder` 回報新順序，由 App 儲存。只有 CY Web「業務模組」使用。consumer contract 1.8.0（向下相容，最低 1.0.0）。無 migration。
+
 ### 0.7.0 帳號紀錄
 
 新增 `GET /v1/admin/identity/account-log`：超級管理員由 CY Web 查看帳號的新增、修改、停用／啟用、刪除、App 權限、帳號管理員與超級管理員轉移，含操作人、對象與改前改後。恢復記錄新增／刪除帳號；紀錄保存當時的員工編號與姓名（migration `0011`）。不記錄密碼與 Email 內容。介面見 `docs/CONSUMER_INTEGRATION_STANDARD.md` §17.3。

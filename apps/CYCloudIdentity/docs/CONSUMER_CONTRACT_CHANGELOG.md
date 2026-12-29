@@ -2,6 +2,10 @@
 
 This changelog tracks consumer-visible CYCloud Identity contract revisions. It is a technical compatibility record, not a fourth permanent-rule layer.
 
+## 1.8.0 — 2026-12-30
+
+CYID Consumer Impact: **BACKWARD_COMPATIBLE**. `<cy-side-nav>` 的分組新增選用屬性 `sortable` 與事件 `cy-nav-reorder`，讓使用者自行排序該分組（consumer standard §23）。只有 CY Web「業務模組」使用；沒設的 consumer 外觀與行為不變，不需變更。Provider 0.8.0，無 migration。既有欄位與接口不變；最低相容版本維持 1.0.0。CY Web 須同步 canonical 鏡像。
+
 ## 1.7.0 — 2026-12-28
 
 CYID Consumer Impact: **BACKWARD_COMPATIBLE**. 新增唯讀「帳號紀錄」`GET /v1/admin/identity/account-log`（consumer standard §17.3）：只限目前超級管理員透過 core account portal 讀取誰在何時對哪個帳號做了什麼；可依動作、期間、員工編號／姓名篩選並分頁。恢復記錄新增／刪除帳號（自 1.0.5 起暫停），員工資料、App 權限與帳號管理員的異動記下改前改後，只改啟用狀態時事件類型為 `employee_status_updated`；紀錄保存當時的員工編號與姓名，帳號刪除後仍可辨識。不記錄也不回傳密碼、Email 內容、交換碼或 token。Provider 0.7.0，migration `0011_account_audit_log.sql`（新增可空欄位、觸發器與索引）。既有欄位與接口不變；未採用的 consumer 不需變更；最低相容版本維持 1.0.0。CY Web 須同步 canonical 鏡像；provider 部署 0.7.0 之前，此接口回 404。

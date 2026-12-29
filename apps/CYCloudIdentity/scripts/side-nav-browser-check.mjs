@@ -92,6 +92,56 @@ await step("phone: backdrop, ✕ and choosing an item close it; widening the win
   assert.equal(await isOpen(), false);
   assert.equal(await phone.locator("cy-side-nav .panel").evaluate((n) => n.inert), false);
 });
+
+// Sorting (opt-in per group): the button beside the label, wiggle, drag from anywhere, ✓／✕.
+const SORT = `n=>{n.groups=[{items:[{key:"n",label:"公告",href:"#n"}]},{key:"biz",label:"業務模組",sortable:true,items:["甲","乙","丙","丁"].map((label,i)=>({key:"k"+i,label:"模組"+label,href:"#k"+i,icon:["M4 6h16"]}))},{label:"系統",items:[{key:"z",label:"設定",href:"#z"}]}];window.log=[];document.addEventListener("cy-nav-reorder",e=>log.push(e.detail))}`;
+for (const width of [1280, 390]) {
+  const page = await open(width);
+  const nav = page.locator("cy-side-nav"), order = () => page.locator("cy-side-nav .group").nth(1).locator(".item").evaluateAll((all) => all.map((n) => n.dataset.key).join());
+  const button = (name) => page.locator("cy-side-nav").getByRole("button", { name, exact: true });
+  await nav.evaluate(new Function("return " + SORT)());
+  if (width < 820) { await page.locator("cy-nav-toggle button").click(); await page.waitForTimeout(260); }
+  const url = page.url(); await page.evaluate(() => { window.log = []; });
+  const drag = async (key, rows) => {
+    const box = await item(page, key).boundingBox();
+    await page.mouse.move(box.x + 60, box.y + box.height / 2); await page.mouse.down();
+    await page.mouse.move(box.x + 64, box.y + box.height / 2 + rows * (box.height + 2), { steps: 12 });
+  };
+  await step(`${width}: only the sortable group has the button; ✕ puts the order back`, async () => {
+    assert.equal(await page.locator("cy-side-nav .sort").count(), 1);
+    await button("調整業務模組順序").click();
+    assert.equal(await item(page, "k1").evaluate((n) => getComputedStyle(n).animationName), "cy-nav-wiggle");
+    assert.equal(await page.locator("cy-side-nav .group").first().evaluate((n) => n.inert), true);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/sorting-${width}.png` });
+    await drag("k0", 2);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/dragging-${width}.png` });
+    await page.mouse.up();
+    assert.equal(await order(), "k1,k2,k0,k3");
+    await button("取消排序").click();
+    assert.equal(await order(), "k0,k1,k2,k3");
+    assert.deepEqual(await page.evaluate(() => window.log), []);
+  });
+  await step(`${width}: drag, ↑ and ✓ report the order once; nothing navigates; items work again afterwards`, async () => {
+    await button("調整業務模組順序").click();
+    await drag("k3", -5); await page.mouse.up();
+    assert.equal(await order(), "k3,k0,k1,k2");
+    await item(page, "k2").focus(); await page.keyboard.press("ArrowUp");
+    assert.equal(await order(), "k3,k0,k2,k1");
+    assert.equal(page.url(), url);
+    await button("儲存順序").click();
+    assert.deepEqual(await page.evaluate(() => window.log), [{ group: "biz", keys: ["k3", "k0", "k2", "k1"] }]);
+    assert.equal(await order(), "k3,k0,k2,k1");
+    await item(page, "k2").click();
+    assert.match(page.url(), /#k2$/);
+  });
+  await step(`${width}: Esc ends sorting first`, async () => {
+    if (width < 820) await page.locator("cy-nav-toggle button").click();
+    await button("調整業務模組順序").click(); await page.keyboard.press("Escape");
+    assert.equal(await page.locator("cy-side-nav .sorting").count(), 0);
+    if (width < 820) assert.equal(await nav.evaluate((n) => n.open), true);
+  });
+  await page.close();
+}
 await browser.close();
 server.close();
 console.log(failed ? `${failed} failed` : "all passed");
