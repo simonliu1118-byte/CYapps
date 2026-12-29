@@ -1,6 +1,6 @@
 # CYERPAutoQuery Work Handoff
 
-> 更新：2026-12-27。目前正式版 **V1.4.9**（tag `cyerp-auto-query-v1.4.9`，2026-12-27 發行），`VERSION` 相同，沒有待發行的版本；較舊的 Release 由使用者手動刪除，各版內容在 `CHANGELOG.md`。本文件只描述現況與待辦；規則以根 `REPOSITORY_RULES.md`、`REPO_POLICY.md` 與本專案 `PROJECT_RULES.md` 為準（治理 2.3.69 起含 `OFFICIAL_DOWNLOAD` 例外，2.3.80 起含 `CUSTOMER_SYNC` 的客戶代號條件，2.3.81 起含 `SUPPLIER_SYNC` 的廠商代號條件）。之後的修改依規則升 Z 或 Build；使用者指示轉交 GPT 時依 `REPOSITORY_RULES.md` §11.4 與 `docs/work-orders/README.md`（2.11.0 起禁止多餘的測試與防護）。
+> 更新：2026-12-27。目前正式版 **V1.4.9**（tag `cyerp-auto-query-v1.4.9`，2026-12-27 發行），`VERSION` 為 V1.4.10（應付帳款，待發行）；較舊的 Release 由使用者手動刪除，各版內容在 `CHANGELOG.md`。本文件只描述現況與待辦；規則以根 `REPOSITORY_RULES.md`、`REPO_POLICY.md` 與本專案 `PROJECT_RULES.md` 為準（治理 2.3.69 起含 `OFFICIAL_DOWNLOAD` 例外，2.3.80 起含 `CUSTOMER_SYNC` 的客戶代號條件，2.3.81 起含 `SUPPLIER_SYNC` 的廠商代號條件）。之後的修改依規則升 Z 或 Build；使用者指示轉交 GPT 時依 `REPOSITORY_RULES.md` §11.4 與 `docs/work-orders/README.md`（2.11.0 起禁止多餘的測試與防護）。
 
 ## 現況
 
@@ -21,6 +21,7 @@
 - **V1.4.7**：代下載白名單新增 `laws.mol.gov.tw`（勞動部法規，CY Web 人事法規監看；使用者 2026-12-14 同意，治理 2.3.74）。使用者已用公司電腦的瀏覽器確認兩個網址都打得開，2026-12-14 發行。
 - **V1.4.8 客戶主檔同步**（使用者 2026-12-27，治理 2.3.80）：新增 `CUSTOMER_SYNC`，COPI01 進階設定貼客戶代號範圍或代號清單，資料瀏覽「轉出全部」，103 欄依欄名對應（欄位表與 CY Web `shared/customer-erp-sync.ts` 一起改）；分頁同 ITEM_SYNC。2026-12-27 第一次全量 587 個客戶成功。
 - **V1.4.9 供應廠商主檔同步**（使用者 2026-12-27，治理 2.3.81）：新增 `SUPPLIER_SYNC`，PURI01 同樣流程，57 欄依欄名對應（欄位表與 CY Web `shared/supplier-erp-sync.ts` 一起改）。**尚無實機紀錄**。
+- **V1.4.10 應付帳款**（使用者 2026-12-30，治理 2.3.82）：新增 `PAYABLE`，ACPR12 不填條件直接按「即時報表」，解析在 `PayableQuery.cs`。已用使用者的匯出檔核對張數與合計。**尚無實機紀錄**。
 
 ## 待辦
 
@@ -39,6 +40,7 @@
 | 單筆銷貨／銷退單 | COPR15／COPR16 | `ORDER` | 文件無實機紀錄 |
 | 進貨退貨單 | PURR18／PURR22 | `PURCHASES` | 使用者 2026-10-28 確認正常 |
 | 未收款 | ACRR18 | `RECEIVABLE` | 伺服器正常（2026-10-28：全部客戶 131 張結帳單） |
+| 應付帳款 | ACPR12 | `PAYABLE` | 尚無實機紀錄（V1.4.10） |
 | 進貨輔助 | COPR15／COPR16＋INVI02 批次 | `RESTOCK` | 伺服器正常（2026-10-28：2 天 217 個品號，約 2 分 15 秒）；V1.3.2 依單位分開後待觀察 |
 | 商品主檔同步（全量） | INVI02 資料瀏覽轉出全部 | `ITEM_SYNC` | V1.4.2 全量 8 頁成功（2026-12-09 台北 02:30～02:47） |
 | 客戶主檔同步 | COPI01 資料瀏覽轉出全部 | `CUSTOMER_SYNC` | 2026-12-27 全量 587 個客戶成功（V1.4.8） |
@@ -59,6 +61,7 @@
 - V1.4.6：官方檔案代下載（LOG `download: url=… status=… bytes=… sha256=…`）。
 - V1.4.8：客戶主檔同步（LOG `customer sync page from=… rows=… items=… limit=… more=…`）。
 - V1.4.9：供應廠商主檔同步（LOG `supplier sync page from=… rows=… items=… limit=… more=…`）。
+- V1.4.10：應付帳款（LOG `payable: bills=… ms=…`；三個頁籤沿用 ACRR18 的位置，點不到時看 LOG）。
 - 庫存盤點：INVR11 讀取（「欄位資訊」N→Y）、INVI14 單筆寫入、INVI06 新增批號與確認。
 - V1.2.1：COPI01 找 Ribbon「Excel」，LOG 應為 `clicked Excel in group=Excel`；若仍出現 `whole Ribbon OCR failed`，看之後的逐群組結果。
 - ERP 人數已滿（LOG `ERP 人數已滿`）、強制關閉 ERP（LOG `ERP window owner`／`ERP process closed`）、閒置登出授權訊息（LOG `licence`）：遇到時對照 LOG，不刻意製造。
@@ -68,7 +71,7 @@
 
 ## 程式結構
 
-- **查詢流程 owner**：`ItemQueryService`（品號、品名、INVQ01、建立作業共用流程）；`.Sales`（COPR15／COPR16、單筆單據）、`.Purchases`（PURR18／PURR22）、`.Receivables`（ACRR18）、`.Restock`（進貨輔助）、`.Stocktake`／`.StocktakeWrite`（庫存盤點 INVR11／INVI14／INVI06）、`ItemQueryService.SyncItemsAsync`（商品主檔同步）、`.Login`（自動登入、閒置關閉、無回應重開）。
+- **查詢流程 owner**：`ItemQueryService`（品號、品名、INVQ01、建立作業共用流程）；`.Sales`（COPR15／COPR16、單筆單據）、`.Purchases`（PURR18／PURR22）、`.Receivables`（ACRR18、ACPR12）、`.Restock`（進貨輔助）、`.Stocktake`／`.StocktakeWrite`（庫存盤點 INVR11／INVI14／INVI06）、`ItemQueryService.SyncItemsAsync`（商品主檔同步）、`.Login`（自動登入、閒置關閉、無回應重開）。
 - **純規則／解析（有單元測試）**：`Invi02Layout`（含 `ItemCodeRules`、`TabStrip`）、`Invq01Layout`、`ItemNameSearch`（含 `ItemCodeConditions`）、`PartyQuery`（COPI01／PURI01）、`SalesOrderQuery`、`PurchaseQuery`、`ReceivableQuery`、`RestockQuery`、`StocktakeQuery`／`StocktakeExecution`（盤點）、`ErpReport`、`ErpForm`、`ItemQueryModels`、`ItemFieldCatalog`（唯一欄位清單，也是 Web 白名單）、`XlsxReader`、`UpdateCheck`。
 - **CY Web Agent**：`ErpAgentProtocol`（查詢類型、回報格式）、`ErpAgent`（claim／complete／progress 迴圈）、`ErpAgentSettings`／`ErpAgentSettingsForm`（DPAPI Token）。
 - **設定與更新**：`ErpLoginSettings`／`ErpLoginSettingsForm`、`StartupRegistration`、`AppUpdater`、`UpdateVisuals`、`MainForm.Update`、`AppVersionInfo`。

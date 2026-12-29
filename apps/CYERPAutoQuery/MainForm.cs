@@ -938,6 +938,15 @@ internal sealed partial class MainForm : Form
                 var result = await ExecuteReceivablesAsync(query, cancellationToken);
                 return (result.Found, ErpAgentProtocol.ReceivableBody(job, result, version));
             }
+            case ErpAgentJob.PayableQueryType:
+            {
+                var result = await RunAutomationAsync(cancellationToken, (progress, ct) => _service.QueryPayablesAsync(progress, ct), r =>
+                {
+                    SetStatus($"ERP：應付帳款 {r.Bills.Count} 張應付憑單，未付合計 {Num(r.TotalUnpaid)}（{r.Elapsed.TotalSeconds:0} 秒）");
+                    return r.Found ? AutomationOutcome.Done : AutomationOutcome.NotFound;
+                });
+                return (result.Found, ErpAgentProtocol.PayableBody(result, version));
+            }
             default:
                 throw new NotSupportedException($"不支援的查詢類型 {job.QueryType}。");
         }

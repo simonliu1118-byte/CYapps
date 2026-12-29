@@ -49,6 +49,22 @@ internal sealed partial class ItemQueryService
         await SetReportTextAsync(dialog, boxes[1], query.Code, $"{report.Title}的{name}迄", cancellationToken);
     }
 
+    /// <summary>應付帳款 (ACPR12, user 2026-12-30): every supplier; nothing is filled, only a condition left in ERP stops it.</summary>
+    public Task<PayableResult> QueryPayablesAsync(IProgress<string> progress, CancellationToken cancellationToken) =>
+        GuardErpMessagesAsync(async () =>
+        {
+            var watch = Stopwatch.StartNew();
+            var report = PayableLayout.Report;
+            var sheets = await RunReportAsync(report, "全部廠商", async (dialog, ct) =>
+            {
+                await ShowReportTabAsync(dialog, report, ReceivableLayout.BasicTab, ct);
+                EnsureGroupEmpty(dialog, report, PayableLayout.SupplierGroup);
+            }, progress, cancellationToken);
+            var result = new PayableResult(sheets is null ? [] : PayableExport.Parse(sheets), watch.Elapsed);
+            _log.Info("payable", $"bills={result.Bills.Count} ms={watch.ElapsedMilliseconds}");
+            return result;
+        });
+
     private static WindowControl? FindGroup(nint dialog, string caption) =>
         Win32Automation.EnumerateChildren(dialog).FirstOrDefault(c => c.Visible && Invi02Layout.NormalizeCaption(c.Text) == caption);
 

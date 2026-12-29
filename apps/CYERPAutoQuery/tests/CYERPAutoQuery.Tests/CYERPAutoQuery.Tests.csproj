@@ -24,6 +24,7 @@
     <Compile Include="..\..\PurchaseQuery.cs" Link="Linked\PurchaseQuery.cs" />
     <Compile Include="..\..\ErpReport.cs" Link="Linked\ErpReport.cs" />
     <Compile Include="..\..\ReceivableQuery.cs" Link="Linked\ReceivableQuery.cs" />
+    <Compile Include="..\..\PayableQuery.cs" Link="Linked\PayableQuery.cs" />
     <Compile Include="..\..\ErpForm.cs" Link="Linked\ErpForm.cs" />
     <Compile Include="..\..\OcrWordFinder.cs" Link="Linked\OcrWordFinder.cs" />
     <Compile Include="..\..\OcrTextNormalizer.cs" Link="Linked\OcrTextNormalizer.cs" />
