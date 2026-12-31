@@ -32,7 +32,8 @@ function detailOf(action, before, after) {
   if (action.startsWith('tracked.') && action !== 'tracked.price') return `${record.name}（${record.model || '未設定型號'}）`;
   if (action === 'tracked.price') return `${record.name} · ${PLATFORM_LABEL[record.platform]}：${before?.myPrice ?? '未設定'} → ${after.myPrice ?? '停止比價'}`;
   if (action.startsWith('manual.')) return `${record.name} · ${PLATFORM_LABEL[record.platform]} · ${record.price}${record.seller ? ` · ${record.seller}` : ''}`;
-  if (action.startsWith('own_store.')) return `${PLATFORM_LABEL[record.source] || record.source} · ${action === 'own_store.create' ? '加入' : '移出'}自家賣場：${record.name}`;
+  if (action.startsWith('own_store.')) return `${PLATFORM_LABEL[record.source] || record.source} · ${action === 'own_store.create' ? '加入' : '移出'}自家賣場：${record.name}${record.match === 'contains' ? '（名稱包含就算）' : ''}`;
+  if (action === 'judgment.carry') return `${after.name} · 賣場連結變了，沿用原本的${[after.judgments && `判斷 ${after.judgments} 筆`, after.checks && `頁面核對價 ${after.checks} 筆`, after.prices && `價格確認 ${after.prices} 筆`].filter(Boolean).join('、')}${after.items.length ? `：${after.items.map(i => `${VERDICT[i.verdict]} ${shorten(i.title)}`).join('；')}` : ''}`;
   if (action === 'judgment.update') return `${record.name} · ${PLATFORM_LABEL[record.source]} · ${VERDICT[record.verdict]}${record.boxCount ? `（${record.boxCount} 盒${record.contentQuantity ? `×${record.contentQuantity}` : ''}）` : ''} · ${record.title}`;
   if (action === 'judgment.delete' && record.verdict === 'own') return `${record.name} · ${PLATFORM_LABEL[record.source]} · 不再當成自家賣場 · ${record.title}`;
   if (action === 'judgment.delete') return `${record.name} · ${PLATFORM_LABEL[record.source]} · 恢復 ${record.title}`;

@@ -42,6 +42,8 @@ async function setup(t) {
     const now = new Date().toISOString();
     const task = 'task-' + created.id;
     const run = sql.prepare('SELECT run_id FROM latest_candidates WHERE product_id=? LIMIT 1').get(created.id).run_id;
+    // V1.14.0 起不再寫入，但舊資料還在，永久刪除時仍要一起刪
+    sql.prepare("INSERT INTO group_summaries VALUES (?,?,'same','同規格',1,250,250,250)").run(run, created.id);
     sql.prepare(`INSERT INTO grok_tasks (id,kind,product_id,status,event_id,event_json,conditions_json,created_at,created_by,updated_at) VALUES (?,'judge',?,'completed',?,'{}','{}',?,'emp-0001',?)`).run(task, created.id, 'ev-' + task, now, now);
     sql.prepare(`INSERT INTO grok_task_items (task_id,product_id,source,listing_key,run_id,snapshot_json,status) VALUES (?,?,'momo','A1',?,'{}','answered')`).run(task, created.id, run);
     sql.prepare(`INSERT INTO grok_questions (id,task_id,question,options_json,created_at) VALUES (?,?,'?','[]',?)`).run('q-' + task, task, now);

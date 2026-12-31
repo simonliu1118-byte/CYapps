@@ -1,11 +1,12 @@
 """Offline regression tests for the Feebee parser (moved from the sandbox site tests)."""
+import base64
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import unittest
 
-from feebee import make_search_url, parse_all_results, parse_feebee_results
+from feebee import image_address, make_search_url, parse_all_results, parse_feebee_results
 
 
 def card(title, price, shop="Coupang 酷澎", href="/p/sample"):
@@ -73,6 +74,41 @@ class FeebeeTests(unittest.TestCase):
                          ["蝦皮商城", "蝦皮購物"])
         self.assertEqual(all_rows["shopee"][1][1]["seller"], "亮亮生活")
 
+    # ---- pictures (V1.14.0) ----
+    ORIGINAL = "https://cf.shopee.tw/file/tw-11134207-abc123"
+
+    def proxied(self, signature="sig-1", size="200", original=ORIGINAL):
+        code = base64.urlsafe_b64encode(original.encode()).decode().rstrip("=")
+        return f"https://img.feebee.tw/i/{signature}/{size}/{code}.webp"
+
+    def picture_card(self, title, price, image, href="/p/1", shop="蝦皮購物 - 示範生活"):
+        return f'<li><a href="{href}">{image}</a>' + card(title, price, shop, href) + "</li>"
+
+    def test_picture_is_the_original_address_whatever_the_proxy_signature(self):
+        self.assertEqual(image_address(self.proxied()), self.ORIGINAL)
+        self.assertEqual(image_address(self.proxied("other", "400")), self.ORIGINAL)
+        self.assertEqual(image_address(self.proxied(original=self.ORIGINAL + "_tn")), self.ORIGINAL)
+        self.assertEqual(image_address("//cf.shopee.tw/file/x?w=200"), "https://cf.shopee.tw/file/x")
+
+    def test_unusable_pictures_are_blank(self):
+        for raw in ("", None, "data:image/gif;base64,AAAA", "javascript:alert(1)", "https://feebee.com.tw/img/loading.gif",
+                    "https://img.feebee.tw/i/s/200/!!!.webp", "/logo.png", self.proxied(original="ftp://x/y"),
+                    "https://img.feebee.tw/i/s/200/_____w.webp", "https://cf.shopee.tw/" + "a" * 600):
+            self.assertEqual(image_address(raw), "", raw)
+
+    def test_each_card_gets_its_own_picture(self):
+        first, second = self.proxied(), self.proxied(original="https://cf.shopee.tw/file/second")
+        html = ('<header><img src="https://feebee.com.tw/logo.png"></header>' +
+                self.picture_card("3M 1530-1 十二捲裝", "300", f'<img src="/loading.gif" data-src="{first}">') +
+                self.picture_card("3M 1530-1 六捲裝組", "200", f'<img src="{second}">', "/p/2") +
+                card("3M 1530-1 沒有圖片", "100", "蝦皮購物 - 示範生活", "/p/3"))
+        rows = parse_all_results(html, self.url)["shopee"][1]
+        self.assertEqual([r["image"] for r in rows], [self.ORIGINAL, "https://cf.shopee.tw/file/second", ""])
+
+    def test_ambiguous_pictures_are_left_out(self):
+        a, b = self.proxied(original="https://cf.shopee.tw/file/a"), self.proxied(original="https://cf.shopee.tw/file/b")
+        html = f'<img src="{a}"><a href="/ad"><img src="{b}"></a>' + card("3M 1530-1 十二捲裝", "300", "蝦皮購物 - 示範生活")
+        self.assertEqual(parse_all_results(html, self.url)["shopee"][1][0]["image"], "")
 
 
 if __name__ == "__main__":

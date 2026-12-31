@@ -1,7 +1,7 @@
 // 查價 page: one keyword, one source selector (all / momo / shopee / coupang), one merged result table.
 // Spec parsing and manual 設定規格 (/api/classifications, shared and audited), exclusion, and 加入追蹤.
 import {displayTime, money, moneyShort} from './core.js';
-import {classification, groups, listingKeyOf, matchesSearched, sanitizeAttributes, searchedModels, trackKeyword, uniqueListings} from './catalog-core.js';
+import {classification, groups, matchesSearched, sanitizeAttributes, searchedModels, toListings, trackKeyword, uniqueListings} from './catalog-core.js';
 import {PLATFORM_LABEL} from './compare.js';
 import {$, api, esc, showError, tag, toast} from './ui.js';
 import {openTrackedForm} from './tracked.js';
@@ -28,10 +28,6 @@ $('s-recent').addEventListener('click', e => {
 });
 
 // ---- fetching ----
-const toProducts = (source, list) => list.map(r => source === 'momo'
-  ? {source, key: r.code, title: r.title, price: r.price, url: r.url, seller: ''}
-  : {source, key: listingKeyOf(source, r.url), title: r.title, price: r.price, url: r.url, seller: r.seller || r.merchant || ''});
-
 async function fetchSource(source, page = 1) {
   try {
     const res = await api('GET', `/api/search?${new URLSearchParams({source, keyword, page})}`);
@@ -40,7 +36,7 @@ async function fetchSource(source, page = 1) {
     if (source === 'momo') { momoPage = page; momoNext = Boolean(res.hasNext); }
     if (USABLE.includes(res.status)) {
       const have = new Set(products.filter(p => p.source === source).map(p => p.key));
-      products = uniqueListings([...products, ...toProducts(source, res.results).filter(p => !have.has(p.key))]);
+      products = uniqueListings([...products, ...toListings(source, res.results).filter(p => !have.has(p.key))]);
     }
   } catch (error) { statuses[source] = {status: 'error', message: error.message}; }
 }

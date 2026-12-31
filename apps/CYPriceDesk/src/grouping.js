@@ -10,7 +10,27 @@ export const judgmentOf = j => ({verdict: j.verdict, packageQuantity: j.package_
   boxCount: j.box_count ?? null, contentQuantity: j.content_quantity ?? null, titleSnapshot: j.title_snapshot});
 // What latest_candidates.parsed_json keeps of a classifyListing result (box / content feed the conversion in compare.js).
 export const parsedOf = r => ({...r.parsed, quantity: r.quantity, unit: r.unit, reason: r.reason,
-  ...(r.boxCount ? {boxCount: r.boxCount} : {}), ...(r.contentQuantity ? {contentQuantity: r.contentQuantity} : {})});
+  ...flagsOf(r.flags || {}), ...(r.boxCount ? {boxCount: r.boxCount} : {}), ...(r.contentQuantity ? {contentQuantity: r.contentQuantity} : {})});
+
+// 查價時得知的事（V1.14.0），跟候選一起記在 parsed_json，重新分組時照樣套用：
+// wide = 用放寬的搜尋字找到的；maybeOwn = 酷澎價格和我們的酷澎價一樣，可能就是自己的賣場；recheck = 以前判斷過但分不出是哪一筆。
+export const flagsOf = parsed => ({...(parsed.wide ? {wide: true} : {}), ...(parsed.maybeOwn ? {maybeOwn: true} : {}), ...(parsed.recheck ? {recheck: true} : {})});
+const FLAG_REASON = {
+  recheck: '同標題的賣場以前判斷過，這次分不出是不是同一筆，請再確認',
+  wide: '用放寬的搜尋字找到，要看圖確認款式和規格',
+  maybeOwn: '可能是自己的賣場（價格和我們的酷澎價一樣）'
+};
+
+// classifyListing plus those facts. A person's judgment always wins; without one, a flagged listing is never counted by itself.
+export function groupListing(tracked, title, judgment, flags = {}) {
+  const result = classifyListing(tracked, title, judgment);
+  if (judgment) return {...result, flags: {...flags, recheck: undefined}};
+  const reasons = Object.keys(FLAG_REASON).filter(k => flags[k]);
+  const ask = flags.recheck || (['same', 'other', 'pending'].includes(result.group) && reasons.length);
+  if (!ask) return {...result, flags};
+  return {...result, group: 'pending', flags,
+    reason: [result.group === 'pending' ? result.reason : '', ...reasons.map(k => FLAG_REASON[k])].filter(Boolean).join('；')};
+}
 
 const squash = value => normalize(value).replace(/\s+/g, '').toUpperCase();
 const escapeRegExp = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/index.js';
 import {dayOf, listingId, variantPrices, withPageChecks} from '../public/compare.js';
+import {toListings} from '../public/catalog-core.js';
 import {createTestEnv} from './support/env.js';
 import {installFakeFetcher} from './support/fake-fetcher.js';
 
@@ -39,7 +40,8 @@ async function setup() {
 const feebee = (...items) => ({status: 'ok', checked_at: '2026-12-13T02:00:00+00:00', source_url: 'https://feebee.com.tw/s/x/',
   markets: {shopee: {status: 'ok', results: items.map(([title, price, seller], i) => ({title, price, url: 'https://feebee.com.tw/p/' + i, merchant: '蝦皮購物', seller}))}, coupang: {status: 'ok', results: []}}});
 const LISTINGS = [['中衛酒精棉片 200片', 99, 'A店'], ['中衛酒精棉片 200片 多規格', 145, '為你好'], ['中衛酒精棉片 2盒', 126, 'B店'], ['中衛酒精棉片 3盒', 189, 'B店'], ['中衛酒精棉片 4盒', 260, 'B店']];
-const key = i => 'https://feebee.com.tw/p/' + i;
+const listings = toListings('shopee', feebee(...LISTINGS).markets.shopee.results);
+const key = i => listings[i]?.key ?? 'fb:nope';
 
 test('頁面核對價：取代飛比的舊價格算進中位數與換算，頁面上沒有的選項不計入，可以取消，有操作紀錄', async t => {
   const a = await setup();

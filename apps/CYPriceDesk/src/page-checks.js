@@ -49,16 +49,16 @@ export async function handlePageChecks(request, url, DB, actor, product) {
   const old = await DB.prepare('SELECT * FROM page_price_checks WHERE product_id=? AND source=? AND listing_key=?').bind(product.id, body.source, key).first();
   const before = old ? {name: product.name, source: body.source, title: '', ...toCheck(old)} : null;
   if (method === 'PUT') {
-    const candidate = await DB.prepare('SELECT title, price, run_id FROM latest_candidates WHERE product_id=? AND source=? AND listing_key=?').bind(product.id, body.source, key).first();
+    const candidate = await DB.prepare('SELECT title, price, seller, run_id FROM latest_candidates WHERE product_id=? AND source=? AND listing_key=?').bind(product.id, body.source, key).first();
     if (!candidate) throw new ApiError(404, '找不到這筆候選，請重新整理');
     if (body.runId !== undefined && body.runId !== candidate.run_id) throw new ApiError(409, '候選已更新，請重新整理');
     const check = validated(body, dayOf(now));
     if (before) before.title = candidate.title;
     await DB.batch([
-      DB.prepare(`INSERT INTO page_price_checks (product_id,source,listing_key,available,price,search_price,checked_on,note,checked_at,checked_by) VALUES (?,?,?,?,?,?,?,?,?,?)
+      DB.prepare(`INSERT INTO page_price_checks (product_id,source,listing_key,available,price,search_price,checked_on,note,checked_at,checked_by,seller,title_snapshot) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(product_id,source,listing_key) DO UPDATE SET available=excluded.available,price=excluded.price,search_price=excluded.search_price,
-          checked_on=excluded.checked_on,note=excluded.note,checked_at=excluded.checked_at,checked_by=excluded.checked_by`)
-        .bind(product.id, body.source, key, check.available ? 1 : 0, check.price, candidate.price, check.checkedOn, check.note, now, actor.employeeId),
+          checked_on=excluded.checked_on,note=excluded.note,checked_at=excluded.checked_at,checked_by=excluded.checked_by,seller=excluded.seller,title_snapshot=excluded.title_snapshot`)
+        .bind(product.id, body.source, key, check.available ? 1 : 0, check.price, candidate.price, check.checkedOn, check.note, now, actor.employeeId, candidate.seller, candidate.title),
       auditStmt(DB, actor, now, 'page_check.set', entity, before, {name: product.name, source: body.source, title: candidate.title, searchPrice: candidate.price, ...check})
     ]);
     return json({ok: true, check: {...check, searchPrice: candidate.price}});

@@ -30,6 +30,22 @@ def parse_price(raw):
     return amount if 0 < amount <= 10000000 else None
 
 
+def describe_shape(data):
+    """Type and field names of a reply without a goods list, for telling "no results" from a changed format.
+
+    Names and counts only, never values from the reply.
+    """
+    section = data.get("rtnSearchData") if isinstance(data, dict) else None
+    if not isinstance(section, dict):
+        return {"section": type(section).__name__,
+                "keys": sorted(str(k)[:40] for k in data)[:20] if isinstance(data, dict) else []}
+    return {"section": "dict", "keys": sorted(str(k)[:40] for k in section)[:30],
+            "goods": type(section.get("goodsInfoList")).__name__,
+            "counts": {str(k)[:40]: v for k, v in list(section.items())[:60]
+                       if re.search(r"cnt|count|total|page", str(k), re.I)
+                       and isinstance(v, int) and not isinstance(v, bool)}}
+
+
 def parse_results(data, keyword):
     if not isinstance(data, dict) or data.get("success") is not True:
         return "provider_refused", []
@@ -119,6 +135,8 @@ def fetch_once(keyword, page=1):
             raw = section.get("goodsInfoList") if isinstance(section, dict) else None
             report["raw_count"] = len(raw) if isinstance(raw, list) else 0
             report["status"], report["results"] = parse_results(data, keyword)
+            if report["status"] == "format_changed":
+                report["shape"] = describe_shape(data)
     except Exception as exc:
         report["error_type"] = type(exc).__name__
     return report

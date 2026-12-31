@@ -80,7 +80,7 @@ def momo_search():
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
     report = momo.fetch_once(keyword, page)
-    return jsonify({key: report[key] for key in ("status", "raw_count", "results", "checked_at")})
+    return jsonify({key: report[key] for key in ("status", "raw_count", "results", "checked_at", "shape") if key in report})
 
 
 @app.post("/v1/feebee")

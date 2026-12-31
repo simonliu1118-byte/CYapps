@@ -27,13 +27,13 @@ export async function handleVariantPrices(request, url, DB, actor, product) {
   const entity = `${product.id}:${body.source}:${key}`;
   const now = new Date().toISOString();
   if (method === 'PUT') {
-    const candidate = await DB.prepare("SELECT title, price, run_id FROM latest_candidates WHERE product_id=? AND source=? AND listing_key=? AND grp='same'").bind(product.id, body.source, key).first();
+    const candidate = await DB.prepare("SELECT title, price, seller, run_id FROM latest_candidates WHERE product_id=? AND source=? AND listing_key=? AND grp='same'").bind(product.id, body.source, key).first();
     if (!candidate || candidate.price === null) throw new ApiError(404, '找不到這筆同規格候選，請重新整理');
     if (body.runId !== undefined && body.runId !== candidate.run_id) throw new ApiError(409, '候選已更新，請重新整理');
     await DB.batch([
-      DB.prepare(`INSERT INTO price_confirmations (product_id,source,listing_key,price,confirmed_at,confirmed_by) VALUES (?,?,?,?,?,?)
-        ON CONFLICT(product_id,source,listing_key) DO UPDATE SET price=excluded.price,confirmed_at=excluded.confirmed_at,confirmed_by=excluded.confirmed_by`)
-        .bind(product.id, body.source, key, candidate.price, now, actor.employeeId),
+      DB.prepare(`INSERT INTO price_confirmations (product_id,source,listing_key,price,confirmed_at,confirmed_by,seller,title_snapshot) VALUES (?,?,?,?,?,?,?,?)
+        ON CONFLICT(product_id,source,listing_key) DO UPDATE SET price=excluded.price,confirmed_at=excluded.confirmed_at,confirmed_by=excluded.confirmed_by,seller=excluded.seller,title_snapshot=excluded.title_snapshot`)
+        .bind(product.id, body.source, key, candidate.price, now, actor.employeeId, candidate.seller, candidate.title),
       auditStmt(DB, actor, now, 'price.confirm', entity, null, {name: product.name, source: body.source, title: candidate.title, price: candidate.price})
     ]);
     return json({ok: true, price: candidate.price});

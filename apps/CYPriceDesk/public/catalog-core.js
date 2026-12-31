@@ -133,6 +133,39 @@ function listingKeyOf(source,url){
   return `coupang:${m[1]}${item?`:${item[1]}`:""}`;
 }
 
+// 飛比的轉址網址每次查都不一樣，不能拿來認賣場（V1.14.0）。網址裡沒有平台商品編號時，用「平台、賣家、標題、原始圖片網址」
+// 算出固定的識別碼。這是用來認同一筆賣場的指紋，不是保密用的雜湊；瀏覽器和 Worker 都要同步算得出來，所以不用 WebCrypto。
+// 酷澎經飛比看不到賣家，賣家一律當成空白；沒有圖片時就只看賣家和標題。
+function digest(text,seed){
+  let a=0xdeadbeef^seed,b=0x41c6ce57^seed;
+  for(let i=0;i<text.length;i++){
+    const c=text.charCodeAt(i);
+    a=Math.imul(a^c,2654435761);b=Math.imul(b^c,1597334677);
+  }
+  a=Math.imul(a^(a>>>16),2246822507)^Math.imul(b^(b>>>13),3266489909);
+  b=Math.imul(b^(b>>>16),2246822507)^Math.imul(a^(a>>>13),3266489909);
+  return (b>>>0).toString(16).padStart(8,"0")+(a>>>0).toString(16).padStart(8,"0");
+}
+const sellerKey=(source,seller)=>source==="shopee"?short(seller):"";
+function listingFingerprint({source,seller,title,image}){
+  const text=JSON.stringify([source,sellerKey(source,seller),short(title),image||""]);
+  return "fb:"+digest(text,1)+digest(text,2);
+}
+const cleanImage=v=>typeof v==="string"&&v.startsWith("https://")&&v.length<=500?v:"";
+
+// 查價結果 → 賣場清單（查價頁和追蹤查價共用）。同一個指紋卻有不同價格時分不出誰是誰，識別碼加上價格分開列。
+function toListings(source,results) {
+  const rows=(results||[]).map(r=>{
+    const row={source,key:"",title:r.title,price:r.price,url:r.url,seller:source==="momo"?"":r.seller||r.merchant||"",image:cleanImage(r.image)};
+    if(source==="momo")return {...row,key:r.code};
+    const key=listingKeyOf(source,r.url);
+    return {...row,key:key===String(r.url??"")?listingFingerprint(row):key};
+  });
+  const prices=new Map();
+  for(const r of rows)if(r.key.startsWith("fb:"))prices.set(r.key,(prices.get(r.key)||new Set()).add(r.price));
+  return uniqueListings(rows.map(r=>prices.get(r.key)?.size>1?{...r,key:`${r.key}:${r.price??"-"}`}:r));
+}
+
 function sanitizeAttributes(raw) {
   const out={};
   if (!raw || typeof raw!=="object" || Array.isArray(raw))return out;
@@ -204,4 +237,4 @@ function groups(products) {
     .sort((a,b)=>b.items.length-a.items.length || a.model.localeCompare(b.model,"zh-TW"));
 }
 
-export {normalize,listingKeyOf,uniqueListings,trackKeyword,searchedModels,matchesSearched,parseTitle,classification,facets,filtered,calcStats,groups,sanitizeAttributes};
+export {normalize,listingKeyOf,toListings,sellerKey,uniqueListings,trackKeyword,searchedModels,matchesSearched,parseTitle,classification,facets,filtered,calcStats,groups,sanitizeAttributes};

@@ -6,6 +6,8 @@ and the cooldown after a block are handled by the Worker (D1), not here.
 All displayed prices are Feebee product-level references, never live checkout
 or individual SKU prices. Anonymous, no price history, no retries or proxies.
 """
+import base64
+import binascii
 import re
 from datetime import datetime, timezone
 from html.parser import HTMLParser
@@ -18,6 +20,10 @@ MERCHANT_RE = re.compile(r"Coupang\s*酷澎|酷澎\s*Coupang", re.I)
 SHOPEE_RE = re.compile(r"^(蝦皮商城|蝦皮購物)(?:\s*[-－—]\s*(.+))?$")
 MARKETS = ("coupang", "shopee")
 PRICE_RE = re.compile(r"^(?:NT)?\$?\s*([1-9]\d{0,2}(?:,\d{3})*|[1-9]\d{0,6})\s*(?:元)?$")
+IMAGE_ATTRS = ("data-src", "data-original", "data-lazy-src", "data-lazy", "src")
+# Feebee's image proxy: /i/<signature>/<size>/<original address in base64>.<ext>. The signature and size may change
+# between searches while the picture stays the same, so the original address is what identifies the picture.
+PROXY_RE = re.compile(r"^/i/[^/]+/[^/]+/([A-Za-z0-9_-]+={0,2})(?:\.[a-z]{3,4})?$")
 IGNORE = {"推薦商品", "找同款商品", "前往購買", "促銷", "Coupang 酷澎"}
 
 
@@ -37,17 +43,46 @@ def _safe_link(href, fallback):
         "feebee.com.tw", "www.feebee.com.tw") else fallback
 
 
+def image_address(raw):
+    """The original https address of a listing picture, or "" when there is none to rely on."""
+    raw = str(raw or "").strip()
+    if not raw or raw.startswith("data:"):
+        return ""
+    try:
+        parsed = urlparse(urljoin(BASE + "/", raw))
+        if re.search(r"(?:^|\.)feebee\.(?:com\.)?tw$", parsed.hostname or ""):
+            # Anything else on Feebee's own hosts is a logo or a loading placeholder, not the product.
+            proxied = PROXY_RE.match(parsed.path)
+            if proxied is None:
+                return ""
+            code = proxied.group(1).rstrip("=")
+            parsed = urlparse(base64.urlsafe_b64decode(code + "=" * (-len(code) % 4)).decode("utf-8"))
+    except (ValueError, binascii.Error):
+        return ""
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.path in ("", "/"):
+        return ""
+    # Shopee serves the same picture as a thumbnail under "<id>_tn"; the query only carries sizes.
+    path = re.sub(r"_tn$", "", parsed.path)
+    address = "https://" + parsed.hostname + path
+    return address if len(address) <= 500 and not re.search(r"[\s\x00-\x1f]", address) else ""
+
+
 class VisibleNodes(HTMLParser):
-    """Visible text nodes with their enclosing anchor's URL."""
+    """Visible text nodes with their enclosing anchor's URL, and pictures with the text position they stand at."""
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.parts, self.links, self.skip = [], [], 0
+        self.parts, self.links, self.skip, self.images = [], [], 0, []
 
     def handle_starttag(self, tag, attrs):
         if tag in ("script", "style", "noscript", "svg"):
             self.skip += 1
         if tag == "a":
             self.links.append(dict(attrs).get("href", ""))
+        if tag == "img" and not self.skip:
+            found = dict(attrs)
+            address = next((a for name in IMAGE_ATTRS if (a := image_address(found.get(name)))), "")
+            if address:
+                self.images.append((len(self.parts), self.links[-1] if self.links else "", address))
 
     def handle_endtag(self, tag):
         if tag in ("script", "style", "noscript", "svg"):
@@ -75,7 +110,15 @@ def _merchant(text):
     return None
 
 
-def _card(parts, search_url):
+def _picture(images, href):
+    """The card's own picture: the one behind the same link as the title, else the only one in the card."""
+    linked = [address for _, link, address in images if link and link == href]
+    if linked:
+        return linked[0]
+    return images[0][2] if len({address for _, _, address in images}) == 1 else ""
+
+
+def _card(parts, search_url, images=()):
     tagged = [(i, info) for i, (text, _) in enumerate(parts)
               if (info := _merchant(text)) is not None]
     if len(tagged) != 1:
@@ -104,7 +147,7 @@ def _card(parts, search_url):
     return {"title": title[:220], "price": price,
             "url": _safe_link(href, search_url), "source": "飛比／" + merchant,
             "market": market, "merchant": merchant, "seller": seller,
-            "shop_type": shop_type}
+            "shop_type": shop_type, "image": _picture(images, href)}
 
 
 def parse_all_results(html, search_url):
@@ -114,13 +157,14 @@ def parse_all_results(html, search_url):
     rows = {market: [] for market in MARKETS}
     seen = {market: set() for market in MARKETS}
     mentions = {market: 0 for market in MARKETS}
-    parts = []
-    for text, href in parser.parts:
+    parts, start = [], 0
+    for position, (text, href) in enumerate(parser.parts):
         marker = _merchant(text)
         if marker:
             mentions[marker[0]] += 1
         if text == "前往購買":
-            row = _card(parts, search_url)
+            # A picture at position p stands before text node p; this card runs from the last 前往購買 to this one.
+            row = _card(parts, search_url, [i for i in parser.images if start <= i[0] <= position])
             if row:
                 market = row["market"]
                 identity = (row["merchant"], row["seller"], row["title"],
@@ -128,7 +172,7 @@ def parse_all_results(html, search_url):
                 if identity not in seen[market] and len(rows[market]) < 20:
                     seen[market].add(identity)
                     rows[market].append(row)
-            parts = []
+            parts, start = [], position + 1
         else:
             parts.append((text, href))
     return {

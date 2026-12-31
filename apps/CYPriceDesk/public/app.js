@@ -4,7 +4,7 @@ import {$, api, esc} from './ui.js';
 import {loadPending} from './pending.js';
 
 const ACTION_LABELS = {'classification.update': '設定規格', 'classification.delete': '清除規格', 'tracked.create': '追蹤新增', 'tracked.update': '追蹤修改', 'tracked.delete': '刪除追蹤商品', 'tracked.restore': '從垃圾桶救回', 'tracked.purge': '永久刪除', 'tracked.price': '調整售價', 'tracked.run': '立即查價',
-  'manual.create': '手動比價新增', 'manual.update': '手動比價修改', 'manual.delete': '手動比價刪除', 'own_store.create': '加入自家賣場', 'own_store.delete': '移除自家賣場', 'judgment.update': '判斷', 'judgment.delete': '恢復判斷',
+  'manual.create': '手動比價新增', 'manual.update': '手動比價修改', 'manual.delete': '手動比價刪除', 'own_store.create': '加入自家賣場', 'own_store.delete': '移除自家賣場', 'judgment.update': '判斷', 'judgment.delete': '恢復判斷', 'judgment.carry': '沿用判斷',
   'candidate.delete':'刪除當輪候選','candidate.clear_pending':'清除全部待確認','grok.dispatch':'Grok 派工結果','grok.create':'Grok 派工','grok.stop':'停止 Grok 判讀','grok.discard_judge':'刪除 Grok 判讀批次','grok.claim':'Grok 領取','grok.progress':'Grok 進度',
   'grok.draft':'Grok 補完','grok.results':'Grok 判讀','grok.questions':'Grok 提問','grok.answer':'回答 Grok',
   'grok.review':'複審 Grok 判讀','price.confirm':'確認規格價','price.unconfirm':'取消價格確認','page_check.set':'記錄頁面價','page_check.delete':'取消頁面價','settings.update':'修改保留期限','retention.run':'每日整理','listing.rekey':'整理飛比連結','grok.expired':'Grok 過期','grok.recheck':'Grok 再查','grok.discard':'捨棄補完','grok.resend':'重送 Grok'};

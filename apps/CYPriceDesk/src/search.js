@@ -3,7 +3,7 @@ import {ApiError, json} from './http.js';
 import {callFetcher, fetcherConfigured} from './fetcher-client.js';
 
 const CACHE_MS = 10 * 60 * 1000;
-const GAP_MS = 15 * 1000;
+export const GAP_MS = 15 * 1000;
 const COOLDOWN_MS = 30 * 60 * 1000;
 const CACHE_KEEP_MS = 24 * 60 * 60 * 1000;
 const MAX_MOMO_PAGE = 5;
@@ -28,7 +28,8 @@ function view(source, keyword, page, payload, fromCache) {
   const base = {source, keyword, fromCache, checkedAt: payload.checked_at ?? null};
   if (source === 'momo') {
     const rawCount = payload.raw_count ?? 0;
-    return {...base, page, status: payload.status, rawCount, results: payload.results ?? [], hasNext: page < MAX_MOMO_PAGE && rawCount >= 20};
+    return {...base, page, status: payload.status, rawCount, results: payload.results ?? [], hasNext: page < MAX_MOMO_PAGE && rawCount >= 20,
+      ...(payload.shape ? {shape: payload.shape} : {})};
   }
   const market = payload.status === 'ok' ? payload.markets?.[SOURCES[source].market] : null;
   return {...base, status: market ? market.status : payload.status, results: market?.results ?? [], sourceUrl: payload.source_url ?? ''};

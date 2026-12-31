@@ -61,6 +61,8 @@ export function createTestEnv() {
   return {
     identity, cyweb, notifier,
     env: {
+      // Stands in for the 15 s spacing before a second lookup.
+      sleep: async () => { DB.sqlite.exec('UPDATE upstream_state SET last_request_at=0'); },
       DB, ASSETS, IDENTITY: identity, CYWEB: cyweb.binding, CYWEB_NOTIFY: notifier.binding,
       CYID_APPLICATION_ID: APPLICATION_ID, CYID_WORKSPACE_ID: WORKSPACE_ID, CYWEB_PORTAL_URL: 'https://portal.example.test/',
       CYPD_FETCHER_URL: 'https://fetcher.example.test', CYPD_FETCHER_SECRET: FETCHER_SECRET

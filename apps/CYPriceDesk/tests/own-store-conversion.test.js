@@ -58,7 +58,7 @@ test('自家賣場：名單上的賣場不列入候選；換算價進中位數�
   const a = await setup();
   t.after(a.fetcher.restore);
   // 版本更新時已放進酷澎的志遠醫療器材行，並留下操作紀錄
-  assert.deepEqual((await (await a.call('GET', '/api/own-stores')).json()).stores.map(s => [s.source, s.name]), [['coupang', '志遠醫療器材行']]);
+  assert.deepEqual((await (await a.call('GET', '/api/own-stores')).json()).stores.map(s => [s.source, s.name]), [['coupang', '志遠醫療器材行'], ['shopee', '志遠書局']]);
   assert.equal((await a.call('POST', '/api/own-stores', {source: 'shopee', name: '自家藥局'})).status, 201);
   assert.equal((await a.call('POST', '/api/own-stores', {source: 'shopee', name: '自家 藥局'})).status, 409);   // 忽略空白：已在名單裡
   assert.equal((await a.call('POST', '/api/own-stores', {source: 'pchome', name: 'x'})).status, 400);
@@ -68,12 +68,13 @@ test('自家賣場：名單上的賣場不列入候選；換算價進中位數�
   assert.equal((await a.call('POST', `/api/tracked/${id}/run`)).status, 200);
   let detail = await (await a.call('GET', `/api/tracked/${id}`)).json();
   assert.deepEqual(detail.candidates.map(c => c.seller).sort(), ['A店', 'B店', 'C店']);      // 自家藥局那筆不列入
+  const [A, B, C] = ['A店', 'B店', 'C店'].map(seller => detail.candidates.find(c => c.seller === seller).listingKey);
 
   const judge = body => a.call('PUT', `/api/tracked/${id}/judgments`, {source: 'shopee', ...body});
-  assert.equal((await judge({listingKey: 'https://feebee.com.tw/p/0', verdict: 'same'})).status, 200);
-  assert.equal((await judge({listingKey: 'https://feebee.com.tw/p/2', verdict: 'other_package', packageQuantity: 2, packageUnit: '盒'})).status, 200);
-  assert.equal((await judge({listingKey: 'https://feebee.com.tw/p/3', verdict: 'other_package', packageQuantity: 100, packageUnit: '片', boxCount: 1, contentQuantity: 100})).status, 200);
-  assert.equal((await judge({listingKey: 'https://feebee.com.tw/p/3', verdict: 'other_package', packageQuantity: 100, packageUnit: '片', boxCount: -1})).status, 400);
+  assert.equal((await judge({listingKey: A, verdict: 'same'})).status, 200);
+  assert.equal((await judge({listingKey: B, verdict: 'other_package', packageQuantity: 2, packageUnit: '盒'})).status, 200);
+  assert.equal((await judge({listingKey: C, verdict: 'other_package', packageQuantity: 100, packageUnit: '片', boxCount: 1, contentQuantity: 100})).status, 200);
+  assert.equal((await judge({listingKey: C, verdict: 'other_package', packageQuantity: 100, packageUnit: '片', boxCount: -1})).status, 400);
 
   detail = await (await a.call('GET', `/api/tracked/${id}`)).json();
   const shopee = detail.platforms.shopee;
@@ -83,9 +84,9 @@ test('自家賣場：名單上的賣場不列入候選；換算價進中位數�
   assert.equal(listed.platforms.shopee.convertedCount, 2);
 
   // 酷澎經飛比看不出賣場名稱時，由人把那一筆標成自家賣場：從候選拿掉，下次查價也不列入
-  assert.equal((await judge({listingKey: 'https://feebee.com.tw/p/0', verdict: 'own'})).status, 200);
+  assert.equal((await judge({listingKey: A, verdict: 'own'})).status, 200);
   detail = await (await a.call('GET', `/api/tracked/${id}`)).json();
-  assert.equal(detail.candidates.some(c => c.listingKey === 'https://feebee.com.tw/p/0'), false);
+  assert.equal(detail.candidates.some(c => c.listingKey === A), false);
   assert.deepEqual(detail.ownListings.map(o => o.title), ['中衛酒精棉片 200片']);
   assert.deepEqual([detail.platforms.shopee.count, detail.platforms.shopee.convertedCount], [2, 2]);
   a.sql.prepare('UPDATE upstream_state SET last_request_at=0, blocked_until=0').run();
@@ -96,14 +97,14 @@ test('自家賣場：名單上的賣場不列入候選；換算價進中位數�
   assert.equal(detail.candidates.find(c => c.seller === 'C店').parsed.contentQuantity, 100);    // 盒數與片數跟著判斷保留
 
   // 改回：只刪標記，下次查價再出現
-  assert.equal((await a.call('DELETE', `/api/tracked/${id}/judgments?source=shopee&listingKey=${encodeURIComponent('https://feebee.com.tw/p/0')}`)).status, 200);
+  assert.equal((await a.call('DELETE', `/api/tracked/${id}/judgments?source=shopee&listingKey=${encodeURIComponent(A)}`)).status, 200);
   assert.equal((await (await a.call('GET', `/api/tracked/${id}`)).json()).ownListings.length, 0);
 
   // 移出名單後，下次查價會再列入
   assert.equal((await a.call('DELETE', `/api/own-stores?source=shopee&name=${encodeURIComponent('自家藥局')}`)).status, 200);
   assert.equal((await a.call('DELETE', `/api/own-stores?source=shopee&name=${encodeURIComponent('自家藥局')}`)).status, 404);
   const actions = a.sql.prepare("SELECT action FROM audit_log WHERE action LIKE 'own_store.%' OR (action LIKE 'judgment.%' AND after_json LIKE '%own%') OR (action='judgment.delete' AND before_json LIKE '%own%') ORDER BY id").all().map(r => r.action);
-  assert.deepEqual(actions, ['own_store.create', 'own_store.create', 'judgment.update', 'judgment.delete', 'own_store.delete']);
+  assert.deepEqual(actions, ['own_store.create', 'own_store.create', 'own_store.create', 'judgment.update', 'judgment.delete', 'own_store.delete']);
   const entries = (await (await a.call('GET', '/api/audit?limit=200')).json()).entries;
   assert(entries.some(e => e.detail === '蝦皮 · 加入自家賣場：自家藥局'));
   assert(entries.some(e => e.detail.includes('自家賣場 · 中衛酒精棉片 200片')));

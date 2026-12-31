@@ -10,7 +10,7 @@ const GROUPS = [
     ['tracked_runs', '查價次數', () => '跟著商品'],
     ['latest_candidates', '最近一輪搜到的商品', () => '只留最新一輪'],
     ['price_observations', '歷史價格', s => `逐筆留 ${s.priceDetailDays} 天，更舊的每天一筆`, true],
-    ['group_summaries', '每輪的價格統計', () => '跟著商品'],
+    ['group_summaries', '每輪的價格統計（V1.14.0 起不再新增）', () => '跟著商品'],
     ['search_cache', '查價暫存', () => '約 1 天']]},
   {title: '判斷與比價', tables: [
     ['listing_judgments', '同規格判斷結果', () => '跟著商品'],
